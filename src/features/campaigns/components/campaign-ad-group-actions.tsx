@@ -137,6 +137,7 @@ function AddAdForm({
 }) {
   const t = useTranslations("campaigns.listScreen.controls.addAd")
   const p = useTranslations("campaigns.publish")
+  const snapFit = useTranslations("campaigns.creativeLibrary.fit")
   const locale = useLocale() as Locale
   const fileInput = useRef<HTMLInputElement>(null)
   const isGoogle = platform === "google"
@@ -356,22 +357,38 @@ function AddAdForm({
                 </button>
                 {creatives.map((entry) => {
                   const selected = entry.id === creativeId
-                  const unfit = creativeProblemFor(shown, entry) !== null
+                  const problem = creativeProblemFor(shown, entry)
+                  const unfit = problem !== null
+                  // Why it can't be picked, said on the picture itself (Snapchat's wording
+                  // names the exact size it needs).
+                  const reason = !problem
+                    ? null
+                    : shown === "snapchat" && problem !== "video_only"
+                      ? snapFit(problem)
+                      : p(`ad.fit.${problem}`)
                   return (
                     <button
                       key={entry.id}
                       type="button"
                       aria-pressed={selected}
                       disabled={unfit}
-                      title={entry.name}
+                      title={reason ? `${entry.name}: ${reason}` : entry.name}
                       onClick={() => setCreativeId(entry.id)}
                       className={cn(
                         "relative overflow-hidden rounded-xl border-2 transition-colors",
                         selected ? "border-[#1d4fd8]" : "border-transparent",
-                        unfit && "cursor-not-allowed opacity-45"
+                        unfit && "cursor-not-allowed"
                       )}
                     >
-                      <CreativeThumb creative={entry} className="aspect-[9/16]" />
+                      <CreativeThumb
+                        creative={entry}
+                        className={cn("aspect-[9/16]", unfit && "opacity-45")}
+                      />
+                      {reason ? (
+                        <span className="absolute inset-x-1 bottom-1 rounded-lg bg-[#b54708]/90 px-1.5 py-1 text-center text-[10.5px] leading-4 font-bold text-white">
+                          {reason}
+                        </span>
+                      ) : null}
                       {selected ? (
                         <span className="absolute end-1.5 top-1.5 flex size-6 items-center justify-center rounded-full bg-[#1d4fd8] text-white">
                           <Check className="size-3.5" />
