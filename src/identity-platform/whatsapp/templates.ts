@@ -317,6 +317,64 @@ export const LAUNDRY_REMINDER_TEMPLATE: TemplateDefinition = {
   footer: "أُرسلت عبر مدار",
 }
 
+// The Device repair plugin (repair/messenger.ts): the device was received.
+export const REPAIR_RECEIVED_TEMPLATE: TemplateDefinition = {
+  name: "madar_repair_received",
+  language: "ar",
+  category: "UTILITY",
+  body: [
+    "مرحباً {{1}}،",
+    "استلمنا جهازك ({{2}}) لدى {{3}}، ورقم طلب الصيانة {{4}}.",
+    "سنبلغك بعد فحص الجهاز.",
+  ].join("\n"),
+  bodyExamples: ["خالد", "iPhone 13", "مركز الريم للجوالات", "REP-00012"],
+  footer: "أُرسلت عبر مدار",
+}
+
+// The Device repair plugin: the device was checked and the repair price waits for the OK.
+export const REPAIR_APPROVAL_TEMPLATE: TemplateDefinition = {
+  name: "madar_repair_approval",
+  language: "ar",
+  category: "UTILITY",
+  body: [
+    "مرحباً {{1}}،",
+    "فحصنا جهازك ({{2}})، وتكلفة الإصلاح {{3}}.",
+    "رقم الطلب {{4}} لدى {{5}}.",
+    "فضلاً أرسل موافقتك على الإصلاح بالرد على هذه الرسالة.",
+  ].join("\n"),
+  bodyExamples: ["خالد", "iPhone 13", "350.00 ر.س", "REP-00012", "مركز الريم للجوالات"],
+  footer: "أُرسلت عبر مدار",
+}
+
+// The Device repair plugin: the device is ready to collect.
+export const REPAIR_READY_TEMPLATE: TemplateDefinition = {
+  name: "madar_repair_ready",
+  language: "ar",
+  category: "UTILITY",
+  body: [
+    "مرحباً {{1}}،",
+    "جهازك ({{2}}) جاهز للاستلام لدى {{3}}.",
+    "رقم الطلب: {{4}}",
+    "المبلغ المتبقي: {{5}}",
+  ].join("\n"),
+  bodyExamples: ["خالد", "iPhone 13", "مركز الريم للجوالات", "REP-00012", "200.00 ر.س"],
+  footer: "أُرسلت عبر مدار",
+}
+
+// The Device repair plugin: a device ready for some days and not yet collected.
+export const REPAIR_REMINDER_TEMPLATE: TemplateDefinition = {
+  name: "madar_repair_reminder",
+  language: "ar",
+  category: "UTILITY",
+  body: [
+    "مرحباً {{1}}،",
+    "نذكّرك بأن جهازك ({{2}}) جاهز لدى {{3}} منذ {{4}} يوم وبانتظار استلامه.",
+    "رقم الطلب: {{5}}",
+  ].join("\n"),
+  bodyExamples: ["خالد", "iPhone 13", "مركز الريم للجوالات", "5", "REP-00012"],
+  footer: "أُرسلت عبر مدار",
+}
+
 export const MADAR_TEMPLATES: TemplateDefinition[] = [
   POS_INVOICE_TEMPLATE,
   DAILY_REPORT_TEMPLATE,
@@ -329,6 +387,10 @@ export const MADAR_TEMPLATES: TemplateDefinition[] = [
   GIFT_CARD_TEMPLATE,
   LAUNDRY_READY_TEMPLATE,
   LAUNDRY_REMINDER_TEMPLATE,
+  REPAIR_RECEIVED_TEMPLATE,
+  REPAIR_APPROVAL_TEMPLATE,
+  REPAIR_READY_TEMPLATE,
+  REPAIR_REMINDER_TEMPLATE,
 ]
 
 // The sample document Meta reviews with a document-header template.

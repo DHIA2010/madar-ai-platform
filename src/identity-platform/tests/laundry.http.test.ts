@@ -467,6 +467,7 @@ describe("laundry", () => {
     const { token, actor } = await signIn("laundry-off@example.com", "Laundry Off")
     expect((await call(token, "GET", "/v1/plugins")).body.items).toEqual([
       { id: "laundry", enabled: true },
+      { id: "repair", enabled: false },
     ])
     // Off: its routes refuse, and its data stays.
     const { thobe, washIron } = await priceList(token)

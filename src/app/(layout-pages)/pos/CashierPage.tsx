@@ -134,6 +134,7 @@ import {
 } from "@/app/(layout-pages)/invoices/invoice-return-dialog"
 import { ExchangeSettleDialog, type ExchangeSettlement } from "./ExchangeSettleDialog"
 import { CashierLaundryMode } from "@/features/laundry"
+import { CashierRepairMode } from "@/features/repair"
 import { whatsAppConnectionService } from "@/features/settings/services/whatsapp-connection.service"
 import { usePluginEnabled } from "@/features/plugins"
 import {
@@ -2475,8 +2476,11 @@ export default function CashierPage() {
   // orders handed over at the counter. Whatever is paid goes through this shift, and the tax
   // invoice prints like a sale. Both modes stay mounted, so each keeps its own cart.
   const laundryOn = usePluginEnabled("laundry") === true
-  const [laundryMode, setLaundryMode] = useState(false)
-  const inLaundry = laundryOn && laundryMode
+  // Device repair (the same idea): devices handed over and paid for at the counter.
+  const repairOn = usePluginEnabled("repair") === true
+  const [cashierMode, setCashierMode] = useState<"products" | "laundry" | "repair">("products")
+  const inLaundry = laundryOn && cashierMode === "laundry"
+  const inRepair = repairOn && cashierMode === "repair"
   const printLaundryInvoice = async (invoiceNumber: string) => {
     loadTodaySummary()
     try {
@@ -2886,29 +2890,32 @@ export default function CashierPage() {
         )}
 
         <div className="mr-auto flex items-center gap-2">
-          {laundryOn ? (
+          {laundryOn || repairOn ? (
             <div className="flex h-10 items-center rounded-[10px] border border-[#e8edf3] bg-[#f4f7fc] p-1">
               {(
                 [
-                  [false, locale === "ar" ? "المنتجات" : "Products", LayoutGrid],
-                  [true, locale === "ar" ? "المغسلة" : "Laundry", WashingMachine],
+                  ["products", locale === "ar" ? "المنتجات" : "Products", LayoutGrid, true],
+                  ["laundry", locale === "ar" ? "المغسلة" : "Laundry", WashingMachine, laundryOn],
+                  ["repair", locale === "ar" ? "الصيانة" : "Repair", Smartphone, repairOn],
                 ] as const
-              ).map(([value, label, Icon]) => (
-                <button
-                  key={String(value)}
-                  type="button"
-                  onClick={() => setLaundryMode(value)}
-                  className={cn(
-                    "flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-[12.5px] font-bold transition",
-                    laundryMode === value
-                      ? "bg-white text-[#2563eb] shadow-sm"
-                      : "text-[#5b6b85] hover:text-[#0b1738]"
-                  )}
-                >
-                  <Icon className="size-3.5" />
-                  {label}
-                </button>
-              ))}
+              )
+                .filter(([, , , shown]) => shown)
+                .map(([value, label, Icon]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => setCashierMode(value)}
+                    className={cn(
+                      "flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-[12.5px] font-bold transition",
+                      cashierMode === value
+                        ? "bg-white text-[#2563eb] shadow-sm"
+                        : "text-[#5b6b85] hover:text-[#0b1738]"
+                    )}
+                  >
+                    <Icon className="size-3.5" />
+                    {label}
+                  </button>
+                ))}
             </div>
           ) : null}
           <button
@@ -2942,10 +2949,19 @@ export default function CashierPage() {
           />
         </div>
       ) : null}
+      {repairOn ? (
+        <div className={cn("flex min-h-0 flex-col lg:flex-1", !inRepair && "hidden")}>
+          <CashierRepairMode
+            shiftOpen={Boolean(myOpenShift)}
+            onOpenShift={() => setIsOpenShiftDialogOpen(true)}
+            onInvoiced={(invoiceNumber) => void printLaundryInvoice(invoiceNumber)}
+          />
+        </div>
+      ) : null}
       <div
         className={cn(
           "grid min-h-0 gap-3 lg:flex-1",
-          inLaundry && "hidden",
+          (inLaundry || inRepair) && "hidden",
           posSettings.showCategoryPanel
             ? "lg:grid-cols-[200px_minmax(0,1fr)_400px]"
             : "lg:grid-cols-[minmax(0,1fr)_400px]"

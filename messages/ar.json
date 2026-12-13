@@ -120,7 +120,12 @@
       "laundryDeliveries": "التوصيل",
       "laundryReports": "التقارير",
       "laundrySettings": "الإعدادات",
-      "plugins": "الإضافات"
+      "plugins": "الإضافات",
+      "repair": "صيانة الأجهزة",
+      "repairTickets": "الأجهزة",
+      "repairNew": "استلام جهاز",
+      "repairReports": "التقارير",
+      "repairSettings": "الإعدادات"
     }
   },
   "auth": {

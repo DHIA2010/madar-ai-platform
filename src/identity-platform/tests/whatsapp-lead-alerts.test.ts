@@ -309,6 +309,10 @@ describe("WhatsAppLeadAlertsService", () => {
       "madar_gift_card_notice",
       "madar_laundry_ready",
       "madar_laundry_reminder",
+      "madar_repair_received",
+      "madar_repair_approval",
+      "madar_repair_ready",
+      "madar_repair_reminder",
     ])
     expect(statuses.find((entry) => entry.name === "madar_new_lead")).toMatchObject({
       status: "APPROVED",

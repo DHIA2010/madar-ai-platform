@@ -30,6 +30,7 @@ import {
 import {
   ArrowLeftRight,
   BadgePercent,
+  BarChart3,
   Blocks,
   BookOpenCheck,
   BookText,
@@ -44,6 +45,7 @@ import {
   FileSignature,
   FileText,
   Gauge,
+  Gift,
   Globe,
   Grid2x2,
   House,
@@ -59,12 +61,15 @@ import {
   PackageSearch,
   Radio,
   ReceiptText,
+  Repeat,
   RotateCcw,
   Scale,
   SendIcon,
   Settings2,
   ShieldCheck,
+  Shirt,
   ShoppingBag,
+  Smartphone,
   Sparkles,
   Tags,
   TrendingUp,
@@ -73,11 +78,8 @@ import {
   Users,
   Wallet,
   Warehouse,
-  Gift,
   WashingMachine,
-  Shirt,
-  Repeat,
-  BarChart3,
+  Wrench,
 } from "lucide-react"
 import { ScrollArea } from "./ui/scroll-area"
 import { usePlugins } from "@/features/plugins"
@@ -363,6 +365,22 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
         { title: t("laundryDeliveries"), url: ROUTES.laundryDeliveries, icon: <Truck /> },
         { title: t("laundryReports"), url: ROUTES.laundryReports, icon: <BarChart3 /> },
         { title: t("laundrySettings"), url: ROUTES.laundrySettings, icon: <Settings2 /> },
+      ],
+    },
+    // Device repair -- a sector plugin of the cashier, shown while switched on (الإضافات),
+    // enforced server-side on every /v1/repair/ route.
+    {
+      title: t("repair"),
+      url: ROUTES.repair,
+      icon: <Smartphone className="text-violet-700" />,
+      permission: "pos:view",
+      applications: ["pos"],
+      plugin: "repair",
+      items: [
+        { title: t("repairTickets"), url: ROUTES.repair, icon: <LayoutDashboard /> },
+        { title: t("repairNew"), url: ROUTES.repairNew, icon: <Wrench /> },
+        { title: t("repairReports"), url: ROUTES.repairReports, icon: <BarChart3 /> },
+        { title: t("repairSettings"), url: ROUTES.repairSettings, icon: <Settings2 /> },
       ],
     },
     {

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { type ReactNode, useState } from "react"
 import Link from "next/link"
 import { useLocale } from "next-intl"
 import { Check, Loader2, Puzzle, Smartphone, WashingMachine } from "lucide-react"
@@ -49,6 +49,7 @@ export function PluginsPage({ embedded = false, hasPos }: { embedded?: boolean; 
   }
 
   const laundryOn = plugins?.find((plugin) => plugin.id === "laundry")?.enabled ?? false
+  const repairOn = plugins?.find((plugin) => plugin.id === "repair")?.enabled ?? false
 
   return (
     <div dir={localeDirection(locale)} className="flex flex-col gap-4 pb-10">
@@ -98,97 +99,69 @@ export function PluginsPage({ embedded = false, hasPos }: { embedded?: boolean; 
         </div>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          <article className={cn(PANEL, "flex flex-col gap-3 p-5")}>
-            <div className="flex items-start justify-between gap-3">
-              <span className="flex size-12 items-center justify-center rounded-2xl bg-[#eff6ff] text-[#2563eb]">
-                <WashingMachine className="size-6" />
-              </span>
-              <AppSwitch
-                checked={laundryOn}
-                disabled={!canToggle || busy === "laundry"}
-                onCheckedChange={(checked) => void toggle("laundry", checked)}
-                aria-label={tx("تفعيل المغسلة", "Laundry on")}
-              />
-            </div>
-            <div>
-              <h2 className="text-[16px] font-extrabold text-[#0b1738]">
-                {tx("المغاسل", "Laundry")}
-              </h2>
-              <p className="mt-1 text-[12.5px] leading-6 text-[#6b7b96]">
-                {tx(
-                  "طلبات المغسلة من الاستلام حتى التسليم، مربوطة بالكاشير والورديات والفواتير.",
-                  "Laundry orders from drop-off to collection, tied to the cashier, shifts and invoices."
-                )}
-              </p>
-            </div>
-            <ul className="flex flex-col gap-1.5 text-[12.5px] text-[#0b1738]">
-              {[
-                tx(
-                  "طلبات بمراحل وموعد جاهزية وتنبيه بالمتأخر",
-                  "Staged orders, ready-by times, late alerts"
-                ),
-                tx(
-                  "قائمة أسعار بالقطعة والخدمة ورسوم الاستعجال",
-                  "Price per piece and service, urgent charge"
-                ),
-                tx(
-                  "رسالة واتساب عند الجاهزية وتذكير لمن لم يستلم",
-                  "WhatsApp when ready, reminders"
-                ),
-                tx(
-                  "ملصقات القطع، الصور، العربون، التوصيل والاشتراكات",
-                  "Piece tags, photos, deposits, delivery, plans"
-                ),
-              ].map((line) => (
-                <li key={line} className="flex items-start gap-1.5">
-                  <Check className="mt-0.5 size-3.5 shrink-0 text-[#16a34a]" />
-                  {line}
-                </li>
-              ))}
-            </ul>
-            <div className="mt-auto flex items-center justify-between gap-2 border-t border-[#eef2f8] pt-3">
-              <span
-                className={cn(
-                  "rounded-full px-2.5 py-0.5 text-[11.5px] font-bold",
-                  laundryOn ? "bg-[#ecfdf5] text-[#047857]" : "bg-[#f1f5f9] text-[#64748b]"
-                )}
-              >
-                {laundryOn ? tx("مفعّلة", "On") : tx("موقوفة", "Off")}
-              </span>
-              {laundryOn ? (
-                <Link
-                  href={ROUTES.laundry}
-                  className="text-[13px] font-bold text-[#2563eb] hover:underline"
-                >
-                  {tx("افتح المغسلة", "Open laundry")}
-                </Link>
-              ) : (
-                <span className="text-[12px] text-[#6b7b96]">
-                  {tx("مجانية مع نقطة البيع", "Free with POS")}
-                </span>
-              )}
-            </div>
-          </article>
-
-          <article className={cn(PANEL, "flex flex-col gap-3 p-5 opacity-70")}>
-            <div className="flex items-start justify-between gap-3">
-              <span className="flex size-12 items-center justify-center rounded-2xl bg-[#f5f3ff] text-[#6d28d9]">
-                <Smartphone className="size-6" />
-              </span>
-              <span className="rounded-full bg-[#f1f5f9] px-2.5 py-0.5 text-[11.5px] font-bold text-[#64748b]">
-                {tx("قريبًا", "Coming soon")}
-              </span>
-            </div>
-            <h2 className="text-[16px] font-extrabold text-[#0b1738]">
-              {tx("صيانة الأجهزة", "Device repair")}
-            </h2>
-            <p className="text-[12.5px] leading-6 text-[#6b7b96]">
-              {tx(
-                "استلام الأجهزة للصيانة وتتبع حالتها وتسليمها، مربوطة بالكاشير.",
-                "Taking devices in for repair, tracking and handing them back, tied to the cashier."
-              )}
-            </p>
-          </article>
+          <PluginCard
+            on={laundryOn}
+            disabled={!canToggle || busy === "laundry"}
+            onToggle={(checked) => void toggle("laundry", checked)}
+            icon={<WashingMachine className="size-6" />}
+            iconClassName="bg-[#eff6ff] text-[#2563eb]"
+            title={tx("المغاسل", "Laundry")}
+            description={tx(
+              "طلبات المغسلة من الاستلام حتى التسليم، مربوطة بالكاشير والورديات والفواتير.",
+              "Laundry orders from drop-off to collection, tied to the cashier, shifts and invoices."
+            )}
+            features={[
+              tx(
+                "طلبات بمراحل وموعد جاهزية وتنبيه بالمتأخر",
+                "Staged orders, ready-by times, late alerts"
+              ),
+              tx(
+                "قائمة أسعار بالقطعة والخدمة ورسوم الاستعجال",
+                "Price per piece and service, urgent charge"
+              ),
+              tx("رسالة واتساب عند الجاهزية وتذكير لمن لم يستلم", "WhatsApp when ready, reminders"),
+              tx(
+                "ملصقات القطع، الصور، العربون، التوصيل والاشتراكات",
+                "Piece tags, photos, deposits, delivery, plans"
+              ),
+            ]}
+            href={ROUTES.laundry}
+            openLabel={tx("افتح المغسلة", "Open laundry")}
+            tx={tx}
+          />
+          <PluginCard
+            on={repairOn}
+            disabled={!canToggle || busy === "repair"}
+            onToggle={(checked) => void toggle("repair", checked)}
+            icon={<Smartphone className="size-6" />}
+            iconClassName="bg-[#f5f3ff] text-[#6d28d9]"
+            title={tx("صيانة الأجهزة", "Device repair")}
+            description={tx(
+              "استلام الأجهزة للصيانة وتتبع حالتها وتسليمها، مربوطة بالكاشير والمخزون والفواتير.",
+              "Taking devices in for repair, tracking and handing them back, tied to the cashier, stock and invoices."
+            )}
+            features={[
+              tx(
+                "استلام الجهاز برقم تذكرة وإيصال، مع الملحقات وحالة الجهاز",
+                "Intake with a ticket number and receipt, accessories and condition"
+              ),
+              tx(
+                "مراحل من الفحص حتى التسليم، وموافقة العميل على السعر",
+                "Stages from checking to pickup, and the customer's price approval"
+              ),
+              tx(
+                "قطع الغيار من مخزونك على فاتورة الاستلام مع العربون",
+                "Spare parts from your stock on the pickup invoice, with the deposit"
+              ),
+              tx(
+                "ضمان على الإصلاح، رسائل واتساب، الفنيون والتقارير",
+                "Repair warranty, WhatsApp messages, technicians and reports"
+              ),
+            ]}
+            href={ROUTES.repair}
+            openLabel={tx("افتح الصيانة", "Open repair")}
+            tx={tx}
+          />
         </div>
       )}
       {!canToggle && hasPos ? (
@@ -200,5 +173,74 @@ export function PluginsPage({ embedded = false, hasPos }: { embedded?: boolean; 
         </p>
       ) : null}
     </div>
+  )
+}
+
+// One plugin: what it does, its switch, and a link into it once it is on.
+function PluginCard({
+  on,
+  disabled,
+  onToggle,
+  icon,
+  iconClassName,
+  title,
+  description,
+  features,
+  href,
+  openLabel,
+  tx,
+}: {
+  on: boolean
+  disabled: boolean
+  onToggle: (checked: boolean) => void
+  icon: ReactNode
+  iconClassName: string
+  title: string
+  description: string
+  features: string[]
+  href: string
+  openLabel: string
+  tx: (arabic: string, english: string) => string
+}) {
+  return (
+    <article className={cn(PANEL, "flex flex-col gap-3 p-5")}>
+      <div className="flex items-start justify-between gap-3">
+        <span className={cn("flex size-12 items-center justify-center rounded-2xl", iconClassName)}>
+          {icon}
+        </span>
+        <AppSwitch checked={on} disabled={disabled} onCheckedChange={onToggle} aria-label={title} />
+      </div>
+      <div>
+        <h2 className="text-[16px] font-extrabold text-[#0b1738]">{title}</h2>
+        <p className="mt-1 text-[12.5px] leading-6 text-[#6b7b96]">{description}</p>
+      </div>
+      <ul className="flex flex-col gap-1.5 text-[12.5px] text-[#0b1738]">
+        {features.map((line) => (
+          <li key={line} className="flex items-start gap-1.5">
+            <Check className="mt-0.5 size-3.5 shrink-0 text-[#16a34a]" />
+            {line}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-auto flex items-center justify-between gap-2 border-t border-[#eef2f8] pt-3">
+        <span
+          className={cn(
+            "rounded-full px-2.5 py-0.5 text-[11.5px] font-bold",
+            on ? "bg-[#ecfdf5] text-[#047857]" : "bg-[#f1f5f9] text-[#64748b]"
+          )}
+        >
+          {on ? tx("مفعّلة", "On") : tx("موقوفة", "Off")}
+        </span>
+        {on ? (
+          <Link href={href} className="text-[13px] font-bold text-[#2563eb] hover:underline">
+            {openLabel}
+          </Link>
+        ) : (
+          <span className="text-[12px] text-[#6b7b96]">
+            {tx("مجانية مع نقطة البيع", "Free with POS")}
+          </span>
+        )}
+      </div>
+    </article>
   )
 }

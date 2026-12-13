@@ -44,11 +44,14 @@ import { handleBookingRoute, handlePublicBookingRoute } from "./booking-routes"
 import { handleLoyaltyRoute, handlePublicLoyaltyRoute } from "./loyalty-routes"
 import { handleHomeTargetRoute } from "./home-target-routes"
 import { handleLaundryRoute } from "./laundry-routes"
+import { handleRepairRoute } from "./repair-routes"
 import { handleWhatsAppCampaignRoute } from "./whatsapp-campaign-routes"
 import { handlePluginRoute } from "./plugin-routes"
 import { PluginsService } from "../../plugins/service"
 import { LaundryService } from "../../laundry/service"
 import { LaundryMessenger } from "../../laundry/messenger"
+import { RepairService } from "../../repair/service"
+import { RepairMessenger } from "../../repair/messenger"
 import { HomeTargets } from "../../home-targets/service"
 import { handleInvoicingRoute, handlePublicInvoicingRoute } from "./invoicing-routes"
 import { AccountingService } from "../../accounting/service"
@@ -2025,6 +2028,37 @@ export function createIdentityApiServer(
     )
   }
 
+  // The Device repair plugin (repair/): tickets through their stages, the price the customer
+  // approves, spare parts from stock, the invoice at pickup, and the customer messages.
+  const repairService =
+    container.infrastructure.database &&
+    posInvoicesService &&
+    nativeCustomersService &&
+    taxRatesService
+      ? new RepairService(
+          container.infrastructure.database,
+          posInvoicesService,
+          nativeCustomersService,
+          taxRatesService,
+          (organizationId, workspaceId) =>
+            posInvoicesService.listSalesPeople(organizationId, workspaceId)
+        )
+      : null
+  if (
+    repairService &&
+    container.infrastructure.database &&
+    whatsAppPlatformService &&
+    whatsAppTemplatesService
+  ) {
+    repairService.messenger = new RepairMessenger(
+      container.infrastructure.database,
+      whatsAppPlatformService,
+      whatsAppTemplatesService,
+      whatsAppMerchantConnections,
+      whatsAppMessagingAccess
+    )
+  }
+
   return createServer(async (request, response) => {
     const method = request.method ?? "GET"
     const url = new URL(request.url ?? "/", "http://localhost")
@@ -3706,6 +3740,30 @@ export function createIdentityApiServer(
                 })
               }
             : null,
+          send,
+          readJsonBody: () => readJsonBody(request),
+        })
+      ) {
+        return
+      }
+
+      // Device repair (repair/): tickets, approval, parts, pickup and reports.
+      if (
+        await handleRepairRoute({
+          method,
+          url,
+          actor,
+          service: repairService,
+          isEnabled: (organizationId) =>
+            pluginsService
+              ? pluginsService.isEnabled(organizationId, "repair")
+              : Promise.resolve(false),
+          listPaymentMethods: async (organizationId, workspaceId) =>
+            posPaymentMethodsService
+              ? (await posPaymentMethodsService.list(organizationId, workspaceId))
+                  .filter((entry) => entry.enabled && !["credit", "prepaid"].includes(entry.kind))
+                  .map((entry) => ({ code: entry.code, name: entry.name, kind: entry.kind }))
+              : [],
           send,
           readJsonBody: () => readJsonBody(request),
         })

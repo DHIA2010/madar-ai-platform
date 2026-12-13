@@ -120,7 +120,12 @@
       "laundryDeliveries": "Delivery",
       "laundryReports": "Reports",
       "laundrySettings": "Settings",
-      "plugins": "Plugins"
+      "plugins": "Plugins",
+      "repair": "Device repair",
+      "repairTickets": "Devices",
+      "repairNew": "Receive a device",
+      "repairReports": "Reports",
+      "repairSettings": "Settings"
     }
   },
   "auth": {
