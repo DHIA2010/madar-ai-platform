@@ -42,7 +42,11 @@ import {
 } from "@/features/settings/services/whatsapp-connection.service"
 import { runEmbeddedSignup } from "@/features/settings/services/whatsapp-embedded-signup"
 
+import { usePermissions } from "@/features/authentication"
+
 import { Button } from "@/components/ui/button"
+
+import { WhatsAppMessageTexts } from "./message-texts"
 
 const PANEL = "rounded-2xl border border-[#E8EBF0] bg-white shadow-[0_2px_10px_rgba(16,42,92,0.04)]"
 const HEADING = "text-[#0b1738]"
@@ -55,6 +59,7 @@ type SignupPhase = "idle" | "opening" | "finishing"
 
 export default function WhatsAppSettings() {
   const t = useTranslations("settings.whatsapp")
+  const { can } = usePermissions()
   const locale = useLocale() as Locale
 
   const [overview, setOverview] = useState<WhatsAppConnectionOverview | null>(null)
@@ -252,6 +257,8 @@ export default function WhatsAppSettings() {
           onConnect={() => void connect()}
         />
       )}
+
+      <WhatsAppMessageTexts canEdit={can("settings:edit")} />
     </div>
   )
 }

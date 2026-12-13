@@ -23,6 +23,12 @@ const TEMPLATE_LABEL: Record<string, string> = {
   madar_booking_reminder: "تذكير بالموعد (لعملاء التاجر)",
   madar_login_code: "رمز الدخول لصفحة الحجز",
   madar_gift_card_notice: "بطاقة هدية (للمُهدى إليه)",
+  madar_laundry_ready: "المغسلة: الطلب جاهز للاستلام",
+  madar_laundry_reminder: "المغسلة: تذكير بالاستلام",
+  madar_repair_received: "الصيانة: تم استلام الجهاز",
+  madar_repair_approval: "الصيانة: طلب الموافقة على السعر",
+  madar_repair_ready: "الصيانة: الجهاز جاهز",
+  madar_repair_reminder: "الصيانة: تذكير باستلام الجهاز",
 }
 
 const STATUS: Record<string, { label: string; tint: string }> = {

@@ -6,6 +6,7 @@ import type { PosInvoicesService } from "../pos/invoices-service"
 import type { PosPaymentMethodsService } from "../pos/payment-methods-service"
 import type { TaxRatesService } from "../tax/tax-rates-service"
 import { invoiceLinkToken } from "../whatsapp/invoice-links"
+import type { WhatsAppCustomTextsService } from "../whatsapp/custom-texts"
 import type { WhatsAppMerchantConnectionService } from "../whatsapp/merchant-connection"
 import { sendTemplateMessage, type TemplateDefinition } from "../whatsapp/messaging"
 import { toWhatsAppNumber } from "../whatsapp/phone"
@@ -64,7 +65,9 @@ export class BookingMessenger {
     private readonly bookings: BookingService,
     private readonly platform: WhatsAppPlatformService,
     private readonly templates: WhatsAppTemplatesService,
-    private readonly merchantConnections: WhatsAppMerchantConnectionService | null
+    private readonly merchantConnections: WhatsAppMerchantConnectionService | null,
+    // Optional: the business's own approved wording for these messages.
+    private readonly customTexts: Pick<WhatsAppCustomTextsService, "forOwnNumber"> | null = null
   ) {}
 
   // The number a message goes from: the business's own, when it has connected one and the
@@ -108,8 +111,23 @@ export class BookingMessenger {
       kind === "booking_confirmation" ? BOOKING_CONFIRMATION_TEMPLATE : BOOKING_REMINDER_TEMPLATE
     let wamid: string | null = null
     let error: string | null = null
+    let templateName = template.name
     try {
-      const { context, own } = await this.sender(organizationId, template)
+      const values = [
+        param(booking.customerName, 40),
+        param(await this.businessName(organizationId), 50),
+        param(booking.serviceName, 50),
+        param(riyadh(booking.startsAt, { weekday: "long", day: "numeric", month: "long" }), 40),
+        param(riyadh(booking.startsAt, { hour: "numeric", minute: "2-digit", hour12: true }), 20),
+        `${appUrl()}/bk/${booking.publicToken}`,
+      ]
+      // The business's own wording, once Meta approved it on its number; Madar's otherwise.
+      const custom = this.customTexts
+        ? await this.customTexts.forOwnNumber(organizationId, template, values).catch(() => null)
+        : null
+      const { context, own } = custom
+        ? { context: custom.context, own: true }
+        : await this.sender(organizationId, template)
       if (!own) {
         const sent = await this.db.query<Row>(
           `SELECT id FROM whatsapp_messages
@@ -118,18 +136,12 @@ export class BookingMessenger {
         )
         if (sent.rows.length >= DAILY_MESSAGES_PER_ORGANIZATION) return "limit"
       }
+      templateName = custom?.templateName ?? template.name
       wamid = await sendTemplateMessage(context.auth, context.phoneNumberId, {
         to,
-        templateName: template.name,
+        templateName,
         language: template.language,
-        bodyParameters: [
-          param(booking.customerName, 40),
-          param(await this.businessName(organizationId), 50),
-          param(booking.serviceName, 50),
-          param(riyadh(booking.startsAt, { weekday: "long", day: "numeric", month: "long" }), 40),
-          param(riyadh(booking.startsAt, { hour: "numeric", minute: "2-digit", hour12: true }), 20),
-          `${appUrl()}/bk/${booking.publicToken}`,
-        ],
+        bodyParameters: custom?.bodyParameters ?? values,
       })
     } catch (caught) {
       error = caught instanceof Error ? caught.message.slice(0, 500) : String(caught)
@@ -146,7 +158,7 @@ export class BookingMessenger {
           kind,
           booking.id,
           to,
-          template.name,
+          templateName,
           wamid,
           wamid ? "sent" : "failed",
           error,

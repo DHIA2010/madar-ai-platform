@@ -52,6 +52,30 @@ export interface WhatsAppMessagingPlan {
 }
 
 const PLAN_ENDPOINT = ["", "v1", "whatsapp", "messaging-plan"].join(PATH_SEPARATOR)
+const TEXTS_ENDPOINT = ["", "v1", "whatsapp", "texts"].join(PATH_SEPARATOR)
+
+// The business's own wording for Madar's customer messages (backend: whatsapp/custom-texts.ts).
+export interface WhatsAppCustomText {
+  baseName: string
+  group: "invoices" | "booking" | "laundry" | "repair"
+  label: string
+  fields: string[]
+  examples: string[]
+  defaultText: string
+  hasDocument: boolean
+  custom: {
+    body: string
+    status: string
+    rejectedReason: string | null
+    updatedAt: string
+  } | null
+}
+
+export interface WhatsAppCustomTexts {
+  connected: boolean
+  allowed: boolean
+  items: WhatsAppCustomText[]
+}
 
 const sessionManager = createSessionManager()
 const client = createHttpDataClient({ getSession: () => sessionManager.restore() })
@@ -63,6 +87,21 @@ export const whatsAppConnectionService = {
 
   async plan(): Promise<WhatsAppMessagingPlan> {
     return client.get<WhatsAppMessagingPlan>(PLAN_ENDPOINT)
+  },
+
+  async texts(): Promise<WhatsAppCustomTexts> {
+    return client.get<WhatsAppCustomTexts>(TEXTS_ENDPOINT)
+  },
+
+  async saveText(baseName: string, body: string): Promise<WhatsAppCustomTexts> {
+    return client.put<{ body: string }, WhatsAppCustomTexts>(
+      [TEXTS_ENDPOINT, baseName].join(PATH_SEPARATOR),
+      { body }
+    )
+  },
+
+  async removeText(baseName: string): Promise<WhatsAppCustomTexts> {
+    return client.delete<WhatsAppCustomTexts>([TEXTS_ENDPOINT, baseName].join(PATH_SEPARATOR))
   },
 
   async setMode(sendMode: WhatsAppSendMode): Promise<WhatsAppConnectionOverview> {

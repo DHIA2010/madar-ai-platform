@@ -10,6 +10,7 @@ import { sendTemplateMessage, uploadMedia } from "./messaging"
 import type { WhatsAppPlatformService } from "./platform-config"
 import { POS_INVOICE_TEMPLATE, type WhatsAppTemplatesService } from "./templates"
 import type { WhatsAppMerchantConnectionService } from "./merchant-connection"
+import type { WhatsAppCustomTextsService } from "./custom-texts"
 import type { WhatsAppMessagingAccess } from "./messaging-plan"
 import { toWhatsAppNumber } from "./phone"
 
@@ -55,7 +56,9 @@ export class WhatsAppInvoiceSender {
     // Optional: an organization that connected its own business number sends from it.
     private readonly merchantConnections: WhatsAppMerchantConnectionService | null = null,
     // Optional: sending from the merchant's own number needs the WhatsApp messaging app.
-    private readonly messaging: Pick<WhatsAppMessagingAccess, "requireAutoSend"> | null = null
+    private readonly messaging: Pick<WhatsAppMessagingAccess, "requireAutoSend"> | null = null,
+    // Optional: the business's own approved wording for the invoice message.
+    private readonly customTexts: Pick<WhatsAppCustomTextsService, "forOwnNumber"> | null = null
   ) {}
 
   // The store's current logo, as on the printed receipt -- PNG or JPEG only (what a PDF embeds);
@@ -213,10 +216,23 @@ export class WhatsAppInvoiceSender {
       )
     }
 
-    const context = merchantContext ?? (await this.platform.sendingContext())
-    await this.templates.requireApproved(POS_INVOICE_TEMPLATE, context)
-
     const { pdf, filename, storeName } = await this.renderPdf(input.organizationId, invoice)
+    const values = [
+      invoice.customerName?.trim() || "عميلنا العزيز",
+      storeName,
+      invoice.invoiceNumber,
+      `${invoice.totalAmount.toFixed(2)} ر.س`,
+    ]
+    // The business's own wording, once Meta approved it on its number; Madar's otherwise.
+    const custom =
+      merchantContext && this.customTexts
+        ? await this.customTexts
+            .forOwnNumber(input.organizationId, POS_INVOICE_TEMPLATE, values)
+            .catch(() => null)
+        : null
+    const context = custom?.context ?? merchantContext ?? (await this.platform.sendingContext())
+    if (!custom) await this.templates.requireApproved(POS_INVOICE_TEMPLATE, context)
+    const templateName = custom?.templateName ?? POS_INVOICE_TEMPLATE.name
 
     const id = randomUUID()
     let waMessageId: string | null = null
@@ -229,15 +245,10 @@ export class WhatsAppInvoiceSender {
       })
       waMessageId = await sendTemplateMessage(context.auth, context.phoneNumberId, {
         to,
-        templateName: POS_INVOICE_TEMPLATE.name,
+        templateName,
         language: POS_INVOICE_TEMPLATE.language,
         document: { mediaId, filename },
-        bodyParameters: [
-          invoice.customerName?.trim() || "عميلنا العزيز",
-          storeName,
-          invoice.invoiceNumber,
-          `${invoice.totalAmount.toFixed(2)} ر.س`,
-        ],
+        bodyParameters: custom?.bodyParameters ?? values,
       })
     } catch (caught) {
       error = caught instanceof Error ? caught.message : String(caught)
@@ -253,7 +264,7 @@ export class WhatsAppInvoiceSender {
         input.organizationId,
         input.invoiceId,
         to,
-        POS_INVOICE_TEMPLATE.name,
+        templateName,
         waMessageId,
         waMessageId ? "sent" : "failed",
         error,

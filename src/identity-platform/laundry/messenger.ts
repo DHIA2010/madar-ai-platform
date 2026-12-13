@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 
 import type { PostgresDatabase } from "../infrastructure/postgres/database"
+import type { WhatsAppCustomTextsService } from "../whatsapp/custom-texts"
 import type { WhatsAppMerchantConnectionService } from "../whatsapp/merchant-connection"
 import { sendTemplateMessage, type TemplateDefinition } from "../whatsapp/messaging"
 import { toWhatsAppNumber } from "../whatsapp/phone"
@@ -33,7 +34,9 @@ export class LaundryMessenger implements LaundryMessengerPort {
     private readonly db: PostgresDatabase,
     private readonly platform: WhatsAppPlatformService,
     private readonly templates: WhatsAppTemplatesService,
-    private readonly merchantConnections: WhatsAppMerchantConnectionService | null
+    private readonly merchantConnections: WhatsAppMerchantConnectionService | null,
+    // Optional: the business's own approved wording for these messages.
+    private readonly customTexts: Pick<WhatsAppCustomTextsService, "forOwnNumber"> | null = null
   ) {}
 
   private async sender(
@@ -64,15 +67,8 @@ export class LaundryMessenger implements LaundryMessengerPort {
     const template = kind === "ready" ? LAUNDRY_READY_TEMPLATE : LAUNDRY_REMINDER_TEMPLATE
     let wamid: string | null = null
     let error: string | null = null
+    let templateName = template.name
     try {
-      const { context, own } = await this.sender(organizationId, template)
-      if (!own) {
-        const sent = await this.db.query<Row>(
-          `SELECT id FROM whatsapp_messages WHERE organization_id = $1 AND created_at > $2`,
-          [organizationId, new Date(Date.now() - 86_400_000).toISOString()]
-        )
-        if (sent.rows.length >= DAILY_MESSAGES_PER_ORGANIZATION) return "limit"
-      }
       const business = await this.db.query<Row>(`SELECT name FROM organizations WHERE id = $1`, [
         organizationId,
       ])
@@ -80,26 +76,33 @@ export class LaundryMessenger implements LaundryMessengerPort {
       const days = order.readyAt
         ? Math.max(1, Math.floor((Date.now() - new Date(order.readyAt).getTime()) / 86_400_000))
         : 1
+      const values = [
+        param(order.customerName ?? "عميلنا", 40),
+        param(order.orderNumber, 20),
+        param(String(business.rows[0]?.name ?? ""), 50),
+        kind === "ready" ? String(order.pieces) : String(days),
+        param(due, 20),
+      ]
+      // The business's own wording, once Meta approved it on its number; Madar's otherwise.
+      const custom = this.customTexts
+        ? await this.customTexts.forOwnNumber(organizationId, template, values).catch(() => null)
+        : null
+      const { context, own } = custom
+        ? { context: custom.context, own: true }
+        : await this.sender(organizationId, template)
+      if (!own) {
+        const sent = await this.db.query<Row>(
+          `SELECT id FROM whatsapp_messages WHERE organization_id = $1 AND created_at > $2`,
+          [organizationId, new Date(Date.now() - 86_400_000).toISOString()]
+        )
+        if (sent.rows.length >= DAILY_MESSAGES_PER_ORGANIZATION) return "limit"
+      }
+      templateName = custom?.templateName ?? template.name
       wamid = await sendTemplateMessage(context.auth, context.phoneNumberId, {
         to,
-        templateName: template.name,
+        templateName,
         language: template.language,
-        bodyParameters:
-          kind === "ready"
-            ? [
-                param(order.customerName ?? "عميلنا", 40),
-                param(order.orderNumber, 20),
-                param(String(business.rows[0]?.name ?? ""), 50),
-                String(order.pieces),
-                param(due, 20),
-              ]
-            : [
-                param(order.customerName ?? "عميلنا", 40),
-                param(order.orderNumber, 20),
-                param(String(business.rows[0]?.name ?? ""), 50),
-                String(days),
-                param(due, 20),
-              ],
+        bodyParameters: custom?.bodyParameters ?? values,
       })
     } catch (caught) {
       error = caught instanceof Error ? caught.message.slice(0, 500) : String(caught)
@@ -116,7 +119,7 @@ export class LaundryMessenger implements LaundryMessengerPort {
           kind === "ready" ? "laundry_ready" : "laundry_reminder",
           order.id,
           to,
-          template.name,
+          templateName,
           wamid,
           wamid ? "sent" : "failed",
           error,

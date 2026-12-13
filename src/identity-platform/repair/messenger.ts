@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 
 import type { PostgresDatabase } from "../infrastructure/postgres/database"
+import type { WhatsAppCustomTextsService } from "../whatsapp/custom-texts"
 import type { WhatsAppMerchantConnectionService } from "../whatsapp/merchant-connection"
 import type { WhatsAppMessagingAccess } from "../whatsapp/messaging-plan"
 import { sendTemplateMessage, submitTemplate, type TemplateDefinition } from "../whatsapp/messaging"
@@ -49,7 +50,9 @@ export class RepairMessenger implements RepairMessengerPort {
     private readonly platform: WhatsAppPlatformService,
     private readonly templates: WhatsAppTemplatesService,
     private readonly merchantConnections: WhatsAppMerchantConnectionService | null,
-    private readonly messaging: Pick<WhatsAppMessagingAccess, "plan"> | null
+    private readonly messaging: Pick<WhatsAppMessagingAccess, "plan"> | null,
+    // Optional: the business's own approved wording for these messages.
+    private readonly customTexts: Pick<WhatsAppCustomTextsService, "forOwnNumber"> | null = null
   ) {}
 
   private async sender(
@@ -88,15 +91,8 @@ export class RepairMessenger implements RepairMessengerPort {
     const template = TEMPLATES[kind]
     let wamid: string | null = null
     let error: string | null = null
+    let templateName = template.name
     try {
-      const { context, own } = await this.sender(organizationId, template)
-      if (!own) {
-        const sent = await this.db.query<Row>(
-          `SELECT id FROM whatsapp_messages WHERE organization_id = $1 AND created_at > $2`,
-          [organizationId, new Date(Date.now() - 86_400_000).toISOString()]
-        )
-        if (sent.rows.length >= DAILY_MESSAGES_PER_ORGANIZATION) return "limit"
-      }
       const business = await this.db.query<Row>(`SELECT name FROM organizations WHERE id = $1`, [
         organizationId,
       ])
@@ -114,11 +110,28 @@ export class RepairMessenger implements RepairMessengerPort {
         ready: [customer, device, businessName, number, param(due, 20)],
         reminder: [customer, device, businessName, String(days), number],
       }
+      // The business's own wording, once Meta approved it on its number; Madar's otherwise.
+      const custom = this.customTexts
+        ? await this.customTexts
+            .forOwnNumber(organizationId, template, parameters[kind])
+            .catch(() => null)
+        : null
+      const { context, own } = custom
+        ? { context: custom.context, own: true }
+        : await this.sender(organizationId, template)
+      if (!own) {
+        const sent = await this.db.query<Row>(
+          `SELECT id FROM whatsapp_messages WHERE organization_id = $1 AND created_at > $2`,
+          [organizationId, new Date(Date.now() - 86_400_000).toISOString()]
+        )
+        if (sent.rows.length >= DAILY_MESSAGES_PER_ORGANIZATION) return "limit"
+      }
+      templateName = custom?.templateName ?? template.name
       wamid = await sendTemplateMessage(context.auth, context.phoneNumberId, {
         to,
-        templateName: template.name,
+        templateName,
         language: template.language,
-        bodyParameters: parameters[kind],
+        bodyParameters: custom?.bodyParameters ?? parameters[kind],
       })
     } catch (caught) {
       error = caught instanceof Error ? caught.message.slice(0, 500) : String(caught)
@@ -135,7 +148,7 @@ export class RepairMessenger implements RepairMessengerPort {
           `repair_${kind}`,
           ticket.id,
           to,
-          template.name,
+          templateName,
           wamid,
           wamid ? "sent" : "failed",
           error,

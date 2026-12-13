@@ -183,6 +183,7 @@ import { WhatsAppMerchantConnectionService } from "../../whatsapp/merchant-conne
 import { registerWhatsAppCampaigns, WhatsAppCampaignsService } from "../../whatsapp/campaigns"
 import { AddonsService } from "../../subscriptions/addons"
 import { WhatsAppMessagingAccess } from "../../whatsapp/messaging-plan"
+import { WhatsAppCustomTextsService } from "../../whatsapp/custom-texts"
 import { PackageEntitlementsService } from "../../subscriptions/entitlements"
 import { BranchAllowanceService } from "../../subscriptions/branches"
 import { MoyasarBillingService } from "../../billing/moyasar/service"
@@ -767,6 +768,8 @@ async function dispatchToProviders<T>(
   return { found: false }
 }
 
+const whatsAppCustomTextSchema = z.object({ body: z.string().max(2000) })
+
 export function createIdentityApiServer(
   container: IdentityPlatformContainer = createIdentityPlatform()
 ) {
@@ -1225,6 +1228,15 @@ export function createIdentityApiServer(
         new AddonsService(container.infrastructure.database)
       )
     : null
+  // A business's own wording for Madar's customer messages, on its own number.
+  const whatsAppCustomTexts =
+    container.infrastructure.database && whatsAppMerchantConnections
+      ? new WhatsAppCustomTextsService(
+          container.infrastructure.database,
+          whatsAppMerchantConnections,
+          whatsAppMessagingAccess
+        )
+      : null
   // Marketing campaigns to a business's own customers, from its own connected number.
   const whatsAppCampaigns =
     container.infrastructure.database && whatsAppMerchantConnections
@@ -1245,7 +1257,8 @@ export function createIdentityApiServer(
           posPaymentMethodsService,
           posSettingsService,
           whatsAppMerchantConnections,
-          whatsAppMessagingAccess
+          whatsAppMessagingAccess,
+          whatsAppCustomTexts
         )
       : null
   // What the Booking app does on its own: WhatsApp confirmations and reminders, and an invoice
@@ -1260,7 +1273,8 @@ export function createIdentityApiServer(
           bookingService,
           whatsAppPlatformService,
           whatsAppTemplatesService,
-          whatsAppMerchantConnections
+          whatsAppMerchantConnections,
+          whatsAppCustomTexts
         )
       : null
   registerBookingMessenger(bookingMessenger)
@@ -2024,7 +2038,8 @@ export function createIdentityApiServer(
       container.infrastructure.database,
       whatsAppPlatformService,
       whatsAppTemplatesService,
-      whatsAppMerchantConnections
+      whatsAppMerchantConnections,
+      whatsAppCustomTexts
     )
   }
 
@@ -2055,7 +2070,8 @@ export function createIdentityApiServer(
       whatsAppPlatformService,
       whatsAppTemplatesService,
       whatsAppMerchantConnections,
-      whatsAppMessagingAccess
+      whatsAppMessagingAccess,
+      whatsAppCustomTexts
     )
   }
 
@@ -7905,6 +7921,28 @@ export function createIdentityApiServer(
       // How the organization sends WhatsApp to its customers (whatsapp/merchant-connection.ts):
       // through its own WhatsApp Web, or automatically from its own business number connected with
       // Meta's Embedded Signup.
+      // The business's own wording for Madar's customer messages (whatsapp/custom-texts.ts).
+      if (url.pathname === "/v1/whatsapp/texts" || url.pathname.startsWith("/v1/whatsapp/texts/")) {
+        if (!whatsAppCustomTexts) {
+          return send(503, { code: "WHATSAPP_UNAVAILABLE", message: "WhatsApp is unavailable." })
+        }
+        if (method === "GET" && url.pathname === "/v1/whatsapp/texts") {
+          return send(200, await whatsAppCustomTexts.list(actor.organizationId))
+        }
+        if (!actor.modulePermissions.includes("settings:edit")) throw ERRORS.forbidden()
+        const textMatch = url.pathname.match(/^\/v1\/whatsapp\/texts\/([a-z_]+)$/)
+        if (textMatch && method === "PUT") {
+          const { body } = whatsAppCustomTextSchema.parse(await readJsonBody(request))
+          return send(
+            200,
+            await whatsAppCustomTexts.save(actor.organizationId, textMatch[1], body, actor.userId)
+          )
+        }
+        if (textMatch && method === "DELETE") {
+          return send(200, await whatsAppCustomTexts.remove(actor.organizationId, textMatch[1]))
+        }
+      }
+
       if (url.pathname.startsWith("/v1/whatsapp/connection")) {
         if (!whatsAppMerchantConnections) {
           return send(503, { code: "WHATSAPP_UNAVAILABLE", message: "WhatsApp is unavailable." })
