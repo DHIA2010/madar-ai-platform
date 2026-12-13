@@ -1539,12 +1539,15 @@ export default function CashierPage() {
   const [businessWhatsApp, setBusinessWhatsApp] = useState(false)
   useEffect(() => {
     let active = true
-    whatsAppConnectionService
-      .get()
-      .then((overview) => {
+    // Sending from the business number comes with the WhatsApp messaging app; without it the
+    // sale falls back to the usual delivery (print or the cashier's own WhatsApp).
+    Promise.all([whatsAppConnectionService.get(), whatsAppConnectionService.plan()])
+      .then(([overview, plan]) => {
         if (active) {
           setBusinessWhatsApp(
-            overview.sendMode === "business" && overview.connection?.status === "connected"
+            plan.autoSend &&
+              overview.sendMode === "business" &&
+              overview.connection?.status === "connected"
           )
         }
       })

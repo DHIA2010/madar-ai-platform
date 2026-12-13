@@ -179,6 +179,7 @@ import { registerAdsReportService, WhatsAppAdsReportService } from "../../whatsa
 import { WhatsAppMerchantConnectionService } from "../../whatsapp/merchant-connection"
 import { registerWhatsAppCampaigns, WhatsAppCampaignsService } from "../../whatsapp/campaigns"
 import { AddonsService } from "../../subscriptions/addons"
+import { WhatsAppMessagingAccess } from "../../whatsapp/messaging-plan"
 import { PackageEntitlementsService } from "../../subscriptions/entitlements"
 import { BranchAllowanceService } from "../../subscriptions/branches"
 import { MoyasarBillingService } from "../../billing/moyasar/service"
@@ -1214,6 +1215,13 @@ export function createIdentityApiServer(
           whatsAppPlatformService
         )
       : null
+  // The WhatsApp messaging app: what automatic sending, the custom reports and campaigns need.
+  const whatsAppMessagingAccess = container.infrastructure.database
+    ? new WhatsAppMessagingAccess(
+        container.infrastructure.database,
+        new AddonsService(container.infrastructure.database)
+      )
+    : null
   // Marketing campaigns to a business's own customers, from its own connected number.
   const whatsAppCampaigns =
     container.infrastructure.database && whatsAppMerchantConnections
@@ -1233,7 +1241,8 @@ export function createIdentityApiServer(
           posInvoicesService,
           posPaymentMethodsService,
           posSettingsService,
-          whatsAppMerchantConnections
+          whatsAppMerchantConnections,
+          whatsAppMessagingAccess
         )
       : null
   // What the Booking app does on its own: WhatsApp confirmations and reminders, and an invoice
@@ -1371,7 +1380,8 @@ export function createIdentityApiServer(
           whatsAppPlatformService,
           whatsAppTemplatesService,
           posShiftsService ?? null,
-          new AddonsService(container.infrastructure.database)
+          new AddonsService(container.infrastructure.database),
+          whatsAppMessagingAccess
         )
       : null
   registerDailyReportService(whatsAppDailyReportService)
@@ -1565,8 +1575,9 @@ export function createIdentityApiServer(
           whatsAppPlatformService,
           whatsAppTemplatesService,
           campaignCheckupService,
-          // The same paid add-on as the cashier's daily report decides its plan.
-          new AddonsService(container.infrastructure.database)
+          // The same plan as the cashier's daily report.
+          new AddonsService(container.infrastructure.database),
+          whatsAppMessagingAccess
         )
       : null
   registerAdsReportService(whatsAppAdsReportService)
@@ -3644,6 +3655,9 @@ export function createIdentityApiServer(
           url,
           actor,
           service: whatsAppCampaigns,
+          requireCampaigns: whatsAppMessagingAccess
+            ? (organizationId) => whatsAppMessagingAccess.requireCampaigns(organizationId)
+            : undefined,
           uploadImage: container.infrastructure.objectStorage
             ? (organizationId, body, contentType) =>
                 // Beside the product pictures: a folder the live storage already accepts.
@@ -7940,6 +7954,21 @@ export function createIdentityApiServer(
         )
       }
 
+      // What the WhatsApp messaging app opens for this organization (whatsapp/messaging-plan.ts).
+      if (method === "GET" && url.pathname === "/v1/whatsapp/messaging-plan") {
+        if (!whatsAppMessagingAccess) {
+          return send(200, {
+            subscribed: true,
+            autoSend: true,
+            customReports: true,
+            campaigns: true,
+            addonUntil: null,
+            graceUntil: null,
+          })
+        }
+        return send(200, await whatsAppMessagingAccess.plan(actor.organizationId))
+      }
+
       // What the organization's plans unlock (subscriptions/entitlements.ts) -- for the app to show
       // locked features; the server enforces each one on its own route.
       if (method === "GET" && url.pathname === "/v1/entitlements") {
@@ -7951,6 +7980,7 @@ export function createIdentityApiServer(
             procurement: true,
             customReports: true,
             invoicing: true,
+            whatsappCampaigns: true,
             maxAdPlatforms: null,
             maxStores: null,
           })

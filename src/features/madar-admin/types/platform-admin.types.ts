@@ -132,6 +132,7 @@ export interface PackageEntitlements {
   procurement?: boolean
   customReports?: boolean
   invoicing?: boolean
+  whatsappCampaigns?: boolean
   maxAdPlatforms?: number
   maxStores?: number
 }

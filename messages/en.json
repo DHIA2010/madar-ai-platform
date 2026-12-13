@@ -931,6 +931,19 @@
           "A loyalty card in your colours and a QR code to join",
           "An Apple Wallet card with balance and near-the-store alerts"
         ]
+      },
+      "whatsapp": {
+        "name": "WhatsApp Messaging",
+        "shortDescription": "Your invoices, reports and offers reach customers on WhatsApp from your own business number.",
+        "detailDescription": "Connect your business WhatsApp number once and Madar sends each customer their invoice automatically after every sale, and sends you the custom daily report and the ads report. The advanced package adds WhatsApp campaigns to send your offers to customers, with audiences, scheduling and results. Meta bills your business WhatsApp account for the messages themselves.",
+        "priceLabel": "From 79 SAR / month",
+        "features": [
+          "Invoice sent automatically after every sale",
+          "Invoices and quotes from your own number",
+          "Custom daily report and ads report",
+          "WhatsApp campaigns to your customers (advanced)",
+          "Audiences, scheduling and results (advanced)"
+        ]
       }
     },
     "bundle": {
@@ -5503,7 +5516,12 @@
         "forbidden": "You don't have permission to change settings."
       },
       "loadError": "Couldn't load WhatsApp settings.",
-      "retry": "Try again"
+      "retry": "Try again",
+      "app": {
+        "grace": "Automatic sending from your number is now part of the WhatsApp Messaging app. It stays free for you until {date}, then you'll need to subscribe to keep it.",
+        "required": "Automatic invoice sending from your number is in the WhatsApp Messaging app (from 79 SAR a month). Booking and laundry messages stay as they are.",
+        "cta": "See the packages"
+      }
     },
     "scheduledReports": {
       "title": "Scheduled WhatsApp reports",
@@ -5572,6 +5590,11 @@
         "minute": "Minute",
         "done": "Done",
         "endOfDay": "End of day"
+      },
+      "app": {
+        "title": "The custom report is in the WhatsApp Messaging app",
+        "body": "Up to 5 numbers, 3 sends a day and a period you choose for each, plus the ads report and automatic invoice sending. From 79 SAR a month.",
+        "cta": "See the WhatsApp Messaging packages"
       }
     }
   },
@@ -6576,7 +6599,8 @@
         "invoicing": "Invoicing & Quotations",
         "accounting": "Accounting",
         "booking": "Booking",
-        "loyalty": "Loyalty"
+        "loyalty": "Loyalty",
+        "whatsapp": "WhatsApp Messaging"
       }
     }
   },
@@ -6779,7 +6803,8 @@
           "invoicing": "Invoicing & Quotations",
           "accounting": "Accounting",
           "booking": "Booking",
-          "loyalty": "Loyalty"
+          "loyalty": "Loyalty",
+          "whatsapp": "WhatsApp Messaging"
         }
       },
       "types": {

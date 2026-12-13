@@ -31,6 +31,7 @@ const APPLICATION_LABEL_AR: Record<PurchasableApplication, string> = {
   accounting: "المحاسبة",
   booking: "الحجوزات",
   loyalty: "الولاء",
+  whatsapp: "مراسلة واتساب",
   madarComplete: "مدار الكامل",
 }
 

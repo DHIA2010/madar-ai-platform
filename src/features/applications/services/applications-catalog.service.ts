@@ -9,6 +9,7 @@ import {
   FileBarChart,
   FileSignature,
   Gift,
+  MessageCircle,
   Radio,
   ShoppingBag,
   Truck,
@@ -45,6 +46,7 @@ export const APPLICATION_SETTINGS_KEY: Record<ApplicationCategoryId, keyof Organ
   accounting: "accountingEnabled",
   booking: "bookingEnabled",
   loyalty: "loyaltyEnabled",
+  whatsapp: "whatsappEnabled",
 }
 
 // Which application categories this organization currently has activated -- the single shared
@@ -87,6 +89,7 @@ export const APPLICATION_TRIAL_ENDS_AT_KEY: Record<
   accounting: "accountingTrialEndsAt",
   booking: "bookingTrialEndsAt",
   loyalty: "loyaltyTrialEndsAt",
+  whatsapp: "whatsappTrialEndsAt",
 }
 
 export const APPLICATION_TRIAL_USED_KEY: Record<ApplicationCategoryId, keyof OrganizationSettings> =
@@ -104,6 +107,7 @@ export const APPLICATION_TRIAL_USED_KEY: Record<ApplicationCategoryId, keyof Org
     accounting: "accountingTrialUsed",
     booking: "bookingTrialUsed",
     loyalty: "loyaltyTrialUsed",
+    whatsapp: "whatsappTrialUsed",
   }
 
 // Whether the org can still start a trial for this category -- never used before, and not
@@ -342,6 +346,24 @@ export const APPLICATION_CATALOG_DATA: ApplicationCatalogItem[] = [
     accent: {
       iconWrapperClassName: "bg-[#fdf2f8] text-[#be185d]",
       primaryButtonClassName: "bg-[#be185d] text-white hover:bg-[#9d174d]",
+    },
+    pricingModel: "paid",
+    hasPriceLabel: true,
+    featuresDisplay: "checklist",
+    featureCount: 5,
+    hasPrimaryCta: true,
+    subscriptionStatus: "not_subscribed",
+  },
+  // Automatic invoices, custom reports and campaigns from the merchant's own WhatsApp number --
+  // its own subscription (whatsappEnabled), enforced by whatsapp/messaging-plan.ts.
+  {
+    id: "whatsapp",
+    category: "whatsapp",
+    tabCategory: "madarApps",
+    icon: MessageCircle,
+    accent: {
+      iconWrapperClassName: "bg-[#ecfdf5] text-[#15803d]",
+      primaryButtonClassName: "bg-[#15803d] text-white hover:bg-[#166534]",
     },
     pricingModel: "paid",
     hasPriceLabel: true,

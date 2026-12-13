@@ -52,6 +52,7 @@ export const INTEREST_APPS: { id: string; label: string }[] = [
   { id: "accounting", label: "المحاسبة" },
   { id: "booking", label: "الحجوزات" },
   { id: "loyalty", label: "الولاء" },
+  { id: "whatsapp", label: "مراسلة واتساب" },
   { id: "ai", label: "الذكاء الاصطناعي" },
 ]
 export const interestLabel = (id: string) => INTEREST_APPS.find((app) => app.id === id)?.label ?? id

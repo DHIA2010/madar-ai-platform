@@ -39,6 +39,7 @@ export function parseEntitlements(value: unknown): PackageEntitlements {
     "procurement",
     "customReports",
     "invoicing",
+    "whatsappCampaigns",
   ] as const) {
     if (raw[key] === true) entitlements[key] = true
   }

@@ -23,6 +23,7 @@ export type EntitlementSwitch =
   | "procurement"
   | "customReports"
   | "invoicing"
+  | "whatsappCampaigns"
 
 export interface OrganizationEntitlements {
   invoiceReader: boolean
@@ -31,6 +32,7 @@ export interface OrganizationEntitlements {
   procurement: boolean
   customReports: boolean
   invoicing: boolean
+  whatsappCampaigns: boolean
   // null = no limit.
   maxAdPlatforms: number | null
   maxStores: number | null
@@ -43,6 +45,7 @@ const SWITCHES: EntitlementSwitch[] = [
   "procurement",
   "customReports",
   "invoicing",
+  "whatsappCampaigns",
 ]
 const LIVE = new Set(["active", "trial", "overdue"])
 // What a trial of each app unlocks: everything its own plans can include.
@@ -55,10 +58,12 @@ const TRIAL_GRANTS: Record<string, EntitlementSwitch[]> = {
     "procurement",
     "customReports",
     "invoicing",
+    "whatsappCampaigns",
   ],
   advertising: ["customRoles", "customReports"],
   ecommerce: ["customRoles", "customReports"],
   booking: ["customRoles", "customReports"],
+  whatsapp: ["whatsappCampaigns"],
 }
 const LIMIT_SOURCES: Record<"maxAdPlatforms" | "maxStores", string[]> = {
   maxAdPlatforms: ["advertising", "madarComplete"],
@@ -98,6 +103,7 @@ export async function loadOrganizationEntitlements(
     procurement: false,
     customReports: false,
     invoicing: false,
+    whatsappCampaigns: false,
     maxAdPlatforms: null,
     maxStores: null,
   }
@@ -142,6 +148,7 @@ const SWITCH_LABEL: Record<EntitlementSwitch, string> = {
   procurement: "suppliers, purchases and expenses",
   customReports: "custom reports",
   invoicing: "invoicing and quotations",
+  whatsappCampaigns: "WhatsApp campaigns",
 }
 
 export function planFeatureNotIncluded(feature: string, message: string): IdentityError {

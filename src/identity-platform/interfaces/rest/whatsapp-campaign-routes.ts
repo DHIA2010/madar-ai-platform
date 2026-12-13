@@ -46,6 +46,9 @@ export async function handleWhatsAppCampaignRoute(input: {
     | null
   send: Send
   readJsonBody: () => Promise<unknown>
+  // Refuses an organization without the campaigns (the WhatsApp messaging app's advanced package).
+  // Reading what was already sent stays open.
+  requireCampaigns?: (organizationId: string) => Promise<void>
 }): Promise<boolean> {
   const { method, url, actor, service } = input
   if (!url.pathname.startsWith("/v1/customers/campaigns")) return false
@@ -65,6 +68,7 @@ export async function handleWhatsAppCampaignRoute(input: {
   const org = actor.organizationId
   const path = url.pathname.slice("/v1/customers/campaigns".length)
   const body = () => input.readJsonBody()
+  if (method !== "GET" && input.requireCampaigns) await input.requireCampaigns(org)
 
   if (path === "" || path === "/") {
     if (method === "GET") {

@@ -10,6 +10,7 @@ import { sendTemplateMessage, uploadMedia } from "./messaging"
 import type { WhatsAppPlatformService } from "./platform-config"
 import { POS_INVOICE_TEMPLATE, type WhatsAppTemplatesService } from "./templates"
 import type { WhatsAppMerchantConnectionService } from "./merchant-connection"
+import type { WhatsAppMessagingAccess } from "./messaging-plan"
 import { toWhatsAppNumber } from "./phone"
 
 export { toWhatsAppNumber }
@@ -52,7 +53,9 @@ export class WhatsAppInvoiceSender {
     // Optional: the receipt title/description printed on the receipt (POS settings).
     private readonly posSettings: PosSettingsService | null = null,
     // Optional: an organization that connected its own business number sends from it.
-    private readonly merchantConnections: WhatsAppMerchantConnectionService | null = null
+    private readonly merchantConnections: WhatsAppMerchantConnectionService | null = null,
+    // Optional: sending from the merchant's own number needs the WhatsApp messaging app.
+    private readonly messaging: Pick<WhatsAppMessagingAccess, "requireAutoSend"> | null = null
   ) {}
 
   // The store's current logo, as on the printed receipt -- PNG or JPEG only (what a PDF embeds);
@@ -189,6 +192,8 @@ export class WhatsAppInvoiceSender {
     // from Madar's -- which Madar pays for, hence the daily cap below.
     const merchantContext =
       (await this.merchantConnections?.sendingContext(input.organizationId)) ?? null
+    if (merchantContext && this.messaging)
+      await this.messaging.requireAutoSend(input.organizationId)
 
     const since = new Date(Date.now() - 24 * 60 * 60_000)
     const sentToday = await this.database.query<{ count: string | number }>(

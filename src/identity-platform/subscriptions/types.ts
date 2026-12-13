@@ -15,6 +15,7 @@ export const SUBSCRIPTION_APPLICATIONS = [
   "accounting",
   "booking",
   "loyalty",
+  "whatsapp",
 ] as const
 export type SubscriptionApplication = (typeof SUBSCRIPTION_APPLICATIONS)[number]
 

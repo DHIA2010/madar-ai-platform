@@ -321,6 +321,9 @@ export function WhatsAppCampaignsPage() {
   const locale = useLocale() as Locale
   const { tx, ar } = useTx()
   const [connected, setConnected] = useState<boolean | null>(null)
+  // Campaigns are in the WhatsApp messaging app's advanced package; graceUntil is the free period
+  // of businesses that ran campaigns before the app existed.
+  const [plan, setPlan] = useState<{ campaigns: boolean; graceUntil: string | null } | null>(null)
   const [tab, setTab] = useState<"campaigns" | "offers">("campaigns")
   const [campaigns, setCampaigns] = useState<WhatsAppCampaign[] | null>(null)
   const [offers, setOffers] = useState<WhatsAppOffer[] | null>(null)
@@ -344,6 +347,10 @@ export function WhatsAppCampaignsPage() {
       .connected()
       .then(setConnected)
       .catch(() => setConnected(false))
+    whatsAppCampaignsService
+      .plan()
+      .then(setPlan)
+      .catch(() => setPlan({ campaigns: false, graceUntil: null }))
     load()
   }, [load])
 
@@ -378,7 +385,7 @@ export function WhatsAppCampaignsPage() {
             </p>
           </div>
         </div>
-        {connected ? (
+        {connected && plan?.campaigns ? (
           <div className="flex flex-wrap gap-2">
             <button type="button" className={SECONDARY} onClick={() => setOfferOpen(true)}>
               <Plus className="size-4" />
@@ -392,9 +399,54 @@ export function WhatsAppCampaignsPage() {
         ) : null}
       </header>
 
-      {connected === null ? (
+      {plan?.graceUntil ? (
+        <div className="rounded-[14px] border border-[#fde68a] bg-[#fffbeb] px-4 py-3 text-[13px] leading-6 text-[#92400e]">
+          {tx(
+            `حملات واتساب صارت ضمن الباقة المتقدمة من تطبيق «مراسلة واتساب». تبقى مفعّلة لك مجانًا حتى ${new Date(plan.graceUntil).toLocaleDateString("ar-SA-u-ca-gregory-nu-latn")}، وبعدها تحتاج الاشتراك لتكمل.`,
+            `WhatsApp campaigns are now in the advanced package of the WhatsApp Messaging app. They stay free for you until ${new Date(plan.graceUntil).toLocaleDateString("en-GB")}, then you'll need to subscribe.`
+          )}{" "}
+          <Link href={ROUTES.marketplaceDetails("whatsapp")} className="font-bold underline">
+            {tx("عرض الباقات", "See the packages")}
+          </Link>
+        </div>
+      ) : plan && !plan.campaigns && (campaigns ?? []).length > 0 ? (
+        <div className="rounded-[14px] border border-[#bfdbfe] bg-[#eff6ff] px-4 py-3 text-[13px] leading-6 text-[#1e3a8a]">
+          {tx(
+            "حملاتك السابقة ونتائجها هنا. لإرسال حملات جديدة اشترك في الباقة المتقدمة من «مراسلة واتساب».",
+            "Your past campaigns and results are here. To send new ones, subscribe to the WhatsApp Messaging advanced package."
+          )}{" "}
+          <Link href={ROUTES.marketplaceDetails("whatsapp")} className="font-bold underline">
+            {tx("عرض الباقات", "See the packages")}
+          </Link>
+        </div>
+      ) : null}
+
+      {connected === null || plan === null ? (
         <div className="flex justify-center py-16 text-[#6b7b96]">
           <Loader2 className="size-5 animate-spin" />
+        </div>
+      ) : !plan.campaigns && !(campaigns ?? []).length ? (
+        <div
+          className={cn(PANEL, "mx-auto flex max-w-xl flex-col items-center gap-3 p-8 text-center")}
+        >
+          <span className="flex size-14 items-center justify-center rounded-2xl bg-[#ecfdf5] text-[#16a34a]">
+            <Megaphone className="size-7" />
+          </span>
+          <h2 className={cn("text-[18px] font-extrabold", HEADING)}>
+            {tx(
+              "الحملات في الباقة المتقدمة من «مراسلة واتساب»",
+              "Campaigns are in the WhatsApp Messaging advanced package"
+            )}
+          </h2>
+          <p className={cn("text-[13px] leading-6", MUTED)}>
+            {tx(
+              "أرسل عروضك لعملائك من رقم منشأتك، واختر الشريحة، وجدول الإرسال، وتابع من قرأ ومن نقر ومن اشترى. الباقة المتقدمة 149 ر.س شهريًا، ورسوم الرسائل تدفعها لـ Meta مباشرة.",
+              "Send your offers to customers from your business number, pick the audience, schedule it, and see who read, clicked and bought. The advanced package is 149 SAR a month; Meta bills you for the messages directly."
+            )}
+          </p>
+          <Link href={ROUTES.marketplaceDetails("whatsapp")} className={PRIMARY}>
+            {tx("اشترك في مراسلة واتساب", "Subscribe to WhatsApp Messaging")}
+          </Link>
         </div>
       ) : !connected ? (
         <div

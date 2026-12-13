@@ -90,7 +90,7 @@ alter table subscription_activation_requests
     check (application in (
       'advertising', 'ecommerce', 'pos', 'madarApps', 'procurement', 'expenses', 'ai',
       'customReports', 'promotions', 'invoicing', 'accounting', 'booking',
-      'loyalty', 'madarComplete'
+      'loyalty', 'whatsapp', 'madarComplete'
     ));
 
 alter table billing_moyasar_payments
@@ -100,5 +100,5 @@ alter table billing_moyasar_payments
     check (application in (
       'advertising', 'ecommerce', 'pos', 'madarApps', 'procurement', 'expenses', 'ai',
       'customReports', 'promotions', 'invoicing', 'accounting', 'booking',
-      'loyalty', 'madarComplete'
+      'loyalty', 'whatsapp', 'madarComplete'
     ));

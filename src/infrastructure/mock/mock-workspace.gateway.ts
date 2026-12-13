@@ -39,6 +39,7 @@ const MOCK_APPLICATIONS = [
   "accounting",
   "booking",
   "loyalty",
+  "whatsapp",
 ] as const
 
 export class MockWorkspaceGateway implements WorkspaceGateway {

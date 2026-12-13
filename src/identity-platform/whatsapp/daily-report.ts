@@ -6,6 +6,7 @@ import { PAYMENT_METHOD_CATALOG, type PaymentKind } from "../pos/payment-methods
 import type { PosShiftsService } from "../pos/shifts-service"
 import { ReadyReportsRepository } from "../reports/ready-reports-repository"
 import type { AddonsService } from "../subscriptions/addons"
+import type { WhatsAppMessagingAccess } from "./messaging-plan"
 import { toWhatsAppNumber } from "./invoice-sender"
 import { sendTemplateMessage } from "./messaging"
 import type { WhatsAppPlatformService } from "./platform-config"
@@ -279,18 +280,27 @@ export class WhatsAppDailyReportService {
     private readonly templates: WhatsAppTemplatesService,
     private readonly shifts: PosShiftsService | null,
     // Optional: without it every organization is on the free plan.
-    private readonly addons: AddonsService | null = null
+    private readonly addons: AddonsService | null = null,
+    // Optional: the WhatsApp messaging app, which includes the custom report.
+    private readonly messaging: Pick<WhatsAppMessagingAccess, "plan"> | null = null
   ) {
     this.readyReports = new ReadyReportsRepository(db)
   }
 
-  // The organization's plan: the paid add-on while it runs, the free report otherwise.
+  // The organization's plan: the custom report with the WhatsApp messaging app (or the old paid
+  // add-on while it runs), the free report otherwise.
   async plan(organizationId: string): Promise<DailyReportSettings["plan"]> {
     const active = this.addons
       ? await this.addons.active(organizationId, DAILY_REPORT_ADDON).catch(() => null)
       : null
-    return active
-      ? { paid: true, until: active.currentPeriodEnd, limits: PAID_DAILY_REPORT_LIMITS }
+    if (active) {
+      return { paid: true, until: active.currentPeriodEnd, limits: PAID_DAILY_REPORT_LIMITS }
+    }
+    const messaging = this.messaging
+      ? await this.messaging.plan(organizationId).catch(() => null)
+      : null
+    return messaging?.customReports
+      ? { paid: true, until: null, limits: PAID_DAILY_REPORT_LIMITS }
       : { paid: false, until: null, limits: FREE_DAILY_REPORT_LIMITS }
   }
 

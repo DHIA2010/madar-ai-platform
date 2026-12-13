@@ -8,7 +8,14 @@ import type { ApplicationCategoryId } from "@/features/applications"
 // reason -- see its own comment).
 export type AiChatScopeCategory = Exclude<
   ApplicationCategoryId,
-  "ai" | "customReports" | "promotions" | "invoicing" | "accounting" | "booking" | "loyalty"
+  | "ai"
+  | "customReports"
+  | "promotions"
+  | "invoicing"
+  | "accounting"
+  | "booking"
+  | "loyalty"
+  | "whatsapp"
 >
 
 export type ChatMessageRole = "user" | "assistant" | "system_notice"

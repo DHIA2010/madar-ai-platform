@@ -407,6 +407,24 @@ export default function AdsReportSettings() {
                 </div>
               </div>
             ) : null}
+            {!paid && !addon?.isActive ? (
+              <div className="flex flex-col gap-3 rounded-[14px] border border-[#dbe5f5] bg-[#f6f9ff] p-4">
+                <div>
+                  <p className="text-[13.5px] font-bold text-[#1e3a8a]">{tReports("app.title")}</p>
+                  <p className="mt-1 text-[12px] leading-6 text-[#475467]">
+                    {tReports("app.body")}
+                  </p>
+                </div>
+                <div>
+                  <Link
+                    href={ROUTES.marketplaceDetails("whatsapp")}
+                    className="inline-flex items-center gap-2 rounded-[10px] bg-[#2563eb] px-4 py-2.5 text-[12.5px] font-bold text-white hover:bg-[#1d4ed8]"
+                  >
+                    {tReports("app.cta")}
+                  </Link>
+                </div>
+              </div>
+            ) : null}
           </section>
 
           <Section

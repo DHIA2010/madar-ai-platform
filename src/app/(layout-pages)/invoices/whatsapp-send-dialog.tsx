@@ -91,12 +91,15 @@ function ShareBody({
 
   useEffect(() => {
     let cancelled = false
-    whatsAppConnectionService
-      .get()
-      .then((overview) => {
+    // Sending from the business number comes with the WhatsApp messaging app; without it the
+    // dialog opens the cashier's own WhatsApp instead.
+    Promise.all([whatsAppConnectionService.get(), whatsAppConnectionService.plan()])
+      .then(([overview, plan]) => {
         if (!cancelled) {
           setAutomatic(
-            overview.sendMode === "business" && overview.connection?.status === "connected"
+            plan.autoSend &&
+              overview.sendMode === "business" &&
+              overview.connection?.status === "connected"
           )
         }
       })

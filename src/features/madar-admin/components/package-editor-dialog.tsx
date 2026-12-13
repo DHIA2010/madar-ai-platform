@@ -23,6 +23,7 @@ type EntitlementSwitch =
   | "procurement"
   | "customReports"
   | "invoicing"
+  | "whatsappCampaigns"
 
 // The switches a package can turn on (see the backend's subscriptions/entitlements.ts).
 const ENTITLEMENT_SWITCHES: Array<{ key: EntitlementSwitch; label: string; hint: string }> = [
@@ -55,6 +56,11 @@ const ENTITLEMENT_SWITCHES: Array<{ key: EntitlementSwitch; label: string; hint:
     key: "invoicing",
     label: "الفواتير وعروض الأسعار",
     hint: "تطبيق فواتير المنشآت وعروض الأسعار بدون اشتراك منفصل فيه.",
+  },
+  {
+    key: "whatsappCampaigns",
+    label: "حملات واتساب",
+    hint: "إرسال العروض للعملاء من رقم المنشأة (الباقة المتقدمة من مراسلة واتساب).",
   },
 ]
 

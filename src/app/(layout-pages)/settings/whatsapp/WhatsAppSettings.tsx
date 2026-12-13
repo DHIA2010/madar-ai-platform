@@ -27,13 +27,16 @@ import {
   Zap,
 } from "lucide-react"
 import { useLocale, useTranslations } from "next-intl"
+import Link from "next/link"
 import { toast } from "sonner"
 
 import { AppError } from "@/lib/errors/app-error"
 import { localeDirection, type Locale } from "@/i18n/locales"
 import { cn } from "@/lib/utils"
+import { ROUTES } from "@/constants/routes"
 import {
   whatsAppConnectionService,
+  type WhatsAppMessagingPlan,
   type WhatsAppConnectionOverview,
   type WhatsAppSendMode,
 } from "@/features/settings/services/whatsapp-connection.service"
@@ -60,6 +63,8 @@ export default function WhatsAppSettings() {
   const [view, setView] = useState<WhatsAppSendMode>("web")
   const [saving, setSaving] = useState(false)
   const [phase, setPhase] = useState<SignupPhase>("idle")
+  // Automatic sending from the business number comes with the WhatsApp messaging app.
+  const [plan, setPlan] = useState<WhatsAppMessagingPlan | null>(null)
 
   const load = useCallback(async () => {
     setLoadFailed(false)
@@ -74,6 +79,10 @@ export default function WhatsAppSettings() {
 
   useEffect(() => {
     void load()
+    whatsAppConnectionService
+      .plan()
+      .then(setPlan)
+      .catch(() => setPlan(null))
   }, [load])
 
   const failMessage = (error: unknown, fallback: string) =>
@@ -193,6 +202,28 @@ export default function WhatsAppSettings() {
           onSelect={() => setView("business")}
         />
       </div>
+
+      {view === "business" && plan && (plan.graceUntil || !plan.autoSend) ? (
+        <div
+          className={cn(
+            "rounded-[14px] border px-4 py-3 text-[13px] leading-6",
+            plan.graceUntil
+              ? "border-[#fde68a] bg-[#fffbeb] text-[#92400e]"
+              : "border-[#bfdbfe] bg-[#eff6ff] text-[#1e3a8a]"
+          )}
+        >
+          {plan.graceUntil
+            ? t("app.grace", {
+                date: new Date(plan.graceUntil).toLocaleDateString(
+                  locale === "ar" ? "ar-SA-u-ca-gregory-nu-latn" : "en-GB"
+                ),
+              })
+            : t("app.required")}{" "}
+          <Link href={ROUTES.marketplaceDetails("whatsapp")} className="font-bold underline">
+            {t("app.cta")}
+          </Link>
+        </div>
+      ) : null}
 
       {view === "web" ? (
         <WebGuide

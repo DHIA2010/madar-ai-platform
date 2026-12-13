@@ -9,6 +9,7 @@ import { sendTemplateMessage } from "./messaging"
 import { toWhatsAppNumber } from "./phone"
 import type { WhatsAppPlatformService } from "./platform-config"
 import type { AddonsService } from "../subscriptions/addons"
+import type { WhatsAppMessagingAccess } from "./messaging-plan"
 
 import { DAILY_REPORT_ADDON } from "./daily-report"
 import { ADS_REPORT_TEMPLATE, type WhatsAppTemplatesService } from "./templates"
@@ -244,15 +245,21 @@ export class WhatsAppAdsReportService {
     private readonly templates: WhatsAppTemplatesService,
     private readonly checkup: AdsReportCheckup,
     // Optional: without it every organization is on the free plan.
-    private readonly addons: AddonsService | null = null
+    private readonly addons: AddonsService | null = null,
+    // Optional: the WhatsApp messaging app, which includes the ads report.
+    private readonly messaging: Pick<WhatsAppMessagingAccess, "plan"> | null = null
   ) {}
 
-  // The organization's plan: the paid add-on for scheduled reports while it runs.
+  // The organization's plan: the WhatsApp messaging app (or the old paid add-on while it runs).
   private async plan(organizationId: string): Promise<AdsReportSettings["plan"]> {
     const active = this.addons
       ? await this.addons.active(organizationId, DAILY_REPORT_ADDON).catch(() => null)
       : null
-    return active ? { paid: true, until: active.currentPeriodEnd } : { paid: false, until: null }
+    if (active) return { paid: true, until: active.currentPeriodEnd }
+    const messaging = this.messaging
+      ? await this.messaging.plan(organizationId).catch(() => null)
+      : null
+    return messaging?.customReports ? { paid: true, until: null } : { paid: false, until: null }
   }
 
   // Whether the cashier's daily report is switched on: on the free plan it holds the account's

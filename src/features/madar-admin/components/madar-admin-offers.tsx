@@ -31,6 +31,7 @@ const BONUS_APPLICATIONS: PurchasableApplication[] = [
   "invoicing",
   "ai",
   "loyalty",
+  "whatsapp",
   "booking",
   "advertising",
   "ecommerce",

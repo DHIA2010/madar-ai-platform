@@ -14,6 +14,7 @@ export type ApplicationCategoryId =
   | "accounting"
   | "booking"
   | "loyalty"
+  | "whatsapp"
 
 export type ApplicationPricingModel = "free" | "paid"
 

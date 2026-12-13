@@ -224,6 +224,24 @@ export const BOOKING_FEATURES = [
   "فرع واحد (فروع إضافية بـ 99 ر.س/شهر أو 999 ر.س/سنة)",
 ]
 
+// The WhatsApp messaging app (decided 28 November 2026): two packages, from the merchant's own
+// business number. It replaces the daily report's paid add-on, which is no longer sold. Meta bills
+// the merchant's WhatsApp account for the messages themselves. Migration 208 matches.
+export const WHATSAPP_BASIC_FEATURES = [
+  "إرسال الفاتورة للعميل تلقائيًا على واتساب بعد كل عملية بيع",
+  "إرسال الفواتير وعروض الأسعار من رقم منشأتك",
+  "التقرير اليومي المخصص: حتى 5 أرقام و3 مرات يوميًا وفترة تختارها",
+  "تقرير الإعلانات اليومي على واتساب",
+  "رسوم رسائل واتساب تُدفع لميتا مباشرة من حساب منشأتك",
+]
+export const WHATSAPP_ADVANCED_FEATURES = [
+  "كل مزايا الأساسية",
+  "حملات واتساب: أرسل عروضك لعملائك من رقم منشأتك",
+  "شرائح العملاء: الجدد والمنقطعون والأكثر شراءً وأعضاء الولاء",
+  "جدولة الحملات ونتائج الإرسال والقراءة",
+  "إلغاء الاشتراك تلقائيًا لمن لا يرغب بالعروض",
+]
+
 const single = (name: string, monthly: number, features: string[]): DefaultPackage => ({
   ...tier("starter", name, monthly, features, { recommended: true, sellsBranches: false }),
 })
@@ -314,6 +332,24 @@ export function defaultPricingFor(application: PurchasableApplication): {
           },
         ],
       }
+    case "whatsapp":
+      return {
+        mode: "packages",
+        packages: [
+          {
+            ...tier("starter", "الأساسية", 79, WHATSAPP_BASIC_FEATURES, { sellsBranches: false }),
+            legacyPlanTier: null,
+          },
+          {
+            ...tier("growth", "المتقدمة", 149, WHATSAPP_ADVANCED_FEATURES, {
+              recommended: true,
+              sellsBranches: false,
+              entitlements: { whatsappCampaigns: true },
+            }),
+            legacyPlanTier: null,
+          },
+        ],
+      }
     case "customReports":
       return {
         mode: "fixed",
@@ -364,6 +400,7 @@ export function defaultPricingFor(application: PurchasableApplication): {
               procurement: true,
               customReports: true,
               invoicing: true,
+              whatsappCampaigns: true,
             },
             isRecommended: true,
             legacyPlanTier: null,

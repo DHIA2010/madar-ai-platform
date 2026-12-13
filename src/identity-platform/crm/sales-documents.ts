@@ -40,6 +40,7 @@ const APPLICATION_NAME: Record<string, string> = {
   accounting: "المحاسبة",
   booking: "الحجوزات",
   loyalty: "الولاء",
+  whatsapp: "مراسلة واتساب",
   madarApps: "تطبيقات مدار",
   madarComplete: "مدار الكامل",
 }

@@ -569,6 +569,13 @@ describe("add-on checkout", () => {
   })
 
   it("prices the WhatsApp report add-on from Madar Admin and runs it for the period paid", async () => {
+    // Off sale since the WhatsApp messaging app replaced it (migration 208); Madar Admin can still
+    // put an add-on back on sale.
+    await new AddonsService(database).updatePrice(
+      "whatsapp_daily_report",
+      { monthlyPriceHalalas: 7000, yearlyPriceHalalas: 75000, isActive: true },
+      USER_A
+    )
     const monthly = await service.createAddonCheckout(actor(), {
       addonCode: "whatsapp_daily_report",
       interval: "monthly",

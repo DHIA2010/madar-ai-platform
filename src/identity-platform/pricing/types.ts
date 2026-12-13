@@ -27,6 +27,8 @@ export interface PackageEntitlements {
   customReports?: boolean
   // Invoicing & Quotations (B2B tax invoices), without its own subscription.
   invoicing?: boolean
+  // WhatsApp campaigns (the WhatsApp messaging app's advanced package).
+  whatsappCampaigns?: boolean
   // How many ad platforms (Meta, Google Ads, TikTok, Snapchat) can be connected.
   maxAdPlatforms?: number
   // How many stores (Salla, Zid, Shopify) can be connected.

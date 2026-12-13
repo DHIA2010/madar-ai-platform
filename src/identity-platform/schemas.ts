@@ -303,6 +303,7 @@ export const requestApplicationActivationSchema = z.object({
     "accounting",
     "booking",
     "loyalty",
+    "whatsapp",
     "madarComplete",
   ]),
   // The package and period chosen -- priced server-side against current Madar Admin pricing.
@@ -1559,6 +1560,7 @@ export const activateFreeApplicationSchema = z.object({
     "accounting",
     "booking",
     "loyalty",
+    "whatsapp",
     "madarComplete",
   ]),
 })
@@ -1581,6 +1583,7 @@ export const startApplicationTrialSchema = z.object({
     "accounting",
     "booking",
     "loyalty",
+    "whatsapp",
     "madarComplete",
   ]),
 })

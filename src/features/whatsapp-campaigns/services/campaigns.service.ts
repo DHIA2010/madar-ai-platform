@@ -124,6 +124,11 @@ export const whatsAppCampaignsService = {
         (overview) =>
           overview.sendMode === "business" && overview.connection?.status === "connected"
       ),
+  // What the WhatsApp messaging app opens (campaigns are in its advanced package).
+  plan: () =>
+    client.get<{ campaigns: boolean; subscribed: boolean; graceUntil: string | null }>(
+      ["", "v1", "whatsapp", "messaging-plan"].join(SEPARATOR)
+    ),
   list: () => client.get<{ items: WhatsAppCampaign[] }>(base).then((response) => response.items),
   get: (id: string) =>
     client.get<WhatsAppCampaign & { recipientsList: CampaignRecipient[] }>(path(id)),

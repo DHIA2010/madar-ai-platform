@@ -10,6 +10,7 @@ export interface OrganizationEntitlements {
   procurement: boolean
   customReports: boolean
   invoicing: boolean
+  whatsappCampaigns: boolean
   // null = no limit.
   maxAdPlatforms: number | null
   maxStores: number | null

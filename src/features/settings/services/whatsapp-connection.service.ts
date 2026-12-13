@@ -40,12 +40,29 @@ export interface WhatsAppConnectionOverview {
   embeddedSignup: { appId: string; configId: string; apiVersion: string } | null
 }
 
+// What the WhatsApp messaging app opens for the organization (backend:
+// whatsapp/messaging-plan.ts).
+export interface WhatsAppMessagingPlan {
+  subscribed: boolean
+  autoSend: boolean
+  customReports: boolean
+  campaigns: boolean
+  addonUntil: string | null
+  graceUntil: string | null
+}
+
+const PLAN_ENDPOINT = ["", "v1", "whatsapp", "messaging-plan"].join(PATH_SEPARATOR)
+
 const sessionManager = createSessionManager()
 const client = createHttpDataClient({ getSession: () => sessionManager.restore() })
 
 export const whatsAppConnectionService = {
   async get(): Promise<WhatsAppConnectionOverview> {
     return client.get<WhatsAppConnectionOverview>(ENDPOINT)
+  },
+
+  async plan(): Promise<WhatsAppMessagingPlan> {
+    return client.get<WhatsAppMessagingPlan>(PLAN_ENDPOINT)
   },
 
   async setMode(sendMode: WhatsAppSendMode): Promise<WhatsAppConnectionOverview> {
