@@ -16,7 +16,7 @@ import {
   WhatsAppCustomTextsService,
 } from "../whatsapp/custom-texts"
 import type { WhatsAppMerchantConnectionService } from "../whatsapp/merchant-connection"
-import { REPAIR_READY_TEMPLATE } from "../whatsapp/templates"
+import { MADAR_TEMPLATES, REPAIR_READY_TEMPLATE } from "../whatsapp/templates"
 
 const organizationId = "20000000-0000-0000-0000-000000000001"
 const userId = "10000000-0000-0000-0000-000000000001"
@@ -86,10 +86,20 @@ afterEach(async () => {
   await database.end()
 })
 
+describe("madar's own message texts", () => {
+  // Meta refuses a template that starts or ends with a value (it refused two repair messages).
+  it("never start or end with a value", () => {
+    for (const template of MADAR_TEMPLATES.filter((entry) => !entry.code)) {
+      expect(template.body, template.name).not.toMatch(/^\s*\{\{\d+\}\}/)
+      expect(template.body, template.name).not.toMatch(/\{\{\d+\}\}[\s.،!؟?]*$/)
+    }
+  })
+})
+
 describe("custom message texts", () => {
   it("shows Madar's text with its fields named, the way the business edits it", () => {
     expect(defaultText(ready)).toBe(
-      "مرحباً {اسم العميل}،\nجهازك ({الجهاز}) جاهز للاستلام لدى {اسم المحل}.\nرقم الطلب: {رقم الطلب}\nالمبلغ المتبقي: {المبلغ المتبقي}"
+      "مرحباً {اسم العميل}،\nجهازك ({الجهاز}) جاهز للاستلام لدى {اسم المحل}.\nرقم الطلب: {رقم الطلب}\nالمبلغ المتبقي: {المبلغ المتبقي}\nبانتظارك."
     )
   })
 
