@@ -10,7 +10,6 @@ import {
   INSTAGRAM_SCREENS,
   INSTAGRAM_TEMPLATES,
 } from "../../instagram/types"
-import type { ReelRenderer } from "../../instagram/reel-video"
 import { requirePlatformPermission } from "../../platform-admin/guard"
 
 type Send = (status: number, body: unknown) => boolean
@@ -73,16 +72,14 @@ const imageSchema = z.object({
   dataBase64: z.string().min(100).max(12_000_000),
 })
 
-// A reel's layers, drawn in the browser (1080×1920): the background JPEG, the hook and lines as
-// transparent PNGs, the end card, and the cover JPEG Instagram shows before playing.
-const layer = (type: "image/jpeg" | "image/png") =>
-  z.object({ contentType: z.literal(type), dataBase64: z.string().min(100).max(16_000_000) })
+// A reel, made in the reviewer's browser: the 10-second MP4 (1080×1920, a few megabytes) and the
+// cover JPEG Instagram shows before it plays.
 const reelSchema = z.object({
-  background: layer("image/jpeg"),
-  hook: layer("image/png"),
-  lines: layer("image/png"),
-  end: layer("image/png"),
-  cover: layer("image/jpeg"),
+  video: z.object({
+    contentType: z.literal("video/mp4"),
+    dataBase64: z.string().min(1000).max(40_000_000),
+  }),
+  cover: imageSchema,
 })
 
 // Madar Admin: /v1/platform-admin/instagram/* -- the account, the posts, approval, results.
@@ -95,9 +92,8 @@ export async function handleAdminInstagramRoute(input: {
   publisher: InstagramPublisher | null
   agent: InstagramAgent | null
   uploadImage: ((body: Buffer, key: string) => Promise<string>) | null
-  // Reels: stores the MP4, and makes it from the layers (ffmpeg on the server).
+  // Reels: stores the MP4.
   uploadVideo: ((body: Buffer, key: string) => Promise<string>) | null
-  renderReel: ReelRenderer | null
   readJsonBody: () => Promise<unknown>
   send: Send
 }): Promise<boolean> {
@@ -183,37 +179,20 @@ export async function handleAdminInstagramRoute(input: {
     const imageUrl = await input.uploadImage(bytes, `${id}-${Date.now().toString(36)}.jpg`)
     return input.send(200, await service.setImage(id, imageUrl))
   }
-  // Makes a reel's video from its layers. Answers at once; the video is ready a little later
-  // (the page asks again until video_status is "ready" or "failed").
+  // Stores a reel's video and cover (made in the reviewer's browser, so the server does no video
+  // work).
   if (method === "POST" && action === "/reel") {
-    if (!input.uploadImage || !input.uploadVideo || !input.renderReel) {
-      return input.send(503, { code: "UNAVAILABLE", message: "Making videos isn't set up here." })
+    if (!input.uploadImage || !input.uploadVideo) {
+      return input.send(503, { code: "UNAVAILABLE", message: "Storage isn't set up here." })
     }
     const body = reelSchema.parse(await input.readJsonBody())
-    const decode = (entry: { dataBase64: string }) => Buffer.from(entry.dataBase64, "base64")
-    const post = await service.markVideoRendering(id)
-    const { uploadImage, uploadVideo, renderReel } = input
+    await service.checkReelEditable(id)
     const stamp = Date.now().toString(36)
-    void (async () => {
-      try {
-        const video = await renderReel({
-          background: decode(body.background),
-          hook: decode(body.hook),
-          lines: decode(body.lines),
-          end: decode(body.end),
-        })
-        const [videoUrl, coverUrl] = await Promise.all([
-          uploadVideo(video, `${id}-${stamp}.mp4`),
-          uploadImage(decode(body.cover), `${id}-${stamp}-cover.jpg`),
-        ])
-        await service.setVideo(id, videoUrl, coverUrl)
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        console.error("instagram.reel_render_failed", { id, message })
-        await service.videoFailed(id, message).catch(() => undefined)
-      }
-    })()
-    return input.send(202, post)
+    const [videoUrl, coverUrl] = await Promise.all([
+      input.uploadVideo(Buffer.from(body.video.dataBase64, "base64"), `${id}-${stamp}.mp4`),
+      input.uploadImage(Buffer.from(body.cover.dataBase64, "base64"), `${id}-${stamp}-cover.jpg`),
+    ])
+    return input.send(200, await service.setVideo(id, videoUrl, coverUrl))
   }
   if (method === "POST" && action === "/approve") {
     const [post] = await service.approve([id], who)

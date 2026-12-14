@@ -184,7 +184,6 @@ import { registerWhatsAppCampaigns, WhatsAppCampaignsService } from "../../whats
 import { AddonsService } from "../../subscriptions/addons"
 import { WhatsAppMessagingAccess } from "../../whatsapp/messaging-plan"
 import { WhatsAppCustomTextsService } from "../../whatsapp/custom-texts"
-import { ffmpegReelRenderer } from "../../instagram/reel-video"
 import { PackageEntitlementsService } from "../../subscriptions/entitlements"
 import { BranchAllowanceService } from "../../subscriptions/branches"
 import { MoyasarBillingService } from "../../billing/moyasar/service"
@@ -2076,9 +2075,6 @@ export function createIdentityApiServer(
     )
   }
 
-  // Makes the Instagram reels' videos (ffmpeg, in the server image).
-  const instagramReelRenderer = ffmpegReelRenderer()
-
   return createServer(async (request, response) => {
     const method = request.method ?? "GET"
     const url = new URL(request.url ?? "/", "http://localhost")
@@ -3611,7 +3607,6 @@ export function createIdentityApiServer(
                 contentType: "video/mp4",
               })
           : null,
-        renderReel: instagramReelRenderer,
         readJsonBody: () => readJsonBody(request),
         send: (status, body) => {
           send(status, body)

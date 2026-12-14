@@ -123,7 +123,7 @@ const PATH_SEPARATOR = String.fromCharCode(47)
 const ENDPOINT = ["", "v1", "platform-admin", "instagram"].join(PATH_SEPARATOR)
 
 const sessionManager = createSessionManager()
-// A reel's layers are a few megabytes; the usual 15-second limit cuts them off on a slow upload.
+// A reel's video is a few megabytes; the usual 15-second limit cuts them off on a slow upload.
 const UPLOAD_TIMEOUT_MS = 3 * 60_000
 
 const client = createHttpDataClient({ getSession: () => sessionManager.restore() })
@@ -157,21 +157,13 @@ export const instagramAdminService = {
       { timeoutMs: UPLOAD_TIMEOUT_MS }
     )
   },
-  // Sends a reel's layers; the server makes the video in the background (videoStatus).
-  renderReel(
-    id: string,
-    layers: { background: string; hook: string; lines: string; end: string; cover: string }
-  ): Promise<AdminInstagramPost> {
-    const jpeg = (dataBase64: string) => ({ contentType: "image/jpeg", dataBase64 })
-    const png = (dataBase64: string) => ({ contentType: "image/png", dataBase64 })
+  // Stores a reel's video (made in this browser) and its cover.
+  uploadReel(id: string, video: string, cover: string): Promise<AdminInstagramPost> {
     return client.post(
       `${ENDPOINT}/posts/${id}/reel`,
       {
-        background: jpeg(layers.background),
-        hook: png(layers.hook),
-        lines: png(layers.lines),
-        end: png(layers.end),
-        cover: jpeg(layers.cover),
+        video: { contentType: "video/mp4", dataBase64: video },
+        cover: { contentType: "image/jpeg", dataBase64: cover },
       },
       { timeoutMs: UPLOAD_TIMEOUT_MS }
     )

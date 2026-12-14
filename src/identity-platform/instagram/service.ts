@@ -297,37 +297,23 @@ export class InstagramService {
     return this.get(id)
   }
 
-  // A reel is being made from its layers (in the background).
-  async markVideoRendering(id: string): Promise<InstagramPostRecord> {
+  // A reel's video can be replaced until it's out.
+  async checkReelEditable(id: string): Promise<void> {
     const post = await this.get(id)
     if (post.format !== "reel") throw ERRORS.validation({ format: "Only a reel has a video." })
     if (post.status === "published" || post.status === "publishing") {
       throw ERRORS.validation({ status: "A published reel can't be changed." })
     }
-    await this.db.query(
-      `UPDATE instagram_posts SET video_status = 'rendering', video_error = NULL, video_url = NULL,
-         updated_at = now()
-       WHERE id = $1`,
-      [id]
-    )
-    return this.get(id)
   }
 
-  async setVideo(id: string, videoUrl: string, coverUrl: string): Promise<void> {
+  async setVideo(id: string, videoUrl: string, coverUrl: string): Promise<InstagramPostRecord> {
     await this.db.query(
       `UPDATE instagram_posts SET video_url = $2, image_url = $3, video_status = 'ready',
          video_error = NULL, updated_at = now()
        WHERE id = $1`,
       [id, videoUrl, coverUrl]
     )
-  }
-
-  async videoFailed(id: string, error: string): Promise<void> {
-    await this.db.query(
-      `UPDATE instagram_posts SET video_status = 'failed', video_error = $2, updated_at = now()
-       WHERE id = $1`,
-      [id, error.slice(0, 500)]
-    )
+    return this.get(id)
   }
 
   // What a post still needs before it can go out: its image, and for a reel its video.

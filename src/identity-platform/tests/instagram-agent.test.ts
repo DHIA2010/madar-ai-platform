@@ -436,7 +436,6 @@ describe("instagram agent", () => {
           return `https://cdn/${key}`
         },
         uploadVideo: null,
-        renderReel: null,
         readJsonBody: async () => body,
         send: (status, payload) => {
           sent = { status, payload }
@@ -469,13 +468,12 @@ describe("instagram agent", () => {
     expect(notes.at(-1)).toContain("🎬 ريلز")
   })
 
-  it("makes a reel's video from its layers, then schedules reels on the other days", async () => {
+  it("stores a reel's video from the browser, then schedules reels on the other days", async () => {
     await service.updateSettings({ reelsPerWeek: 2 })
     await agent().tick()
     const all = await service.list()
     const reel = all.find((post) => post.format === "reel")!
-    const layer = (type: string) => ({ contentType: type, dataBase64: "A".repeat(200) })
-    const rendered: any[] = []
+    const stored: string[] = []
     let sent: any = null
     const call = (path: string, body: unknown = {}) =>
       handleAdminInstagramRoute({
@@ -487,10 +485,9 @@ describe("instagram agent", () => {
         publisher: null,
         agent: null,
         uploadImage: async (_body, key) => `https://cdn/${key}`,
-        uploadVideo: async (_body, key) => `https://cdn/${key}`,
-        renderReel: async (layers) => {
-          rendered.push(layers)
-          return Buffer.from("mp4")
+        uploadVideo: async (_body, key) => {
+          stored.push(key)
+          return `https://cdn/${key}`
         },
         readJsonBody: async () => body,
         send: (status, payload) => {
@@ -501,20 +498,23 @@ describe("instagram agent", () => {
     // A reel can't be approved before its video exists.
     await expect(service.approve([reel.id], "owner")).rejects.toBeTruthy()
     await call(`/posts/${reel.id}/reel`, {
-      background: layer("image/jpeg"),
-      hook: layer("image/png"),
-      lines: layer("image/png"),
-      end: layer("image/png"),
-      cover: layer("image/jpeg"),
+      video: { contentType: "video/mp4", dataBase64: "A".repeat(2000) },
+      cover: { contentType: "image/jpeg", dataBase64: "A".repeat(400) },
     })
-    expect(sent.status).toBe(202)
-    expect(sent.payload.videoStatus).toBe("rendering")
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(sent.status).toBe(200)
+    expect(sent.payload.videoStatus).toBe("ready")
     const ready = await service.get(reel.id)
-    expect(ready.videoStatus).toBe("ready")
     expect(ready.videoUrl).toMatch(/^https:\/\/cdn\/.+\.mp4$/)
     expect(ready.imageUrl).toMatch(/-cover\.jpg$/)
-    expect(rendered).toHaveLength(1)
+    expect(stored).toHaveLength(1)
+    // Only a reel takes a video.
+    const square = all.find((post) => post.format === "post")!
+    await expect(
+      call(`/posts/${square.id}/reel`, {
+        video: { contentType: "video/mp4", dataBase64: "A".repeat(2000) },
+        cover: { contentType: "image/jpeg", dataBase64: "A".repeat(400) },
+      })
+    ).rejects.toBeTruthy()
 
     // Editing the words drops the old video.
     await service.update(reel.id, { caption: "كابشن جديد" })

@@ -1,6 +1,16 @@
 "use client"
 
 import { toJpeg, toPng } from "html-to-image"
+import {
+  AudioSample,
+  AudioSampleSource,
+  BufferTarget,
+  canEncodeAudio,
+  canEncodeVideo,
+  CanvasSource,
+  Mp4OutputFormat,
+  Output,
+} from "mediabunny"
 import { createRoot } from "react-dom/client"
 
 import type { AdminInstagramPost } from "../services/instagram-admin.service"
@@ -99,13 +109,109 @@ async function renderReelLayer(
   }
 }
 
-// Everything the server needs to make a reel's video, plus its cover.
-export async function renderReelLayers(post: Pick<AdminInstagramPost, "design">) {
-  return {
-    background: await renderReelLayer(post.design, "background", "jpeg"),
-    hook: await renderReelLayer(post.design, "hook", "png"),
-    lines: await renderReelLayer(post.design, "lines", "png"),
-    end: await renderReelLayer(post.design, "end", "png"),
-    cover: await renderReelLayer(post.design, "cover", "jpeg"),
+const REEL_SECONDS = 10
+const REEL_FPS = 30
+
+function base64ToBitmap(base64: string, type: string) {
+  const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))
+  return createImageBitmap(new Blob([bytes], { type }))
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const url = String(reader.result)
+      resolve(url.slice(url.indexOf(",") + 1))
+    }
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(blob)
+  })
+}
+
+// Makes a reel's 10-second upright MP4 (1080×1920, H.264, 30 fps) right here in the browser, with
+// Chrome's own video encoder, so the server does no video work:
+//   - the scene slowly zooms in the whole time
+//   - the headline fades in at 0.3 s, the two lines at 3 s, the end card over everything at 7 s
+// A silent AAC sound track is added where the browser can make one (some phones treat a video
+// without sound oddly). Returns the MP4 and the cover JPEG, base64 without a "data:" prefix.
+export async function renderReelVideo(post: Pick<AdminInstagramPost, "design">) {
+  if (!(await canEncodeVideo("avc", { width: REEL_WIDTH, height: REEL_HEIGHT }))) {
+    throw new Error("This browser can't make H.264 videos. Use a recent Chrome.")
   }
+  const background = await renderReelLayer(post.design, "background", "jpeg")
+  const [scene, hook, lines, end] = await Promise.all([
+    base64ToBitmap(background, "image/jpeg"),
+    base64ToBitmap(await renderReelLayer(post.design, "hook", "png"), "image/png"),
+    base64ToBitmap(await renderReelLayer(post.design, "lines", "png"), "image/png"),
+    base64ToBitmap(await renderReelLayer(post.design, "end", "png"), "image/png"),
+  ])
+  const cover = await renderReelLayer(post.design, "cover", "jpeg")
+
+  const canvas = document.createElement("canvas")
+  canvas.width = REEL_WIDTH
+  canvas.height = REEL_HEIGHT
+  const context = canvas.getContext("2d")
+  if (!context) throw new Error("No canvas.")
+
+  const output = new Output({
+    format: new Mp4OutputFormat({ fastStart: "in-memory" }),
+    target: new BufferTarget(),
+  })
+  const video = new CanvasSource(canvas, { codec: "avc", bitrate: 6_000_000, keyFrameInterval: 2 })
+  output.addVideoTrack(video, { frameRate: REEL_FPS })
+  const withSound = await canEncodeAudio("aac", { numberOfChannels: 2, sampleRate: 48_000 })
+  const sound = withSound ? new AudioSampleSource({ codec: "aac", bitrate: 128_000 }) : null
+  if (sound) output.addAudioTrack(sound)
+  await output.start()
+
+  const fadeIn = (time: number, start: number) => Math.min(1, Math.max(0, (time - start) / 0.6))
+  for (let frame = 0; frame < REEL_SECONDS * REEL_FPS; frame += 1) {
+    const time = frame / REEL_FPS
+    // The scene from full size towards 112%, around the centre.
+    const zoom = Math.min(1 + 0.0005 * frame, 1.12)
+    const width = scene.width / zoom
+    const height = scene.height / zoom
+    context.globalAlpha = 1
+    context.drawImage(
+      scene,
+      (scene.width - width) / 2,
+      (scene.height - height) / 2,
+      width,
+      height,
+      0,
+      0,
+      REEL_WIDTH,
+      REEL_HEIGHT
+    )
+    for (const [layer, start] of [
+      [hook, 0.3],
+      [lines, 3],
+      [end, 7],
+    ] as const) {
+      const alpha = fadeIn(time, start)
+      if (alpha <= 0) continue
+      context.globalAlpha = alpha
+      context.drawImage(layer, 0, 0, REEL_WIDTH, REEL_HEIGHT)
+    }
+    await video.add(time, 1 / REEL_FPS)
+  }
+  if (sound) {
+    for (let second = 0; second < REEL_SECONDS; second += 1) {
+      const sample = new AudioSample({
+        data: new Float32Array(48_000 * 2),
+        format: "f32",
+        numberOfChannels: 2,
+        sampleRate: 48_000,
+        timestamp: second,
+      })
+      await sound.add(sample)
+      sample.close()
+    }
+  }
+  await output.finalize()
+  for (const bitmap of [scene, hook, lines, end]) bitmap.close()
+  const buffer = (output.target as BufferTarget).buffer
+  if (!buffer) throw new Error("The video came out empty.")
+  return { video: await blobToBase64(new Blob([buffer], { type: "video/mp4" })), cover }
 }

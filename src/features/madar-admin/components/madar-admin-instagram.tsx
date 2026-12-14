@@ -61,7 +61,7 @@ import {
   instagramAdminService,
 } from "../services/instagram-admin.service"
 import { Segmented } from "./admin-segmented"
-import { renderPostJpeg, renderReelLayers } from "./instagram-render"
+import { renderPostJpeg, renderReelVideo } from "./instagram-render"
 import {
   ICONS,
   InstagramPostFluid,
@@ -789,12 +789,6 @@ function PostCard({
             تعذر النشر: {post.lastError}
           </p>
         ) : null}
-        {post.format === "reel" && post.videoStatus === "rendering" ? (
-          <p className="flex items-center gap-1.5 text-xs font-semibold text-[#1d4ed8]">
-            <Film className="size-3.5 animate-pulse" />
-            جاري تجهيز الفيديو…
-          </p>
-        ) : null}
         {post.format === "reel" && post.videoStatus === "failed" ? (
           <p className="flex items-start gap-1.5 text-xs font-semibold text-destructive">
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
@@ -1333,28 +1327,11 @@ export function MadarAdminInstagram() {
       (current ?? []).map((post) => updated.find((entry) => entry.id === post.id) ?? post)
     )
 
-  // A reel's video: its layers are drawn here and sent; the server makes the MP4 (about a
-  // minute), and this waits until it's ready. A render left "rendering" for over 10 minutes (the
-  // server restarted) is started again.
+  // A reel's video is made in this browser (about half a minute) and uploaded with its cover.
   async function ensureReel(post: AdminInstagramPost) {
     if (post.videoUrl && post.imageUrl) return
-    const stuck = Date.now() - new Date(post.updatedAt).getTime() > 10 * 60_000
-    if (post.videoStatus !== "rendering" || stuck) {
-      const layers = await renderReelLayers(post)
-      replace([await instagramAdminService.renderReel(post.id, layers)])
-    }
-    const deadline = Date.now() + 6 * 60_000
-    while (Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 5000))
-      const current = (await instagramAdminService.listPosts()).posts.find(
-        (entry) => entry.id === post.id
-      )
-      if (!current) throw new Error("The reel is gone.")
-      replace([current])
-      if (current.videoStatus === "ready" && current.videoUrl) return
-      if (current.videoStatus === "failed") throw new Error("The video failed.")
-    }
-    throw new Error("The video took too long.")
+    const { video, cover } = await renderReelVideo(post)
+    replace([await instagramAdminService.uploadReel(post.id, video, cover)])
   }
 
   // Makes and uploads the image (or a reel's video) of every post that doesn't have one yet.
@@ -1381,7 +1358,9 @@ export function MadarAdminInstagram() {
       }
       if (action === "approve" || action === "publish") {
         if (post.format === "reel" && !post.videoUrl) {
-          const progress = toast.loading("جاري تجهيز فيديو الريلز… يأخذ دقيقة تقريباً.")
+          const progress = toast.loading(
+            "جاري تجهيز فيديو الريلز… أبقِ الصفحة مفتوحة، يأخذ أقل من دقيقة."
+          )
           try {
             await ensureImages([post])
             toast.dismiss(progress)
@@ -1424,7 +1403,7 @@ export function MadarAdminInstagram() {
     setBusy(weekStart)
     const progress = toast.loading(
       group.some((post) => post.format === "reel")
-        ? "جاري تجهيز الصور وفيديوهات الريلز… قد يأخذ دقائق."
+        ? "جاري تجهيز الصور وفيديوهات الريلز… أبقِ الصفحة مفتوحة."
         : "جاري تجهيز صور المنشورات…"
     )
     try {
