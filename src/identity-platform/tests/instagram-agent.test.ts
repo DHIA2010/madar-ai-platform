@@ -59,6 +59,10 @@ function fakeGraph() {
         },
       ]
     },
+    async publishReel(input: any) {
+      calls.push(["reel", input])
+      return { mediaId: `reel-${calls.length}`, permalink: "https://instagram.com/reel/x" }
+    },
     async publishPhoto(input: any) {
       calls.push(["publish", input])
       if (failures > 0) {
@@ -80,8 +84,38 @@ const writes: any[] = []
 const writer: InstagramWriter = {
   async write(input) {
     writes.push(input)
-    return Array.from({ length: input.count }, (_, index) =>
+    const reels = Array.from({ length: input.reelCount }, (_, index) =>
       toDraft({
+        format: "reel",
+        template: "c",
+        kind: "tip",
+        topic: `ريلز ${index + 1}`,
+        titleTop: "فاتورتك ورقية؟",
+        titleBottom: "أرسلها واتساب",
+        search: "",
+        sub: "سطر لا يُستخدم",
+        points: [],
+        chips: [],
+        screen: "cashier",
+        cards: [],
+        kicker: "",
+        number: "",
+        options: [],
+        wrong: [],
+        right: [],
+        steps: [],
+        scene: "payment",
+        lines: ["بعد كل بيعة تصل الفاتورة لجوال عميلك", "بدون ورق ولا طابعة", "سطر ثالث زائد"],
+        cta: "جرّب مدار مجاناً",
+        caption: "كابشن الريلز",
+        hashtags: ["مدار"],
+        firstComment: "",
+        featureKeys: [],
+      })
+    )
+    const posts = Array.from({ length: input.count }, (_, index) =>
+      toDraft({
+        format: "post",
         template: (["a", "b", "c"] as const)[index % 3],
         kind: index === 0 ? "news" : "tip",
         topic: `موضوع ${index + 1}`,
@@ -100,6 +134,7 @@ const writer: InstagramWriter = {
         right: [],
         steps: [],
         scene: "shop-night",
+        lines: [],
         cta: "جرّب مدار مجاناً",
         caption: "كابشن المنشور",
         hashtags: ["مدار", "#كاشير"],
@@ -107,6 +142,7 @@ const writer: InstagramWriter = {
         featureKeys: index === 0 ? ["campaign-coach", "made-up"] : [],
       })
     )
+    return [...posts, ...reels]
   },
 }
 
@@ -127,6 +163,8 @@ describe("instagram agent", () => {
     service = new InstagramService(database, () => clock)
     graph = fakeGraph()
     notes = []
+    // The post tests below count posts only; the reel tests turn reels back on.
+    await service.updateSettings({ reelsPerWeek: 0 })
   })
 
   const agent = () =>
@@ -284,6 +322,7 @@ describe("instagram agent", () => {
     const used = new Set<string>(["shop-night"])
     const converted = asApproved(
       {
+        format: "post",
         template: "a",
         kind: "tip",
         topic: "t",
@@ -319,6 +358,8 @@ describe("instagram agent", () => {
       right: ["جديد"],
       steps: [{ title: "خطوة", text: "نص" }],
       scene: "salon" as const,
+      lines: [],
+      format: "post" as const,
       cta: "ابدأ",
       caption: "c",
       hashtags: [],
@@ -394,6 +435,8 @@ describe("instagram agent", () => {
           uploads.push(key)
           return `https://cdn/${key}`
         },
+        uploadVideo: null,
+        renderReel: null,
         readJsonBody: async () => body,
         send: (status, payload) => {
           sent = { status, payload }
@@ -408,5 +451,106 @@ describe("instagram agent", () => {
     expect(sent.status).toBe(200)
     expect(uploads[0].startsWith(`${post.id}-`)).toBe(true)
     expect(sent.payload.imageUrl).toContain(post.id)
+  })
+  it("writes the week's reels too: the cinematic design with two benefit lines", async () => {
+    await service.updateSettings({ reelsPerWeek: 2 })
+    expect(await agent().tick()).toBe(5)
+    expect(writes.at(-1)).toMatchObject({ count: 3, reelCount: 2 })
+    const reels = (await service.list()).filter((post) => post.format === "reel")
+    expect(reels).toHaveLength(2)
+    for (const reel of reels) {
+      expect(reel.template).toBe("j")
+      expect(reel.design.lines).toEqual([
+        "بعد كل بيعة تصل الفاتورة لجوال عميلك",
+        "بدون ورق ولا طابعة",
+      ])
+      expect(reel.videoUrl).toBeNull()
+    }
+    expect(notes.at(-1)).toContain("🎬 ريلز")
+  })
+
+  it("makes a reel's video from its layers, then schedules reels on the other days", async () => {
+    await service.updateSettings({ reelsPerWeek: 2 })
+    await agent().tick()
+    const all = await service.list()
+    const reel = all.find((post) => post.format === "reel")!
+    const layer = (type: string) => ({ contentType: type, dataBase64: "A".repeat(200) })
+    const rendered: any[] = []
+    let sent: any = null
+    const call = (path: string, body: unknown = {}) =>
+      handleAdminInstagramRoute({
+        method: "POST",
+        url: new URL(`http://x/v1/platform-admin/instagram${path}`),
+        actor: { userId: "u1", isPlatformAdmin: true, platformPermissions: ["crm:manage"] } as any,
+        service,
+        connector: null,
+        publisher: null,
+        agent: null,
+        uploadImage: async (_body, key) => `https://cdn/${key}`,
+        uploadVideo: async (_body, key) => `https://cdn/${key}`,
+        renderReel: async (layers) => {
+          rendered.push(layers)
+          return Buffer.from("mp4")
+        },
+        readJsonBody: async () => body,
+        send: (status, payload) => {
+          sent = { status, payload }
+          return true
+        },
+      })
+    // A reel can't be approved before its video exists.
+    await expect(service.approve([reel.id], "owner")).rejects.toBeTruthy()
+    await call(`/posts/${reel.id}/reel`, {
+      background: layer("image/jpeg"),
+      hook: layer("image/png"),
+      lines: layer("image/png"),
+      end: layer("image/png"),
+      cover: layer("image/jpeg"),
+    })
+    expect(sent.status).toBe(202)
+    expect(sent.payload.videoStatus).toBe("rendering")
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const ready = await service.get(reel.id)
+    expect(ready.videoStatus).toBe("ready")
+    expect(ready.videoUrl).toMatch(/^https:\/\/cdn\/.+\.mp4$/)
+    expect(ready.imageUrl).toMatch(/-cover\.jpg$/)
+    expect(rendered).toHaveLength(1)
+
+    // Editing the words drops the old video.
+    await service.update(reel.id, { caption: "كابشن جديد" })
+    expect((await service.get(reel.id)).videoUrl).toBeNull()
+    await service.setVideo(reel.id, "https://cdn/r.mp4", "https://cdn/r.jpg")
+
+    for (const post of all.filter((entry) => entry.format === "post"))
+      await service.setImage(post.id, `https://cdn/${post.id}.jpg`)
+    const other = all.filter((entry) => entry.format === "reel" && entry.id !== reel.id)
+    for (const entry of other)
+      await service.setVideo(entry.id, "https://cdn/o.mp4", "https://cdn/o.jpg")
+    const approved = await service.approveWeek("2026-11-29", "owner")
+    const weekday = (iso: string) => new Date(new Date(iso).getTime() + 3 * 3_600_000).getUTCDay()
+    const postDays = approved.filter((p) => p.format === "post").map((p) => weekday(p.scheduledAt!))
+    const reelDays = approved.filter((p) => p.format === "reel").map((p) => weekday(p.scheduledAt!))
+    expect(postDays.every((day) => [0, 2, 4].includes(day))).toBe(true)
+    expect(reelDays.every((day) => ![0, 2, 4].includes(day))).toBe(true)
+    expect(reelDays).toHaveLength(2)
+  })
+
+  it("publishes a due reel as a reel with its cover", async () => {
+    await service.updateSettings({ reelsPerWeek: 1 })
+    const connector = new InstagramConnector(service, graph as any, async () => app)
+    const state = new URL(await connector.start("owner")).searchParams.get("state")!
+    await connector.complete("code-1", state)
+    await agent().tick()
+    const reel = (await service.list()).find((post) => post.format === "reel")!
+    await service.setVideo(reel.id, "https://cdn/r.mp4", "https://cdn/r-cover.jpg")
+    await service.publishNow(reel.id)
+    expect(await publisher().tick()).toBe(1)
+    const call = graph.calls.find((entry) => entry[0] === "reel")[1]
+    expect(call).toMatchObject({
+      videoUrl: "https://cdn/r.mp4",
+      coverUrl: "https://cdn/r-cover.jpg",
+      caption: "كابشن الريلز\n\n#مدار",
+    })
+    expect((await service.get(reel.id)).status).toBe("published")
   })
 })

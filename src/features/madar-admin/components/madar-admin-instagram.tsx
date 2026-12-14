@@ -10,6 +10,7 @@ import {
   CheckCheck,
   ExternalLink,
   Eye,
+  Film,
   Heart,
   Inbox,
   Link2,
@@ -60,8 +61,14 @@ import {
   instagramAdminService,
 } from "../services/instagram-admin.service"
 import { Segmented } from "./admin-segmented"
-import { renderPostJpeg } from "./instagram-render"
-import { ICONS, InstagramPostFluid, InstagramPostPreview, SCENES } from "./instagram-templates"
+import { renderPostJpeg, renderReelLayers } from "./instagram-render"
+import {
+  ICONS,
+  InstagramPostFluid,
+  InstagramPostPreview,
+  InstagramReelFluid,
+  SCENES,
+} from "./instagram-templates"
 import { type MadarAdminKpi, MadarAdminKpiCard } from "./madar-admin-kpi-card"
 
 // Madar Admin → إنستقرام. The agent writes the week's posts on Sunday; here they are seen as
@@ -186,10 +193,12 @@ function Editor({
   onClose: () => void
   onSaved: (post: AdminInstagramPost) => void
 }) {
+  const reel = post.format === "reel"
   const [template, setTemplate] = useState<AdminInstagramTemplate>(post.template)
-  const [design, setDesign] = useState<AdminInstagramDesign>(
-    withDefaults(post.template, post.design)
-  )
+  const [design, setDesign] = useState<AdminInstagramDesign>(() => {
+    const filled = withDefaults(post.template, post.design)
+    return reel ? { ...filled, lines: [0, 1].map((at) => filled.lines?.[at] ?? "") } : filled
+  })
   const [caption, setCaption] = useState(post.caption)
   const [hashtags, setHashtags] = useState(post.hashtags.join(" "))
   const [firstComment, setFirstComment] = useState(post.firstComment ?? "")
@@ -256,6 +265,7 @@ function Editor({
           ? { sub: design.sub?.trim() }
           : {}),
         ...(template === "j" ? { scene: design.scene } : {}),
+        ...(reel ? { lines: (design.lines ?? []).map((line) => line.trim()).filter(Boolean) } : {}),
       }
       const saved = await instagramAdminService.updatePost(post.id, {
         template,
@@ -305,7 +315,7 @@ function Editor({
     <AppDialog
       open
       onOpenChange={(open) => !open && onClose()}
-      title={<span dir="rtl">قراءة وتعديل المنشور</span>}
+      title={<span dir="rtl">{reel ? "قراءة وتعديل الريلز" : "قراءة وتعديل المنشور"}</span>}
       contentClassName="max-w-5xl"
       footer={
         <div className="flex justify-end gap-2" dir="rtl">
@@ -336,7 +346,14 @@ function Editor({
               ))}
             </div>
           ) : null}
-          <div>
+          {reel ? (
+            <p className="flex items-center gap-1.5 rounded-xl bg-muted/50 p-3 text-xs leading-6 text-muted-foreground">
+              <Film className="size-4 shrink-0" />
+              فيديو 10 ثوانٍ: العنوان أولاً، ثم السطران بعد 3 ثوانٍ، ثم شاشة مدار والزر في آخر 3
+              ثوانٍ. بدون موسيقى.
+            </p>
+          ) : null}
+          <div className={reel ? "hidden" : undefined}>
             <label className={FIELD_LABEL}>التصميم</label>
             <AppSelect
               value={template}
@@ -616,6 +633,15 @@ function Editor({
             </div>
           ) : null}
 
+          {reel
+            ? listField(
+                "السطران بعد العنوان (حتى 40 حرفاً)",
+                design.lines ?? ["", ""],
+                (lines) => set({ lines }),
+                40
+              )
+            : null}
+
           <div>
             <label className={FIELD_LABEL}>نص الزر</label>
             <AppInput
@@ -659,9 +685,22 @@ function Editor({
 
         <div className="md:sticky md:top-0 md:self-start">
           <p className={FIELD_LABEL}>كما سيظهر على إنستقرام</p>
-          <div className="overflow-hidden rounded-2xl border border-border/60 shadow-sm">
-            <InstagramPostPreview template={template} design={design} size={398} />
-          </div>
+          {reel ? (
+            <div className="grid grid-cols-2 gap-2">
+              {(["cover", "end"] as const).map((layer) => (
+                <div
+                  key={layer}
+                  className="overflow-hidden rounded-2xl border border-border/60 bg-[#0b1738] shadow-sm"
+                >
+                  <InstagramReelFluid design={design} layer={layer} />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="overflow-hidden rounded-2xl border border-border/60 shadow-sm">
+              <InstagramPostPreview template={template} design={design} size={398} />
+            </div>
+          )}
           <p className="mt-3 line-clamp-6 whitespace-pre-line text-xs leading-6 text-muted-foreground">
             {caption}
           </p>
@@ -694,9 +733,24 @@ function PostCard({
           : "border-border/60"
       )}
     >
-      <button type="button" onClick={onEdit} className="block w-full" aria-label="قراءة وتعديل">
-        <InstagramPostFluid template={post.template} design={post.design} />
-      </button>
+      {post.format === "reel" && post.videoUrl ? (
+        <video
+          src={post.videoUrl}
+          poster={post.imageUrl ?? undefined}
+          controls
+          playsInline
+          preload="none"
+          className="aspect-[9/16] w-full bg-[#0b1738] object-cover"
+        />
+      ) : (
+        <button type="button" onClick={onEdit} className="block w-full" aria-label="قراءة وتعديل">
+          {post.format === "reel" ? (
+            <InstagramReelFluid design={post.design} />
+          ) : (
+            <InstagramPostFluid template={post.template} design={post.design} />
+          )}
+        </button>
+      )}
       <div className="flex flex-1 flex-col gap-2 p-4">
         <div className="flex flex-wrap items-center gap-1.5">
           <AppBadge
@@ -705,7 +759,17 @@ function PostCard({
           >
             {KIND_LABEL[post.kind]}
           </AppBadge>
-          <span className="text-xs text-muted-foreground">{TEMPLATE_LABEL[post.template]}</span>
+          {post.format === "reel" ? (
+            <AppBadge
+              variant="secondary"
+              className="gap-1 rounded-full bg-[#fdf2f8] font-semibold text-[#be185d]"
+            >
+              <Film className="size-3" />
+              ريلز
+            </AppBadge>
+          ) : (
+            <span className="text-xs text-muted-foreground">{TEMPLATE_LABEL[post.template]}</span>
+          )}
         </div>
         <p className="text-sm font-bold text-foreground">{post.topic ?? post.design.titleTop}</p>
         <p className="line-clamp-3 whitespace-pre-line text-xs leading-6 text-muted-foreground">
@@ -723,6 +787,18 @@ function PostCard({
           <p className="flex items-start gap-1.5 text-xs font-semibold text-destructive">
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
             تعذر النشر: {post.lastError}
+          </p>
+        ) : null}
+        {post.format === "reel" && post.videoStatus === "rendering" ? (
+          <p className="flex items-center gap-1.5 text-xs font-semibold text-[#1d4ed8]">
+            <Film className="size-3.5 animate-pulse" />
+            جاري تجهيز الفيديو…
+          </p>
+        ) : null}
+        {post.format === "reel" && post.videoStatus === "failed" ? (
+          <p className="flex items-start gap-1.5 text-xs font-semibold text-destructive">
+            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+            تعذر تجهيز الفيديو، اضغط اعتماد للمحاولة مرة أخرى.
           </p>
         ) : null}
         {post.warnings.map((warning) => (
@@ -1036,6 +1112,29 @@ function SettingsView({
         </div>
         <div className={row}>
           <div>
+            <p className="text-sm font-semibold text-foreground">عدد الريلز في الأسبوع</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              فيديو 10 ثوانٍ بنفس هوية مدار، يُنشر في أيام غير أيام المنشورات إن أمكن.
+            </p>
+          </div>
+          <AppSelect
+            value={String(settings.reelsPerWeek)}
+            onValueChange={(value) => setSettings({ ...settings, reelsPerWeek: Number(value) })}
+          >
+            <AppSelectTrigger className="h-11 w-36 rounded-[10px]">
+              <AppSelectValue />
+            </AppSelectTrigger>
+            <AppSelectContent>
+              {[0, 1, 2, 3, 4].map((count) => (
+                <AppSelectItem key={count} value={String(count)}>
+                  {count === 0 ? "بدون ريلز" : count === 1 ? "ريلز واحد" : `${count} ريلز`}
+                </AppSelectItem>
+              ))}
+            </AppSelectContent>
+          </AppSelect>
+        </div>
+        <div className={row}>
+          <div>
             <p className="text-sm font-semibold text-foreground">أيام النشر</p>
             <p className="mt-0.5 text-xs text-muted-foreground">
               كل منشور معتمد يأخذ أقرب يوم متاح منها.
@@ -1234,9 +1333,37 @@ export function MadarAdminInstagram() {
       (current ?? []).map((post) => updated.find((entry) => entry.id === post.id) ?? post)
     )
 
-  // Makes and uploads the image of every post that doesn't have one yet.
+  // A reel's video: its layers are drawn here and sent; the server makes the MP4 (about a
+  // minute), and this waits until it's ready. A render left "rendering" for over 10 minutes (the
+  // server restarted) is started again.
+  async function ensureReel(post: AdminInstagramPost) {
+    if (post.videoUrl && post.imageUrl) return
+    const stuck = Date.now() - new Date(post.updatedAt).getTime() > 10 * 60_000
+    if (post.videoStatus !== "rendering" || stuck) {
+      const layers = await renderReelLayers(post)
+      replace([await instagramAdminService.renderReel(post.id, layers)])
+    }
+    const deadline = Date.now() + 6 * 60_000
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 5000))
+      const current = (await instagramAdminService.listPosts()).posts.find(
+        (entry) => entry.id === post.id
+      )
+      if (!current) throw new Error("The reel is gone.")
+      replace([current])
+      if (current.videoStatus === "ready" && current.videoUrl) return
+      if (current.videoStatus === "failed") throw new Error("The video failed.")
+    }
+    throw new Error("The video took too long.")
+  }
+
+  // Makes and uploads the image (or a reel's video) of every post that doesn't have one yet.
   async function ensureImages(list: AdminInstagramPost[]) {
     for (const post of list) {
+      if (post.format === "reel") {
+        await ensureReel(post)
+        continue
+      }
       if (post.imageUrl) continue
       const jpeg = await renderPostJpeg(post)
       replace([await instagramAdminService.uploadImage(post.id, jpeg)])
@@ -1252,7 +1379,22 @@ export function MadarAdminInstagram() {
         toast.success("حُذف المنشور.")
         return
       }
-      if (action === "approve" || action === "publish") await ensureImages([post])
+      if (action === "approve" || action === "publish") {
+        if (post.format === "reel" && !post.videoUrl) {
+          const progress = toast.loading("جاري تجهيز فيديو الريلز… يأخذ دقيقة تقريباً.")
+          try {
+            await ensureImages([post])
+            toast.dismiss(progress)
+          } catch (error) {
+            toast.error("تعذر تجهيز فيديو الريلز. حاول مرة أخرى.", { id: progress })
+            throw Object.assign(error instanceof Error ? error : new Error(String(error)), {
+              shown: true,
+            })
+          }
+        } else {
+          await ensureImages([post])
+        }
+      }
       const updated =
         action === "approve"
           ? await instagramAdminService.approve(post.id)
@@ -1266,8 +1408,8 @@ export function MadarAdminInstagram() {
       if (action === "publish") toast.success("يُنشر على إنستقرام خلال دقائق.")
       if (action === "unschedule") toast.success("أُعيد المنشور إلى المراجعة.")
       if (action === "reject") toast.success("رُفض المنشور ولن يُنشر.")
-    } catch {
-      toast.error("تعذر تنفيذ الطلب.")
+    } catch (error) {
+      if (!(error as { shown?: boolean }).shown) toast.error("تعذر تنفيذ الطلب.")
     } finally {
       setBusy(null)
     }
@@ -1280,7 +1422,11 @@ export function MadarAdminInstagram() {
 
   async function approveWeek(weekStart: string, group: AdminInstagramPost[]) {
     setBusy(weekStart)
-    const progress = toast.loading("جاري تجهيز صور المنشورات…")
+    const progress = toast.loading(
+      group.some((post) => post.format === "reel")
+        ? "جاري تجهيز الصور وفيديوهات الريلز… قد يأخذ دقائق."
+        : "جاري تجهيز صور المنشورات…"
+    )
     try {
       await ensureImages(group)
       if (weekStart === "manual") {

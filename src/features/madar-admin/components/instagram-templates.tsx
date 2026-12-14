@@ -620,3 +620,152 @@ export function InstagramPostFluid({
     </div>
   )
 }
+
+// ---------------------------------------------------------------------------------------------
+// Reels (1080×1920): the same cinematic identity, upright. The page draws each layer on its own
+// and the server stitches them into the 10-second video (instagram/reel-video.ts): the scene in
+// its navy frame (slowly zooming), the hook, the two benefit lines, then the end card.
+
+export const REEL_WIDTH = 1080
+export const REEL_HEIGHT = 1920
+
+export type ReelLayer = "background" | "hook" | "lines" | "end" | "cover"
+
+const REEL_CSS = `
+.igr { position: relative; width: 1080px; height: 1920px; overflow: hidden; direction: rtl; font-family: var(--font-cairo), "Cairo", sans-serif; color: #fff; }
+.igr * { box-sizing: border-box; margin: 0; padding: 0; }
+.igr.solid { background: radial-gradient(circle at 50% 38%, #1e3a8a 0%, #0b1738 62%); }
+.igr .scene { position: absolute; top: 470px; left: 0; width: 1080px; height: 1080px; background-size: cover; background-position: center; }
+.igr .fade-top { position: absolute; top: 470px; left: 0; right: 0; height: 300px; background: linear-gradient(180deg, #0b1738 0%, rgba(11,23,56,0) 100%); }
+.igr .fade-bottom { position: absolute; top: 1250px; left: 0; right: 0; height: 300px; background: linear-gradient(0deg, #0b1738 0%, rgba(11,23,56,0) 100%); }
+.igr .glow { position: absolute; width: 900px; height: 900px; border-radius: 50%; filter: blur(160px); background: #12b5a6; opacity: .18; top: -380px; right: -320px; }
+.igr .wordmark { background: url("${LOGO}") no-repeat top left; background-size: 100% auto; aspect-ratio: 778 / 258; filter: brightness(0) invert(1); }
+.igr .top-logo { position: absolute; top: 110px; left: 0; right: 0; display: flex; justify-content: center; }
+.igr .top-logo .wordmark { width: 230px; }
+.igr h1 { position: absolute; top: 230px; left: 70px; right: 70px; text-align: center; font-size: 104px; font-weight: 900; line-height: 1.12; text-shadow: 0 6px 30px rgba(0,0,0,.35); }
+.igr h1 .grad { display: block; background: linear-gradient(90deg, #5eead4, #60a5fa); -webkit-background-clip: text; background-clip: text; color: transparent; padding-bottom: 26px; margin-bottom: -16px; }
+.igr .lines { position: absolute; top: 1480px; left: 70px; right: 70px; display: grid; gap: 24px; }
+.igr .line { display: flex; align-items: center; gap: 24px; background: rgba(11,23,56,.72); border: 2px solid rgba(94,234,212,.35); border-radius: 34px; padding: 26px 32px; font-size: 44px; font-weight: 800; line-height: 1.35; box-shadow: 0 10px 40px rgba(0,0,0,.35); }
+.igr .line i { flex: none; width: 64px; height: 64px; border-radius: 20px; background: linear-gradient(135deg, #2563eb, #12b5a6); display: flex; align-items: center; justify-content: center; font-style: normal; }
+.igr .end { position: absolute; inset: 0; background: radial-gradient(circle at 50% 42%, #1e3a8a 0%, #0b1738 65%); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 56px; text-align: center; }
+.igr .end .wordmark { width: 520px; }
+.igr .end p { font-size: 56px; font-weight: 800; color: #c7d2e5; }
+.igr .end .cta { background: #fff; color: #0b1738; border-radius: 999px; padding: 34px 90px; font-size: 64px; font-weight: 900; }
+.igr .end .link { font-size: 48px; font-weight: 800; color: #93c5fd; }
+`
+
+function ReelBackground({ scene }: { scene: string }) {
+  return (
+    <>
+      <div className="glow" />
+      <div className="scene" style={{ backgroundImage: `url("${sceneUrl(scene)}")` }} />
+      <div className="fade-top" />
+      <div className="fade-bottom" />
+    </>
+  )
+}
+
+function ReelHook({ design }: { design: AdminInstagramDesign }) {
+  return (
+    <>
+      <div className="top-logo">
+        <div className="wordmark" />
+      </div>
+      <h1>
+        {design.titleTop}
+        <span className="grad">{design.titleBottom}</span>
+      </h1>
+    </>
+  )
+}
+
+function ReelLines({ design }: { design: AdminInstagramDesign }) {
+  return (
+    <div className="lines">
+      {(design.lines ?? []).filter(Boolean).map((line) => (
+        <div className="line" key={line}>
+          <i>
+            <Check size={38} strokeWidth={3} />
+          </i>
+          <span>{line}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function ReelEnd({ design }: { design: AdminInstagramDesign }) {
+  return (
+    <div className="end">
+      <div className="wordmark" />
+      <p>كل تجارتك في مدار واحد</p>
+      <div className="cta">{design.cta || "جرّب مدار مجاناً"}</div>
+      <div className="link" dir="ltr">
+        madar.my
+      </div>
+    </div>
+  )
+}
+
+// One full-size reel layer. "cover" is the scene with the hook and the lines (the still frame
+// Instagram shows before the video plays).
+export const InstagramReelLayer = React.forwardRef<
+  HTMLDivElement,
+  { design: AdminInstagramDesign; layer: ReelLayer }
+>(function InstagramReelLayer({ design, layer }, ref) {
+  const scene = design.scene && SCENES[design.scene] ? design.scene : "shop-night"
+  const solid = layer === "background" || layer === "cover" || layer === "end"
+  return (
+    <div ref={ref} style={{ width: REEL_WIDTH, height: REEL_HEIGHT }}>
+      <style>{REEL_CSS}</style>
+      <div className={solid ? "igr solid" : "igr"}>
+        {layer === "background" || layer === "cover" ? <ReelBackground scene={scene} /> : null}
+        {layer === "hook" || layer === "cover" ? <ReelHook design={design} /> : null}
+        {layer === "lines" || layer === "cover" ? <ReelLines design={design} /> : null}
+        {layer === "end" ? <ReelEnd design={design} /> : null}
+      </div>
+    </div>
+  )
+})
+
+// The reel's still frame filling the width of its box (cards and the editor).
+export function InstagramReelFluid({
+  design,
+  layer = "cover",
+}: {
+  design: AdminInstagramDesign
+  layer?: ReelLayer
+}) {
+  const box = React.useRef<HTMLDivElement>(null)
+  const [width, setWidth] = React.useState(0)
+  React.useEffect(() => {
+    const element = box.current
+    if (!element) return
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.floor(entry.contentRect.width)))
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  const scale = width / REEL_WIDTH
+  return (
+    <div
+      ref={box}
+      style={{ width: "100%", aspectRatio: "9 / 16", overflow: "hidden", position: "relative" }}
+    >
+      {width > 0 ? (
+        <div
+          style={{
+            width: REEL_WIDTH,
+            height: REEL_HEIGHT,
+            transform: `scale(${scale})`,
+            transformOrigin: "top left",
+            position: "absolute",
+            top: 0,
+            left: 0,
+          }}
+        >
+          <InstagramReelLayer design={design} layer={layer} />
+        </div>
+      ) : null}
+    </div>
+  )
+}

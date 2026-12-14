@@ -72,6 +72,8 @@ export interface InstagramDesign {
   steps?: Array<{ title: string; text: string }>
   // J: the scene photo.
   scene?: InstagramScene
+  // Reels: the two benefit lines shown after the hook.
+  lines?: string[]
   // The button text.
   cta: string
 }
@@ -84,8 +86,13 @@ export type InstagramPostStatus =
   | "failed"
   | "rejected"
 
+// A square post, or a reel (a 10-second upright video made from the same cinematic design).
+export const INSTAGRAM_FORMATS = ["post", "reel"] as const
+export type InstagramFormat = (typeof INSTAGRAM_FORMATS)[number]
+
 export interface InstagramPostRecord {
   id: string
+  format: InstagramFormat
   template: InstagramTemplate
   design: InstagramDesign
   caption: string
@@ -95,7 +102,12 @@ export interface InstagramPostRecord {
   kind: "news" | "tip" | "feature" | "question"
   featureKeys: string[]
   warnings: string[]
+  // For a reel: its cover.
   imageUrl: string | null
+  // Reels: the finished MP4, and where making it stands.
+  videoUrl: string | null
+  videoStatus: "rendering" | "ready" | "failed" | null
+  videoError: string | null
   status: InstagramPostStatus
   source: "agent" | "manual"
   weekStart: string | null
@@ -123,6 +135,7 @@ export interface InstagramInsights {
 export interface InstagramSettings {
   agentEnabled: boolean
   postsPerWeek: number
+  reelsPerWeek: number
   publishDays: number[]
   publishHour: number
 }

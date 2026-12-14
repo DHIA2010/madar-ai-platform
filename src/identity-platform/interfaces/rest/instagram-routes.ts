@@ -10,6 +10,7 @@ import {
   INSTAGRAM_SCREENS,
   INSTAGRAM_TEMPLATES,
 } from "../../instagram/types"
+import type { ReelRenderer } from "../../instagram/reel-video"
 import { requirePlatformPermission } from "../../platform-admin/guard"
 
 type Send = (status: number, body: unknown) => boolean
@@ -42,6 +43,7 @@ const designSchema = z.object({
     .max(3)
     .optional(),
   scene: z.enum(INSTAGRAM_SCENES).optional(),
+  lines: z.array(z.string().trim().max(80)).max(3).optional(),
   cta: z.string().trim().max(40),
 })
 
@@ -59,6 +61,7 @@ const settingsSchema = z
   .object({
     agentEnabled: z.boolean(),
     postsPerWeek: z.number().int().min(1).max(7),
+    reelsPerWeek: z.number().int().min(0).max(4),
     publishDays: z.array(z.number().int().min(0).max(6)).min(1).max(7),
     publishHour: z.number().int().min(0).max(23),
   })
@@ -68,6 +71,18 @@ const imageSchema = z.object({
   contentType: z.literal("image/jpeg"),
   // A 1080×1080 JPEG; base64 of a few hundred KB.
   dataBase64: z.string().min(100).max(12_000_000),
+})
+
+// A reel's layers, drawn in the browser (1080×1920): the background JPEG, the hook and lines as
+// transparent PNGs, the end card, and the cover JPEG Instagram shows before playing.
+const layer = (type: "image/jpeg" | "image/png") =>
+  z.object({ contentType: z.literal(type), dataBase64: z.string().min(100).max(16_000_000) })
+const reelSchema = z.object({
+  background: layer("image/jpeg"),
+  hook: layer("image/png"),
+  lines: layer("image/png"),
+  end: layer("image/png"),
+  cover: layer("image/jpeg"),
 })
 
 // Madar Admin: /v1/platform-admin/instagram/* -- the account, the posts, approval, results.
@@ -80,6 +95,9 @@ export async function handleAdminInstagramRoute(input: {
   publisher: InstagramPublisher | null
   agent: InstagramAgent | null
   uploadImage: ((body: Buffer, key: string) => Promise<string>) | null
+  // Reels: stores the MP4, and makes it from the layers (ffmpeg on the server).
+  uploadVideo: ((body: Buffer, key: string) => Promise<string>) | null
+  renderReel: ReelRenderer | null
   readJsonBody: () => Promise<unknown>
   send: Send
 }): Promise<boolean> {
@@ -144,7 +162,7 @@ export async function handleAdminInstagramRoute(input: {
   }
 
   const match = path.match(
-    /^\/posts\/([0-9a-f-]{36})(\/image|\/approve|\/publish-now|\/unschedule|\/reject)?$/
+    /^\/posts\/([0-9a-f-]{36})(\/image|\/reel|\/approve|\/publish-now|\/unschedule|\/reject)?$/
   )
   if (!match) return false
   const [, id, action] = match
@@ -164,6 +182,38 @@ export async function handleAdminInstagramRoute(input: {
     // A new name each time: Instagram and browsers must never get an old cached image.
     const imageUrl = await input.uploadImage(bytes, `${id}-${Date.now().toString(36)}.jpg`)
     return input.send(200, await service.setImage(id, imageUrl))
+  }
+  // Makes a reel's video from its layers. Answers at once; the video is ready a little later
+  // (the page asks again until video_status is "ready" or "failed").
+  if (method === "POST" && action === "/reel") {
+    if (!input.uploadImage || !input.uploadVideo || !input.renderReel) {
+      return input.send(503, { code: "UNAVAILABLE", message: "Making videos isn't set up here." })
+    }
+    const body = reelSchema.parse(await input.readJsonBody())
+    const decode = (entry: { dataBase64: string }) => Buffer.from(entry.dataBase64, "base64")
+    const post = await service.markVideoRendering(id)
+    const { uploadImage, uploadVideo, renderReel } = input
+    const stamp = Date.now().toString(36)
+    void (async () => {
+      try {
+        const video = await renderReel({
+          background: decode(body.background),
+          hook: decode(body.hook),
+          lines: decode(body.lines),
+          end: decode(body.end),
+        })
+        const [videoUrl, coverUrl] = await Promise.all([
+          uploadVideo(video, `${id}-${stamp}.mp4`),
+          uploadImage(decode(body.cover), `${id}-${stamp}-cover.jpg`),
+        ])
+        await service.setVideo(id, videoUrl, coverUrl)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        console.error("instagram.reel_render_failed", { id, message })
+        await service.videoFailed(id, message).catch(() => undefined)
+      }
+    })()
+    return input.send(202, post)
   }
   if (method === "POST" && action === "/approve") {
     const [post] = await service.approve([id], who)

@@ -104,18 +104,30 @@ export class InstagramPublisher {
     const due = await this.service.claimDue()
     let published = 0
     for (const post of due) {
-      if (!post.imageUrl) {
-        await this.service.markFailed(post.id, "The post has no image.")
+      if (!post.imageUrl || (post.format === "reel" && !post.videoUrl)) {
+        await this.service.markFailed(
+          post.id,
+          post.format === "reel" ? "The reel has no video." : "The post has no image."
+        )
         continue
       }
       const caption = [post.caption.trim(), post.hashtags.join(" ")].filter(Boolean).join("\n\n")
       try {
-        const result = await this.graph.publishPhoto({
-          igUserId: access.igUserId,
-          token: access.token,
-          imageUrl: post.imageUrl,
-          caption,
-        })
+        const result =
+          post.format === "reel"
+            ? await this.graph.publishReel({
+                igUserId: access.igUserId,
+                token: access.token,
+                videoUrl: post.videoUrl!,
+                coverUrl: post.imageUrl,
+                caption,
+              })
+            : await this.graph.publishPhoto({
+                igUserId: access.igUserId,
+                token: access.token,
+                imageUrl: post.imageUrl,
+                caption,
+              })
         await this.service.markPublished(post.id, result.mediaId, result.permalink)
         published += 1
         if (post.firstComment?.trim()) {

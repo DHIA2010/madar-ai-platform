@@ -47,6 +47,8 @@ export interface AdminInstagramDesign {
   right?: string[]
   steps?: Array<{ title: string; text: string }>
   scene?: AdminInstagramScene
+  // Reels: the two benefit lines shown after the hook.
+  lines?: string[]
   cta: string
 }
 
@@ -61,6 +63,8 @@ export interface AdminInstagramInsights {
 
 export interface AdminInstagramPost {
   id: string
+  // A square post, or a reel (a 10-second upright video made from the cinematic design).
+  format: "post" | "reel"
   template: AdminInstagramTemplate
   design: AdminInstagramDesign
   caption: string
@@ -70,7 +74,11 @@ export interface AdminInstagramPost {
   kind: "news" | "tip" | "feature" | "question"
   featureKeys: string[]
   warnings: string[]
+  // For a reel: its cover.
   imageUrl: string | null
+  videoUrl: string | null
+  videoStatus: "rendering" | "ready" | "failed" | null
+  videoError: string | null
   status: "draft" | "approved" | "publishing" | "published" | "failed" | "rejected"
   source: "agent" | "manual"
   weekStart: string | null
@@ -93,6 +101,7 @@ export type AdminInstagramPostPatch = Partial<
 export interface AdminInstagramSettings {
   agentEnabled: boolean
   postsPerWeek: number
+  reelsPerWeek: number
   publishDays: number[]
   publishHour: number
 }
@@ -140,6 +149,21 @@ export const instagramAdminService = {
   },
   uploadImage(id: string, dataBase64: string): Promise<AdminInstagramPost> {
     return client.post(`${ENDPOINT}/posts/${id}/image`, { contentType: "image/jpeg", dataBase64 })
+  },
+  // Sends a reel's layers; the server makes the video in the background (videoStatus).
+  renderReel(
+    id: string,
+    layers: { background: string; hook: string; lines: string; end: string; cover: string }
+  ): Promise<AdminInstagramPost> {
+    const jpeg = (dataBase64: string) => ({ contentType: "image/jpeg", dataBase64 })
+    const png = (dataBase64: string) => ({ contentType: "image/png", dataBase64 })
+    return client.post(`${ENDPOINT}/posts/${id}/reel`, {
+      background: jpeg(layers.background),
+      hook: png(layers.hook),
+      lines: png(layers.lines),
+      end: png(layers.end),
+      cover: jpeg(layers.cover),
+    })
   },
   approve(id: string): Promise<AdminInstagramPost> {
     return client.post(`${ENDPOINT}/posts/${id}/approve`, {})

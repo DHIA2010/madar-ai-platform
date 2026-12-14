@@ -6,6 +6,7 @@ import type { PostgresDatabase } from "../infrastructure/postgres/database"
 import type {
   InstagramConnection,
   InstagramDesign,
+  InstagramFormat,
   InstagramInsights,
   InstagramPostRecord,
   InstagramSettings,
@@ -44,6 +45,7 @@ const dateOnly = (value: unknown): string | null => {
 function toRecord(row: Row): InstagramPostRecord {
   return {
     id: String(row.id),
+    format: String(row.format ?? "post") === "reel" ? "reel" : "post",
     template: String(row.template) as InstagramTemplate,
     design: json<InstagramDesign>(row.design, { titleTop: "", titleBottom: "", cta: "" }),
     caption: String(row.caption ?? ""),
@@ -54,6 +56,9 @@ function toRecord(row: Row): InstagramPostRecord {
     featureKeys: json<string[]>(row.feature_keys, []),
     warnings: json<string[]>(row.warnings, []),
     imageUrl: (row.image_url as string | null) ?? null,
+    videoUrl: (row.video_url as string | null) ?? null,
+    videoStatus: (row.video_status as InstagramPostRecord["videoStatus"]) ?? null,
+    videoError: (row.video_error as string | null) ?? null,
     status: String(row.status) as InstagramPostRecord["status"],
     source: String(row.source) === "manual" ? "manual" : "agent",
     weekStart: dateOnly(row.week_start),
@@ -71,6 +76,7 @@ function toRecord(row: Row): InstagramPostRecord {
 }
 
 export interface InstagramDraftInput {
+  format?: InstagramFormat
   template: InstagramTemplate
   design: InstagramDesign
   caption: string
@@ -106,6 +112,7 @@ export class InstagramService {
     return {
       agentEnabled: row ? Boolean(row.agent_enabled) : true,
       postsPerWeek: row ? Number(row.posts_per_week) : 3,
+      reelsPerWeek: row && row.reels_per_week !== undefined ? Number(row.reels_per_week) : 2,
       publishDays: row ? json<number[]>(row.publish_days, [0, 2, 4]) : [0, 2, 4],
       publishHour: row ? Number(row.publish_hour) : 20,
     }
@@ -116,6 +123,7 @@ export class InstagramService {
     const next: InstagramSettings = {
       agentEnabled: patch.agentEnabled ?? current.agentEnabled,
       postsPerWeek: Math.min(7, Math.max(1, patch.postsPerWeek ?? current.postsPerWeek)),
+      reelsPerWeek: Math.min(4, Math.max(0, patch.reelsPerWeek ?? current.reelsPerWeek)),
       publishDays: [
         ...new Set((patch.publishDays ?? current.publishDays).filter((d) => d >= 0 && d <= 6)),
       ].sort(),
@@ -126,9 +134,15 @@ export class InstagramService {
     }
     await this.db.query(
       `UPDATE instagram_settings SET agent_enabled = $1, posts_per_week = $2,
-         publish_days = $3::jsonb, publish_hour = $4, updated_at = now()
+         publish_days = $3::jsonb, publish_hour = $4, reels_per_week = $5, updated_at = now()
        WHERE id = 1`,
-      [next.agentEnabled, next.postsPerWeek, JSON.stringify(next.publishDays), next.publishHour]
+      [
+        next.agentEnabled,
+        next.postsPerWeek,
+        JSON.stringify(next.publishDays),
+        next.publishHour,
+        next.reelsPerWeek,
+      ]
     )
     return next
   }
@@ -226,9 +240,9 @@ export class InstagramService {
     const id = randomUUID()
     await this.db.query(
       `INSERT INTO instagram_posts (id, template, design, caption, hashtags, first_comment, topic,
-         kind, feature_keys, warnings, status, source, week_start, created_at, updated_at)
+         kind, feature_keys, warnings, status, source, week_start, created_at, updated_at, format)
        VALUES ($1, $2, $3::jsonb, $4, $5::jsonb, $6, $7, $8, $9::jsonb, $10::jsonb, 'draft', $11,
-         $12, $13, $13)`,
+         $12, $13, $13, $14)`,
       [
         id,
         input.template,
@@ -243,12 +257,14 @@ export class InstagramService {
         input.source ?? "agent",
         input.weekStart ?? null,
         this.now().toISOString(),
+        input.format ?? "post",
       ]
     )
     return this.get(id)
   }
 
-  // Editing a post drops its image: the page makes a new one from the new words.
+  // Editing a post drops its image (and a reel's video): the page makes new ones from the new
+  // words.
   async update(id: string, patch: InstagramPostPatch): Promise<InstagramPostRecord> {
     const current = await this.get(id)
     if (current.status === "published" || current.status === "publishing") {
@@ -257,7 +273,8 @@ export class InstagramService {
     const next = { ...current, ...patch }
     await this.db.query(
       `UPDATE instagram_posts SET template = $2, design = $3::jsonb, caption = $4,
-         hashtags = $5::jsonb, first_comment = $6, image_url = NULL, updated_at = now()
+         hashtags = $5::jsonb, first_comment = $6, image_url = NULL, video_url = NULL,
+         video_status = NULL, video_error = NULL, updated_at = now()
        WHERE id = $1`,
       [
         id,
@@ -280,22 +297,69 @@ export class InstagramService {
     return this.get(id)
   }
 
+  // A reel is being made from its layers (in the background).
+  async markVideoRendering(id: string): Promise<InstagramPostRecord> {
+    const post = await this.get(id)
+    if (post.format !== "reel") throw ERRORS.validation({ format: "Only a reel has a video." })
+    if (post.status === "published" || post.status === "publishing") {
+      throw ERRORS.validation({ status: "A published reel can't be changed." })
+    }
+    await this.db.query(
+      `UPDATE instagram_posts SET video_status = 'rendering', video_error = NULL, video_url = NULL,
+         updated_at = now()
+       WHERE id = $1`,
+      [id]
+    )
+    return this.get(id)
+  }
+
+  async setVideo(id: string, videoUrl: string, coverUrl: string): Promise<void> {
+    await this.db.query(
+      `UPDATE instagram_posts SET video_url = $2, image_url = $3, video_status = 'ready',
+         video_error = NULL, updated_at = now()
+       WHERE id = $1`,
+      [id, videoUrl, coverUrl]
+    )
+  }
+
+  async videoFailed(id: string, error: string): Promise<void> {
+    await this.db.query(
+      `UPDATE instagram_posts SET video_status = 'failed', video_error = $2, updated_at = now()
+       WHERE id = $1`,
+      [id, error.slice(0, 500)]
+    )
+  }
+
+  // What a post still needs before it can go out: its image, and for a reel its video.
+  private ready(post: InstagramPostRecord): boolean {
+    return Boolean(post.imageUrl) && (post.format !== "reel" || Boolean(post.videoUrl))
+  }
+
   // Approves drafts in order, each on the next free publishing day. Every post needs its image
-  // first (the Madar Admin page makes and uploads it just before approving).
+  // first (the Madar Admin page makes and uploads it just before approving), and a reel its
+  // video. Posts go on the publishing days; reels on the other days at the same hour, so the
+  // account has something new most days (or the same days when every day is a publishing day).
   async approve(ids: string[], approvedBy: string): Promise<InstagramPostRecord[]> {
     const settings = await this.settings()
     const posts = await Promise.all(ids.map((id) => this.get(id)))
     const drafts = posts.filter((post) => post.status === "draft" || post.status === "failed")
-    if (drafts.some((post) => !post.imageUrl)) {
-      throw ERRORS.validation({ image: "Every post needs its image before approval." })
+    if (drafts.some((post) => !this.ready(post))) {
+      throw ERRORS.validation({ image: "Every post needs its image (and a reel its video) first." })
     }
-    const slots = nextPublishSlots({
-      after: this.now(),
-      days: settings.publishDays,
-      hour: settings.publishHour,
-      takenDays: await this.takenDays(),
-      count: drafts.length,
-    })
+    const reelDays = [0, 1, 2, 3, 4, 5, 6].filter((day) => !settings.publishDays.includes(day))
+    const slotsFor = async (format: InstagramFormat, count: number) =>
+      nextPublishSlots({
+        after: this.now(),
+        days: format === "reel" && reelDays.length > 0 ? reelDays : settings.publishDays,
+        hour: settings.publishHour,
+        takenDays: await this.takenDays(format),
+        count,
+      })
+    const postSlots = await slotsFor("post", drafts.filter((post) => post.format !== "reel").length)
+    const reelSlots = await slotsFor("reel", drafts.filter((post) => post.format === "reel").length)
+    const slots = drafts.map((post) =>
+      post.format === "reel" ? reelSlots.shift()! : postSlots.shift()!
+    )
     for (const [index, post] of drafts.entries()) {
       await this.db.query(
         `UPDATE instagram_posts SET status = 'approved', scheduled_at = $2, approved_at = $4,
@@ -321,7 +385,9 @@ export class InstagramService {
   // Goes out on the next publishing pass (within a few minutes).
   async publishNow(id: string): Promise<InstagramPostRecord> {
     const post = await this.get(id)
-    if (!post.imageUrl) throw ERRORS.validation({ image: "The post has no image yet." })
+    if (!this.ready(post)) {
+      throw ERRORS.validation({ image: "The post has no image (or the reel no video) yet." })
+    }
     if (!["draft", "approved", "failed"].includes(post.status)) {
       throw ERRORS.validation({ status: "This post can't be published now." })
     }
@@ -370,10 +436,11 @@ export class InstagramService {
     await this.db.query(`DELETE FROM instagram_posts WHERE id = $1`, [id])
   }
 
-  private async takenDays(): Promise<string[]> {
+  private async takenDays(format: InstagramFormat): Promise<string[]> {
     const result = await this.db.query<Row>(
-      `SELECT scheduled_at FROM instagram_posts WHERE status = 'approved' AND scheduled_at > $1`,
-      [this.now().toISOString()]
+      `SELECT scheduled_at FROM instagram_posts
+        WHERE status = 'approved' AND scheduled_at > $1 AND format = $2`,
+      [this.now().toISOString(), format]
     )
     return result.rows
       .map((row) => iso(row.scheduled_at))

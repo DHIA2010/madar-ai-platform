@@ -120,6 +120,58 @@ export class InstagramGraph {
     return { mediaId, permalink }
   }
 
+  // Posts one reel (an MP4 Instagram downloads from videoUrl), shown in the feed too, with its
+  // cover. Instagram processes a video for a while before it can be published.
+  async publishReel(input: {
+    igUserId: string
+    token: string
+    videoUrl: string
+    coverUrl: string | null
+    caption: string
+  }): Promise<{ mediaId: string; permalink: string | null }> {
+    const container = await this.call("POST", `/${input.igUserId}/media`, {
+      media_type: "REELS",
+      video_url: input.videoUrl,
+      caption: input.caption,
+      share_to_feed: "true",
+      ...(input.coverUrl ? { cover_url: input.coverUrl } : {}),
+      access_token: input.token,
+    })
+    const creationId = String(container.id)
+    let finished = false
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      const status = await this.call("GET", `/${creationId}`, {
+        fields: "status_code,status",
+        access_token: input.token,
+      })
+      if (status.status_code === "FINISHED") {
+        finished = true
+        break
+      }
+      if (status.status_code === "ERROR" || status.status_code === "EXPIRED") {
+        throw new InstagramGraphError(`Instagram refused the video: ${String(status.status ?? "")}`)
+      }
+      await this.sleep(5000)
+    }
+    if (!finished) throw new InstagramGraphError("Instagram is still processing the video.")
+    const published = await this.call("POST", `/${input.igUserId}/media_publish`, {
+      creation_id: creationId,
+      access_token: input.token,
+    })
+    const mediaId = String(published.id)
+    let permalink: string | null = null
+    try {
+      const media = await this.call("GET", `/${mediaId}`, {
+        fields: "permalink",
+        access_token: input.token,
+      })
+      permalink = (media.permalink as string | undefined) ?? null
+    } catch {
+      permalink = null
+    }
+    return { mediaId, permalink }
+  }
+
   async comment(mediaId: string, token: string, message: string): Promise<void> {
     await this.call("POST", `/${mediaId}/comments`, { message, access_token: token })
   }

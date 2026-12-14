@@ -16,6 +16,7 @@ import {
   INSTAGRAM_SCREENS,
   INSTAGRAM_TEMPLATES,
   type InstagramDesign,
+  type InstagramFormat,
   type InstagramPostRecord,
   type InstagramTemplate,
 } from "./types"
@@ -31,6 +32,7 @@ import {
 export const APPROVED_TEMPLATE: InstagramTemplate = "j"
 
 export interface InstagramDraft {
+  format: InstagramFormat
   template: InstagramTemplate
   kind: InstagramPostRecord["kind"]
   topic: string
@@ -43,6 +45,8 @@ export interface InstagramDraft {
 
 export interface InstagramWriteInput {
   count: number
+  // Reels to write as well (short upright videos made from the cinematic design).
+  reelCount: number
   today: string
   prices: string
   whatsNew: WhatsNewEntry[]
@@ -78,6 +82,7 @@ const LIMITS = {
   stepTitle: 22,
   stepText: 46,
   line: 80,
+  reelLine: 40,
 }
 
 // Too-long words get flagged rather than cut: the reviewer shortens them.
@@ -124,6 +129,7 @@ export function designWarnings(template: InstagramTemplate, design: InstagramDes
       check("نص النصيحة", step.text, LIMITS.stepText)
     }
   }
+  for (const line of design.lines ?? []) check("سطر الريلز", line, LIMITS.reelLine)
   if (template === "h" || template === "i" || template === "j") {
     check("السطر تحت العنوان", design.sub, template === "h" ? LIMITS.sub : LIMITS.line)
   }
@@ -152,7 +158,7 @@ export class InstagramAgent {
     if (riyadhWeekday(now) !== 0 || riyadhHour(now) < 9) return 0
     const weekStart = riyadhWeekStart(now)
     if (!(await this.claim(weekStart))) return 0
-    return this.run(weekStart, settings.postsPerWeek)
+    return this.run(weekStart, settings.postsPerWeek, settings.reelsPerWeek)
   }
 
   async runNow(): Promise<number> {
@@ -163,7 +169,7 @@ export class InstagramAgent {
        ON CONFLICT (week_start) DO UPDATE SET status = 'running', started_at = now(), error = NULL`,
       [weekStart]
     )
-    return this.run(weekStart, settings.postsPerWeek)
+    return this.run(weekStart, settings.postsPerWeek, settings.reelsPerWeek)
   }
 
   async lastRun() {
@@ -215,7 +221,7 @@ export class InstagramAgent {
     return true
   }
 
-  private async run(weekStart: string, count: number): Promise<number> {
+  private async run(weekStart: string, count: number, reelCount = 0): Promise<number> {
     try {
       const posts = await this.instagram.list()
       const live = posts.filter((post) => post.status !== "rejected")
@@ -227,31 +233,35 @@ export class InstagramAgent {
         : []
       const prices = await this.prices()
       const occasions = await this.occasions(now).catch(() => "")
-      const drafts = (
-        await this.writer.write({
-          count,
-          today: now.toISOString().slice(0, 10),
-          prices: prices.text,
-          whatsNew: WHATS_NEW.filter((entry) => !covered.has(entry.key) && entry.date >= cutoff),
-          recentTopics: live.slice(0, 30).map((post) => post.topic ?? post.design.titleTop),
-          blogTitles,
-          topPosts: live
-            .filter((post) => post.insights)
-            .sort((left, right) => (right.insights?.reach ?? 0) - (left.insights?.reach ?? 0))
-            .slice(0, 5)
-            .map((post) => ({
-              topic: post.topic ?? post.design.titleTop,
-              reach: post.insights?.reach ?? 0,
-              likes: post.insights?.likes ?? 0,
-            })),
-          recentTemplates: live.slice(0, 6).map((post) => post.template),
-          recentScenes: live
-            .map((post) => post.design.scene)
-            .filter((scene): scene is NonNullable<typeof scene> => Boolean(scene))
-            .slice(0, 8),
-          occasions,
-        })
-      ).slice(0, count)
+      const written = await this.writer.write({
+        count,
+        reelCount,
+        today: now.toISOString().slice(0, 10),
+        prices: prices.text,
+        whatsNew: WHATS_NEW.filter((entry) => !covered.has(entry.key) && entry.date >= cutoff),
+        recentTopics: live.slice(0, 30).map((post) => post.topic ?? post.design.titleTop),
+        blogTitles,
+        topPosts: live
+          .filter((post) => post.insights)
+          .sort((left, right) => (right.insights?.reach ?? 0) - (left.insights?.reach ?? 0))
+          .slice(0, 5)
+          .map((post) => ({
+            topic: post.topic ?? post.design.titleTop,
+            reach: post.insights?.reach ?? 0,
+            likes: post.insights?.likes ?? 0,
+          })),
+        recentTemplates: live.slice(0, 6).map((post) => post.template),
+        recentScenes: live
+          .map((post) => post.design.scene)
+          .filter((scene): scene is NonNullable<typeof scene> => Boolean(scene))
+          .slice(0, 8),
+        occasions,
+      })
+      // The posts and the reels asked for, at most.
+      const drafts = [
+        ...written.filter((draft) => draft.format !== "reel").slice(0, count),
+        ...written.filter((draft) => draft.format === "reel").slice(0, reelCount),
+      ]
 
       const known = new Set(WHATS_NEW.map((entry) => entry.key))
       const titles: string[] = []
@@ -259,6 +269,7 @@ export class InstagramAgent {
       for (const original of drafts) {
         const draft = asApproved(original, usedScenes)
         const texts = [
+          ...(draft.design.lines ?? []),
           draft.design.titleTop,
           draft.design.titleBottom,
           draft.design.search ?? "",
@@ -283,6 +294,7 @@ export class InstagramAgent {
           }),
         ]
         const saved = await this.instagram.createDraft({
+          format: draft.format,
           template: draft.template,
           design: draft.design,
           caption: draft.caption,
@@ -295,7 +307,9 @@ export class InstagramAgent {
           source: "agent",
           weekStart,
         })
-        titles.push(saved.topic ?? saved.design.titleTop)
+        titles.push(
+          `${saved.format === "reel" ? "🎬 ريلز: " : ""}${saved.topic ?? saved.design.titleTop}`
+        )
       }
       await this.db.query(
         `UPDATE instagram_agent_runs SET status = 'done', posts_written = $2, finished_at = now()
@@ -338,6 +352,7 @@ export const registeredInstagramAgent = () => registered
 const postsSchema = z.object({
   posts: z.array(
     z.object({
+      format: z.enum(["post", "reel"]),
       template: z.enum(INSTAGRAM_TEMPLATES),
       kind: z.enum(["news", "tip", "feature", "question"]),
       topic: z.string(),
@@ -358,6 +373,7 @@ const postsSchema = z.object({
       right: z.array(z.string()),
       steps: z.array(z.object({ title: z.string(), text: z.string() })),
       scene: z.enum(INSTAGRAM_SCENES),
+      lines: z.array(z.string()),
       cta: z.string(),
       caption: z.string(),
       hashtags: z.array(z.string()),
@@ -392,6 +408,7 @@ export function asApproved(draft: InstagramDraft, usedScenes: Set<string>): Inst
       sub,
       cta: design.cta,
       scene,
+      ...(design.lines?.length ? { lines: design.lines } : {}),
     },
   }
 }
@@ -409,7 +426,13 @@ export function toDraft(raw: RawPost): InstagramDraft {
     titleBottom: raw.titleBottom.trim(),
     cta: raw.cta.trim() || "جرّب مدار مجاناً",
   }
-  if (raw.template === "a") {
+  const format: InstagramFormat = raw.format === "reel" ? "reel" : "post"
+  if (format === "reel") {
+    // A reel is always the cinematic design: the scene, the hook, then two benefit lines.
+    design.scene = raw.scene
+    design.lines = clean(raw.lines, 2)
+    design.sub = raw.sub.trim()
+  } else if (raw.template === "a") {
     design.search = raw.search.trim()
     design.points = raw.points
       .map((point) => point.trim())
@@ -450,7 +473,8 @@ export function toDraft(raw: RawPost): InstagramDraft {
     design.sub = raw.sub.trim()
   }
   return {
-    template: raw.template,
+    format,
+    template: format === "reel" ? "j" : raw.template,
     kind: raw.kind,
     topic: raw.topic.trim(),
     design,
@@ -480,7 +504,7 @@ export class ClaudeInstagramWriter implements InstagramWriter {
 
 ---
 أنت مسؤول حساب مدار على إنستقرام. الجمهور: أصحاب المحلات والمطاعم والصالونات والمتاجر الإلكترونية في السعودية. الهدف: متابعون مهتمون وتسجيلات من رابط البايو.
-اليوم ${input.today}. اكتب ${input.count} منشورات لهذا الأسبوع، مختلفة عن بعضها في الموضوع والتصميم.
+اليوم ${input.today}. اكتب ${input.count} منشورات (format = "post") و${input.reelCount} ريلز (format = "reel") لهذا الأسبوع، مختلفة عن بعضها في الموضوع والتصميم.
 
 لكل منشور صورة مربعة بأحد هذه التصاميم المعتمدة (template). كلها بهوية مدار نفسها (كحلي وأزرق وفيروزي)، والاختلاف في الشكل فقط:
 - a: صورة شخص في محل + سطر بحث (search، مثل «برنامج كاشير») + عنوان بسطرين + 3-4 نقاط (points) + زر (cta). استخدمه نادراً (مرة كل أسبوعين على الأكثر) لأن الصورة نفسها تتكرر.
@@ -498,6 +522,13 @@ export class ClaudeInstagramWriter implements InstagramWriter {
 - اختر لكل منشور مشهداً (scene) مختلفاً يناسب موضوعه، ولا تكرر مشهداً في الأسبوع نفسه، وتجنب المشاهد المستخدمة مؤخراً (القائمة أدناه).
 - العنوان بسطرين قويين مختصرين (السطر الثاني بلون مدار)، وsub جملة واحدة واضحة تشرح الفائدة.
 - نوّع زوايا الكتابة بين المنشورات: سؤال يلفت الانتباه، مشكلة وحلها، رقم أو حقيقة صحيحة، نصيحة، أو مناسبة.
+
+الريلز (format = "reel"): فيديو قصير طولي مدته 10 ثوانٍ يُصنع من التصميم j:
+- الثواني 0-3: المشهد (scene) مع العنوان بسطرين (titleTop/titleBottom) = خطّاف يوقف التمرير: سؤال أو مشكلة يعرفها صاحب المحل (مثل «فاتورتك ورقية؟» / «أرسلها واتساب»).
+- الثواني 3-7: سطران قصيران (lines، كل سطر 40 حرفاً كحد أقصى) يشرحان الفائدة أو الحل بكلمات بسيطة.
+- الثواني 7-10: بطاقة النهاية بالشعار والزر (cta) وmadar.my.
+- اجعل مشهد الريلز مختلفاً عن مشاهد منشورات الأسبوع، واملأ template = "j"، وsub = "".
+- الكابشن للريلز أقصر (2-4 أسطر) ويبدأ بنفس فكرة الخطّاف. وفي المنشورات العادية اترك lines = [].
 
 حدود المساحة (مهمة جداً، النص الأطول لا يظهر):
 - titleTop وtitleBottom: كل سطر 18 حرفاً كحد أقصى (مثل «كل تجارتك» / «في مدار واحد»).
