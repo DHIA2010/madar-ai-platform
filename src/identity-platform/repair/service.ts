@@ -1116,10 +1116,15 @@ export class RepairService {
       await this.db.query(
         `UPDATE repair_tickets SET status = 'delivered', delivered_at = now(),
                 ready_at = COALESCE(ready_at, now()), warranty_days = $2,
-                warranty_until = CASE WHEN $3 THEN now() + ($2 || ' days')::interval ELSE NULL END,
-                updated_at = now()
+                warranty_until = $3, updated_at = now()
           WHERE id = $1`,
-        [id, warrantyDays, warrantyDays > 0]
+        // The end date worked out here: Postgres refuses one parameter used as both a number
+        // and text (it did on the live database; the in-memory one used by the tests allows it).
+        [
+          id,
+          warrantyDays,
+          warrantyDays > 0 ? new Date(Date.now() + warrantyDays * 86_400_000).toISOString() : null,
+        ]
       )
       await this.event(id, "delivered", { method: paymentMethodCode, warrantyDays }, actorUserId)
       return this.getTicket(organizationId, id)
