@@ -53,7 +53,13 @@ interface LabelSettings {
   showName: boolean
   showPrice: boolean
   company: string
+  // The white space inside the label's edges, in millimetres (0-10), and the text size (0.85-1.3).
+  padding: { top: number; right: number; bottom: number; left: number }
+  textSize: number
 }
+
+const DEFAULT_PADDING = { top: 1.2, right: 2.5, bottom: 1.2, left: 2.5 }
+const TEXT_SIZES = [0.85, 1, 1.15, 1.3]
 
 interface LabelItem {
   key: string
@@ -95,7 +101,20 @@ export function canPrintBarcode(sku: string) {
   return /^[\x20-\x7e]+$/.test(sku)
 }
 
-function Barcode({ code }: { code: string }) {
+// Each bar module 0.25 mm wide: two dots on a 203 dpi thermal printer (Zebra GK420t, Xprinter),
+// the narrowest a scanner reads reliably. The barcode is as wide as its code needs (a short code
+// gets a small barcode, like a shop's own price stickers), never wider than the label allows.
+const MODULE_MM = 0.25
+
+function Barcode({
+  code,
+  heightMm,
+  maxWidthMm,
+}: {
+  code: string
+  heightMm: number
+  maxWidthMm: number
+}) {
   const ref = useRef<SVGSVGElement>(null)
   useEffect(() => {
     const svg = ref.current
@@ -105,39 +124,41 @@ function Barcode({ code }: { code: string }) {
         format: isEan13(code) ? "EAN13" : "CODE128",
         displayValue: false,
         margin: 0,
-        width: 2,
-        height: 80,
+        width: 1,
+        height: 40,
         background: "transparent",
       })
-      // Stretch to the label's barcode box; bars keep their proportions across the width.
-      svg.setAttribute("width", "100%")
-      svg.setAttribute("height", "100%")
+      // Drawn one unit per module, so its width is the module count.
+      const modules = Number(svg.getAttribute("width")) || 100
+      svg.setAttribute("width", `${Math.min(modules * MODULE_MM, maxWidthMm)}mm`)
+      svg.setAttribute("height", `${heightMm}mm`)
       svg.setAttribute("preserveAspectRatio", "none")
     } catch {
       svg.replaceChildren()
     }
-  }, [code])
-  return <svg ref={ref} className="block size-full" aria-hidden />
+  }, [code, heightMm, maxWidthMm])
+  return <svg ref={ref} className="mx-auto block" aria-hidden />
 }
 
 function formatPrice(value: number) {
   return value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
-// One label, at its real size in millimetres.
-function Label({
-  item,
-  settings,
-  vatNote,
-}: {
-  item: LabelItem
-  settings: LabelSettings
-  vatNote: string
-}) {
+// One label, at its real size in millimetres, laid out like a shop's price sticker: the business
+// name, the product, the barcode with its code, and the price (VAT included, as Saudi rules want
+// shelf prices).
+function Label({ item, settings }: { item: LabelItem; settings: LabelSettings }) {
   const size = SIZES[settings.size]
   // Type grows with the label's height (designed at 25 mm).
   const scale = Math.min(size.height / 25, 1.45)
-  const pt = (value: number) => `${(value * scale).toFixed(2)}pt`
+  const textSize = TEXT_SIZES.includes(settings.textSize) ? settings.textSize : 1
+  const pt = (value: number) => `${(value * scale * textSize).toFixed(2)}pt`
+  const pad = { ...DEFAULT_PADDING, ...settings.padding }
+  const line = {
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+  } as const
   return (
     <div
       className="product-label"
@@ -145,92 +166,60 @@ function Label({
       style={{
         width: `${size.width}mm`,
         height: `${size.height}mm`,
-        padding: `${1.2 * scale}mm 2mm ${0.8 * scale}mm`,
+        padding: `${pad.top}mm ${pad.right}mm ${pad.bottom}mm ${pad.left}mm`,
         boxSizing: "border-box",
         display: "flex",
         flexDirection: "column",
         alignItems: "stretch",
+        justifyContent: "center",
+        gap: `${0.45 * scale}mm`,
         overflow: "hidden",
         background: "#fff",
         color: "#000",
-        lineHeight: 1.15,
+        lineHeight: 1.2,
         textAlign: "center",
       }}
     >
       {settings.showCompany && settings.company.trim() ? (
-        <div
-          style={{
-            fontSize: pt(6),
-            fontWeight: 700,
-            whiteSpace: "nowrap",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-          }}
-        >
-          {settings.company.trim()}
-        </div>
+        <div style={{ ...line, fontSize: pt(7.5), fontWeight: 800 }}>{settings.company.trim()}</div>
       ) : null}
       {settings.showName ? (
-        <div
-          style={{
-            fontSize: pt(7.5),
-            fontWeight: 700,
-            display: "-webkit-box",
-            WebkitLineClamp: size.height >= 30 ? 2 : 1,
-            WebkitBoxOrient: "vertical",
-            overflow: "hidden",
-          }}
-        >
+        <div style={{ ...line, fontSize: pt(6), fontWeight: 600 }}>
           {item.name}
-          {item.variant ? <span style={{ fontWeight: 600 }}> — {item.variant}</span> : null}
+          {item.variant ? ` — ${item.variant}` : ""}
         </div>
       ) : null}
-      {settings.showPrice && item.price !== null ? (
+      <div>
+        {/* 3 mm each side keeps the scanner's quiet zone clear of the label's edge. */}
+        <Barcode
+          code={item.sku}
+          heightMm={6 * scale}
+          maxWidthMm={Math.max(size.width - pad.left - pad.right - 1, 10)}
+        />
         <div
+          dir="ltr"
           style={{
-            display: "flex",
-            alignItems: "baseline",
-            justifyContent: "center",
-            gap: "1.2mm",
+            ...line,
+            marginTop: `${0.3 * scale}mm`,
+            fontSize: pt(6.5),
+            fontFamily: "ui-monospace, Menlo, Consolas, monospace",
+            letterSpacing: "0.03em",
           }}
         >
-          <span style={{ fontSize: pt(10.5), fontWeight: 800 }} dir="ltr">
-            {formatPrice(item.price)}
-          </span>
-          <span style={{ fontSize: pt(6.5), fontWeight: 700 }}>ر.س</span>
-          <span style={{ fontSize: pt(5), fontWeight: 600 }}>{vatNote}</span>
+          {item.sku}
+        </div>
+      </div>
+      {settings.showPrice && item.price !== null ? (
+        <div style={{ fontSize: pt(9), fontWeight: 800 }}>
+          <span dir="ltr">{formatPrice(item.price)}</span> ر.س
         </div>
       ) : null}
-      {/* Side padding keeps the scanner's quiet zone clear of the label's edge. */}
-      <div style={{ flex: 1, minHeight: "5mm", padding: `0.6mm ${1 * scale}mm 0` }}>
-        <Barcode code={item.sku} />
-      </div>
-      <div
-        dir="ltr"
-        style={{
-          fontSize: pt(6),
-          fontFamily: "ui-monospace, Menlo, Consolas, monospace",
-          letterSpacing: "0.04em",
-          whiteSpace: "nowrap",
-          overflow: "hidden",
-        }}
-      >
-        {item.sku}
-      </div>
     </div>
   )
 }
 
 // The labels to print, kept off screen; the print stylesheet shows only them.
-function PrintSheet({
-  items,
-  settings,
-  vatNote,
-}: {
-  items: LabelItem[]
-  settings: LabelSettings
-  vatNote: string
-}) {
+function PrintSheet({ items, settings }: { items: LabelItem[]; settings: LabelSettings }) {
   const size = SIZES[settings.size]
   const labels = items.flatMap((item) =>
     Array.from({ length: item.copies }, (_, copy) => ({ item, key: `${item.key}-${copy}` }))
@@ -251,7 +240,7 @@ function PrintSheet({
       >
         {labels.map(({ item, key }) => (
           <div key={key} className={size.sheet ? undefined : "product-label-page"}>
-            <Label item={item} settings={settings} vatNote={vatNote} />
+            <Label item={item} settings={settings} />
           </div>
         ))}
       </div>
@@ -297,6 +286,8 @@ export function ProductLabelsDialog({
     showName: true,
     showPrice: true,
     company: "",
+    padding: DEFAULT_PADDING,
+    textSize: 1,
     ...readSettings(),
   }))
 
@@ -385,7 +376,6 @@ export function ProductLabelsDialog({
 
   // The company name defaults to the business's own name.
   const shown = { ...settings, company: settings.company || currentOrganization?.name || "" }
-  const vatNote = t("vatIncluded")
   const size = SIZES[settings.size]
   const previewItem = items?.find((item) => item.copies > 0) ?? items?.[0]
   // The preview at a readable size, whatever the label's real size.
@@ -473,6 +463,59 @@ export function ProductLabelsDialog({
                   {label}
                 </label>
               ))}
+            </div>
+            <div className="rounded-xl bg-muted/40 px-3 py-3">
+              <p className="mb-2 text-xs font-semibold">{t("layout")}</p>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                {(["top", "right", "bottom", "left"] as const).map((side) => (
+                  <label key={side} className="text-[11px] text-muted-foreground">
+                    {t(`padding.${side}`)}
+                    <AppInput
+                      type="number"
+                      min={0}
+                      max={10}
+                      step={0.5}
+                      dir="ltr"
+                      value={String(settings.padding?.[side] ?? DEFAULT_PADDING[side])}
+                      onChange={(event) =>
+                        update({
+                          padding: {
+                            ...DEFAULT_PADDING,
+                            ...settings.padding,
+                            [side]: Math.min(10, Math.max(0, Number(event.target.value) || 0)),
+                          },
+                        })
+                      }
+                      className="mt-1 h-9 rounded-[8px] text-center"
+                    />
+                  </label>
+                ))}
+                <label className="text-[11px] text-muted-foreground">
+                  {t("textSize")}
+                  <AppSelect
+                    value={String(settings.textSize ?? 1)}
+                    onValueChange={(value) => update({ textSize: Number(value) })}
+                  >
+                    <AppSelectTrigger className="mt-1 h-9 w-full rounded-[8px]">
+                      <AppSelectValue />
+                    </AppSelectTrigger>
+                    <AppSelectContent>
+                      {TEXT_SIZES.map((value) => (
+                        <AppSelectItem key={value} value={String(value)}>
+                          {t(`textSizes.${Math.round(value * 100)}`)}
+                        </AppSelectItem>
+                      ))}
+                    </AppSelectContent>
+                  </AppSelect>
+                </label>
+              </div>
+              <button
+                type="button"
+                className="mt-2 text-[11px] font-semibold text-[#2878ff] hover:underline"
+                onClick={() => update({ padding: DEFAULT_PADDING, textSize: 1 })}
+              >
+                {t("resetLayout")}
+              </button>
             </div>
 
             <div className="rounded-xl border border-border/60">
@@ -569,7 +612,7 @@ export function ProductLabelsDialog({
                       transformOrigin: "top left",
                     }}
                   >
-                    <Label item={previewItem} settings={shown} vatNote={vatNote} />
+                    <Label item={previewItem} settings={shown} />
                   </div>
                 </div>
               ) : (
@@ -583,7 +626,7 @@ export function ProductLabelsDialog({
       {open && items ? (
         <>
           <style>{printStyles(shown)}</style>
-          <PrintSheet items={items} settings={shown} vatNote={vatNote} />
+          <PrintSheet items={items} settings={shown} />
         </>
       ) : null}
     </>

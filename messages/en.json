@@ -2482,7 +2482,6 @@
       "nothing": "No products with a SKU that can be printed as a barcode.",
       "skipped": "{count, plural, one {# product} other {# products}} without a barcode-ready SKU won't print: {names}. Add an English SKU when editing the product.",
       "preview": "Preview",
-      "vatIncluded": "VAT incl.",
       "printerTip": "In the print dialog pick the label printer, set margins to None and scale to 100%. The barcode is the product's SKU, so the cashier scans it directly.",
       "total": "{count, plural, =0 {No labels} one {# label} other {# labels}}",
       "tooMany": "up to {max} labels at a time",
@@ -2491,7 +2490,22 @@
       "less": "One fewer",
       "more": "One more",
       "printOne": "Print label",
-      "printSelected": "Print labels"
+      "printSelected": "Print labels",
+      "layout": "Label layout (margins in mm)",
+      "padding": {
+        "top": "Top",
+        "right": "Right",
+        "bottom": "Bottom",
+        "left": "Left"
+      },
+      "textSize": "Text size",
+      "textSizes": {
+        "85": "Small",
+        "100": "Normal",
+        "115": "Large",
+        "130": "Extra large"
+      },
+      "resetLayout": "Reset to default"
     }
   },
   "orders": {
