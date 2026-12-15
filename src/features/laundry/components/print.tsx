@@ -56,7 +56,7 @@ export function useLaundryPrinter() {
     order && typeof document !== "undefined" ? (
       <>
         {createPortal(
-          <div id={PRINT_ID} className="hidden print:block" dir="rtl">
+          <div id={PRINT_ID} className="thermal-print hidden print:block" dir="rtl">
             {printing === "ticket" ? (
               <div className="w-full p-2 text-[12px] text-black">
                 <p className="text-center text-[15px] font-bold">{business}</p>

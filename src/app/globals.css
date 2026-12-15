@@ -606,3 +606,16 @@
     --tw-ring-shadow: 0 0 #0000;
   }
 }
+
+/* Thermal receipts (cashier invoice, return, laundry, repair): a thermal printer prints only black,
+   so grey text and light lines come out as scattered dots that look broken. On paper everything is
+   pure black; the screen keeps its softer greys. */
+@media print {
+  .thermal-print,
+  .thermal-print * {
+    color: #000 !important;
+    border-color: #000 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

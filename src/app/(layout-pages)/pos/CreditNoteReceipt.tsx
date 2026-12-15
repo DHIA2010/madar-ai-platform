@@ -77,7 +77,7 @@ export function CreditNoteReceipt({
   return (
     <div
       dir="rtl"
-      className="w-full max-w-full bg-white px-4 py-4 text-[12px] leading-[1.5] text-[#0d1b3e]"
+      className="thermal-print w-full max-w-full bg-white px-4 py-4 text-[12px] leading-[1.5] text-[#0d1b3e]"
     >
       <div className="text-center">
         {sellerLogoUrl && (
