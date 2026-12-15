@@ -103,19 +103,33 @@ export function canPrintBarcode(sku: string) {
   return /^[\x20-\x7e]+$/.test(sku)
 }
 
-// Each bar module 0.375 mm wide: three whole dots on a 203 dpi thermal printer (Zebra GK420t,
-// Xprinter), so a dot more or less at an edge can't make the scanner misread the bars (two-dot
-// bars were read as another barcode type). The barcode is as wide as its code needs, never wider
-// than the label allows; a 13-digit store EAN-13 fits a 50 mm label at this size.
-const MODULE_MM = 0.375
+// Bar module width on a 203 dpi thermal printer (Zebra GK420t, Xprinter; one dot = 0.125 mm).
+// Whole dots when the code fits the preferred width: three, else two. A longer code (a 15-character
+// SKU needs about 47 mm at two dots) is squeezed into the preferred width, but never below 1.5 dots
+// per module -- tested: thinner bars print too unevenly, and scanners then type a wrong number
+// instead of the SKU. Such a code runs wider instead, up to the label's full width.
+const DOT_MM = 0.125
+const MIN_MODULE_MM = 1.5 * DOT_MM
+
+function moduleWidthMm(modules: number, preferredMm: number, maxMm: number) {
+  for (const dots of [3, 2]) {
+    if (modules * dots * DOT_MM <= preferredMm) return dots * DOT_MM
+  }
+  return Math.min(Math.max(preferredMm / modules, MIN_MODULE_MM), maxMm / modules)
+}
+
+// The barcode's preferred share of the label's width, so it sits narrower than the label.
+const BARCODE_WIDTH_SHARE = 0.7
 
 function Barcode({
   code,
   heightMm,
+  preferredWidthMm,
   maxWidthMm,
 }: {
   code: string
   heightMm: number
+  preferredWidthMm: number
   maxWidthMm: number
 }) {
   const ref = useRef<SVGSVGElement>(null)
@@ -131,9 +145,13 @@ function Barcode({
         height: 40,
         background: "transparent",
       })
-      // Drawn one unit per module, so its width is the module count.
-      const modules = Number(svg.getAttribute("width")) || 100
-      svg.setAttribute("width", `${Math.min(modules * MODULE_MM, maxWidthMm)}mm`)
+      // Drawn one unit per module, so its width ("189px") is the module count.
+      const modules = Number.parseFloat(svg.getAttribute("width") ?? "")
+      if (!(modules > 0)) throw new Error("barcode not drawn")
+      svg.setAttribute(
+        "width",
+        `${modules * moduleWidthMm(modules, preferredWidthMm, maxWidthMm)}mm`
+      )
       svg.setAttribute("height", `${heightMm}mm`)
       svg.setAttribute("preserveAspectRatio", "none")
       // Hard bar edges: no grey anti-aliasing for the thermal printer to turn into dots.
@@ -141,8 +159,13 @@ function Barcode({
     } catch {
       svg.replaceChildren()
     }
-  }, [code, heightMm, maxWidthMm])
-  return <svg ref={ref} className="mx-auto block" aria-hidden />
+  }, [code, heightMm, preferredWidthMm, maxWidthMm])
+  // Centred even when a long code runs past the label's side padding.
+  return (
+    <div style={{ display: "flex", justifyContent: "center" }}>
+      <svg ref={ref} className="block shrink-0" aria-hidden />
+    </div>
+  )
 }
 
 function formatPrice(value: number) {
@@ -195,11 +218,14 @@ function Label({ item, settings }: { item: LabelItem; settings: LabelSettings })
         </div>
       ) : null}
       <div>
-        {/* 3 mm each side keeps the scanner's quiet zone clear of the label's edge. */}
         <Barcode
           code={item.code}
           heightMm={6 * scale}
-          maxWidthMm={Math.max(size.width - pad.left - pad.right - 1, 10)}
+          preferredWidthMm={Math.min(
+            size.width * BARCODE_WIDTH_SHARE,
+            size.width - pad.left - pad.right
+          )}
+          maxWidthMm={size.width - 2}
         />
         <div
           dir="ltr"
@@ -316,15 +342,6 @@ export function ProductLabelsDialog({
       const withVat = (product: ProductRecord, price: number) =>
         Math.round((product.priceIncludesTax ? price : price * (1 + rateOf(product))) * 100) / 100
 
-      // Each simple product's barcode: its «الباركود», or a store EAN-13 saved for it now.
-      const barcodes = await productListService
-        .labelBarcodes(
-          products
-            .filter((product) => product.isNative && product.productType !== "variable")
-            .map((product) => product.id)
-        )
-        .catch(() => ({}) as Record<string, string>)
-
       const next: LabelItem[] = []
       const missing: string[] = []
       for (const product of products) {
@@ -348,10 +365,8 @@ export function ProductLabelsDialog({
           if (!detail) missing.push(product.name)
           continue
         }
-        const code = [barcodes[product.id], product.sku].find(
-          (candidate) => candidate && canPrintBarcode(candidate)
-        )
-        if (!code) {
+        const code = product.sku
+        if (!code || !canPrintBarcode(code)) {
           missing.push(product.name)
           continue
         }

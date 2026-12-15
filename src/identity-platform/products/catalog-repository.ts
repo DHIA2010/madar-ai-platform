@@ -1,4 +1,4 @@
-import { randomInt, randomUUID } from "node:crypto"
+import { randomUUID } from "node:crypto"
 
 import type { PostgresDatabase } from "../infrastructure/postgres/database"
 
@@ -294,71 +294,6 @@ export class ProductCatalogRepository {
     )
     const barcodeMatch = byBarcode.rows[0]
     return barcodeMatch ? { productId: barcodeMatch.id, variantId: null } : null
-  }
-
-  // The barcode each product's shelf label prints: its own «الباركود» (e.g. the manufacturer's
-  // EAN on the box), or -- when `assign` is set and it has none -- a new store barcode saved into
-  // that field so the cashier's scan finds it. Store barcodes are EAN-13 starting with 20 (GS1's
-  // in-store range): numeric with a check digit, so scanners read them reliably and never mistake
-  // them for another barcode type. Variable products are left out (their variants print their
-  // own SKUs).
-  async labelBarcodes(
-    organizationId: string,
-    productIds: string[],
-    assign: boolean
-  ): Promise<Record<string, string>> {
-    if (productIds.length === 0) return {}
-    // An explicit IN list, as in hydrate() below (pg-mem matches nothing with "= ANY($n)").
-    const placeholders = productIds.map((_, index) => `$${index + 2}`).join(", ")
-    const current = await this.database.query<{ id: string; attributes: unknown }>(
-      `SELECT id, attributes FROM products
-        WHERE organization_id = $1 AND deleted_at IS NULL AND product_type <> 'variable'
-          AND id IN (${placeholders})`,
-      [organizationId, ...productIds]
-    )
-    const barcodes: Record<string, string> = {}
-    for (const row of current.rows) {
-      const attributes = toJsonObject(row.attributes)
-      const existing = typeof attributes.barcode === "string" ? attributes.barcode.trim() : ""
-      if (existing) {
-        barcodes[row.id] = existing
-        continue
-      }
-      if (!assign) continue
-      for (let attempt = 0; attempt < 20; attempt += 1) {
-        const code = storeEan13()
-        const taken = await this.database.query(
-          `SELECT 1 FROM products
-            WHERE organization_id = $1 AND (sku = $2 OR attributes->>'barcode' = $3)
-            LIMIT 1`,
-          [organizationId, code, code]
-        )
-        if (taken.rows.length > 0) continue
-        const updated = await this.database.query<{ id: string }>(
-          `UPDATE products
-              SET attributes = $3::jsonb, updated_at = now()
-            WHERE organization_id = $1 AND id = $2
-              AND COALESCE(attributes->>'barcode', '') = ''
-            RETURNING id`,
-          [organizationId, row.id, JSON.stringify({ ...attributes, barcode: code })]
-        )
-        if (updated.rows.length > 0) {
-          barcodes[row.id] = code
-          break
-        }
-        // Not saved: someone set a barcode meanwhile -- use theirs if it's there, else try again.
-        const now = await this.database.query<{ attributes: unknown }>(
-          `SELECT attributes FROM products WHERE organization_id = $1 AND id = $2`,
-          [organizationId, row.id]
-        )
-        const theirs = toJsonObject(now.rows[0]?.attributes).barcode
-        if (typeof theirs === "string" && theirs.trim()) {
-          barcodes[row.id] = theirs.trim()
-          break
-        }
-      }
-    }
-    return barcodes
   }
 
   // Every priced, non-deleted native product -- the candidate set for
@@ -854,13 +789,4 @@ export class ProductCatalogRepository {
       )
     }
   }
-}
-
-// A store EAN-13: 20 (GS1's in-store range), ten random digits, then the check digit.
-function storeEan13(): string {
-  const body = `20${Array.from({ length: 10 }, () => randomInt(10)).join("")}`
-  const sum = body
-    .split("")
-    .reduce((total, digit, index) => total + Number(digit) * (index % 2 ? 3 : 1), 0)
-  return `${body}${(10 - (sum % 10)) % 10}`
 }
