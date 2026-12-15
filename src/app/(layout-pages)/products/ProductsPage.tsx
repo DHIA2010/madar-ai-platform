@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import { endOfDay, isWithinInterval, startOfDay } from "date-fns"
 import {
   AlertTriangle,
+  Barcode,
   CalendarIcon,
   CheckCircle2,
   ChevronDown,
@@ -53,6 +54,7 @@ import {
   type ProductKind,
   type ProductRecord,
 } from "@/features/products/services/product-list.service"
+import { ProductLabelsDialog } from "@/features/products"
 import {
   buildProductsWorkbook,
   downloadBlob,
@@ -163,7 +165,37 @@ function dateFormatter(locale: Locale) {
   })
 }
 
-const FALLBACK_PRODUCT_IMAGE = "/products/01.png"
+// A product's photo, or a plain package icon when it has none (or the photo fails to load) --
+// never a sample picture that could be mistaken for the product.
+function ProductThumb({
+  src,
+  alt,
+  className,
+  iconClassName,
+}: {
+  src: string | null
+  alt: string
+  className: string
+  iconClassName: string
+}) {
+  const [broken, setBroken] = useState(false)
+  if (!src || broken) {
+    return (
+      <span
+        role="img"
+        aria-label={alt || undefined}
+        className={cn(className, "flex items-center justify-center text-[#b7c2d4]")}
+      >
+        <Package className={iconClassName} strokeWidth={1.6} />
+      </span>
+    )
+  }
+  return (
+    // Static export mode cannot use the default next/image loader here.
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={src} alt={alt} className={className} onError={() => setBroken(true)} />
+  )
+}
 // "Madar" covers products authored on the Add Product page rather than synced from a
 // storefront -- GET /v1/products returns both sources in one list.
 const platformOptions = ["All Platforms", "Shopify", "Salla", "Zid", "Madar"]
@@ -455,6 +487,7 @@ function ProductRowActions({
   onView,
   onEdit,
   onCopySku,
+  onPrintLabel,
   onExport,
   onDelete,
 }: {
@@ -463,10 +496,12 @@ function ProductRowActions({
   onView: () => void
   onEdit: () => void
   onCopySku: () => void
+  onPrintLabel: () => void
   onExport: () => void
   onDelete: () => void
 }) {
   const t = useTranslations("products.list")
+  const tLabels = useTranslations("products.labels")
   const locale = useLocale()
   const isNative = product.isNative
 
@@ -531,6 +566,15 @@ function ProductRowActions({
         >
           <Copy className="size-4" />
           {t("rowActions.copySku")}
+        </DropdownMenuItem>
+
+        <DropdownMenuItem
+          className="cursor-pointer gap-2 text-[12.5px]"
+          disabled={!product.sku && product.productType !== "variable"}
+          onSelect={afterClose(onPrintLabel)}
+        >
+          <Barcode className="size-4" />
+          {tLabels("printOne")}
         </DropdownMenuItem>
 
         <DropdownMenuItem
@@ -774,6 +818,7 @@ export default function ProductsPage() {
   const t = useTranslations("products.list")
   const tFilters = useTranslations("products.filters")
   const tTypes = useTranslations("products.types")
+  const tLabels = useTranslations("products.labels")
   const tCommon = useTranslations("common")
   const locale = useLocale()
   const activityDateFormat = dateFormatter(locale as Locale)
@@ -785,6 +830,8 @@ export default function ProductsPage() {
   const [pageSize, setPageSize] = useState(10)
   const [viewMode, setViewMode] = useState<"table" | "grid">("table")
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  // Products → طباعة الملصقات (one product from its menu, or the selection).
+  const [labelProducts, setLabelProducts] = useState<ProductRow[] | null>(null)
   const [category, setCategory] = useState("All Categories")
   const [platform, setPlatform] = useState("All Platforms")
   const [inventoryStatusFilter, setInventoryStatusFilter] = useState("All Inventory Status")
@@ -1309,6 +1356,15 @@ export default function ProductsPage() {
                   {t("selectedCount", { count: selectedProducts.length })}
                 </span>
 
+                <button
+                  type="button"
+                  onClick={() => setLabelProducts(selectedProducts)}
+                  className="flex items-center gap-1.5 rounded-[8px] border border-[#e1e7f0] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#0b1738] transition-colors hover:border-[#c4d5f0] hover:bg-[#f4f7fc]"
+                >
+                  <Barcode className="size-3.5" />
+                  {tLabels("printSelected")}
+                </button>
+
                 <Can permission="products:edit">
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
@@ -1393,12 +1449,11 @@ export default function ProductsPage() {
 
                 return (
                   <div key={product.id} className="rounded-[12px] border border-[#e1e7f0] p-4">
-                    {/* Static export mode cannot use the default next/image loader here. */}
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={product.image ?? FALLBACK_PRODUCT_IMAGE}
+                    <ProductThumb
+                      src={product.image}
                       alt={product.name}
                       className="mx-auto h-24 w-24 rounded-[10px] border border-[#eef2f8] bg-[#fafbfe] object-contain p-2"
+                      iconClassName="size-9"
                     />
                     <p className={cn("mt-3 truncate text-[13px] font-extrabold", HEADING)}>
                       {product.name}
@@ -1517,14 +1572,11 @@ export default function ProductsPage() {
                         <td className="px-3 py-3.5 text-right">
                           {/* RTL: the thumbnail is written first so it lands to the right. */}
                           <div className="flex items-center justify-start gap-2.5">
-                            {/* Static export mode cannot use the default next/image loader. */}
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={product.image ?? FALLBACK_PRODUCT_IMAGE}
+                            <ProductThumb
+                              src={product.image}
                               alt={product.name}
-                              width={40}
-                              height={40}
                               className="size-10 shrink-0 rounded-[10px] border border-[#eef2f8] bg-[#fafbfe] object-contain p-1"
+                              iconClassName="size-[18px]"
                             />
                             <div className="min-w-0">
                               <p className={cn("truncate text-[12.5px] font-bold", HEADING)}>
@@ -1625,6 +1677,7 @@ export default function ProductsPage() {
                               )
                             }
                             onCopySku={() => copyToClipboard(product.sku, t("skuLabel"))}
+                            onPrintLabel={() => setLabelProducts([product])}
                             onExport={() =>
                               product.isNative
                                 ? void exportToExcel([product])
@@ -1764,12 +1817,11 @@ export default function ProductsPage() {
               {/* RTL: the image is written first so it lands to the right of the name. */}
               <DialogHeader className="flex-row items-start gap-3.5 space-y-0 border-b border-[#eef2f8] p-5 text-right">
                 <span className="size-14 shrink-0 overflow-hidden rounded-[12px] border border-[#eef2f8] bg-[#fafbfe]">
-                  {/* Static export mode cannot use the default next/image loader here. */}
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={detailProduct.image ?? FALLBACK_PRODUCT_IMAGE}
+                  <ProductThumb
+                    src={detailProduct.image}
                     alt=""
                     className="size-full object-contain p-1.5"
+                    iconClassName="size-6"
                   />
                 </span>
 
@@ -1980,6 +2032,16 @@ export default function ProductsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {labelProducts ? (
+        <ProductLabelsDialog
+          open
+          products={labelProducts}
+          onOpenChange={(open) => {
+            if (!open) setLabelProducts(null)
+          }}
+        />
+      ) : null}
 
       <ImportProductsDialog
         open={isImportOpen}
