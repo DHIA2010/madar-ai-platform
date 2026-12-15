@@ -292,6 +292,16 @@ export const productListService = {
   // lookup against both products.sku and product_variants.sku. Resolves to null (not a thrown
   // error) on no match, since "this code doesn't exist" is an expected, common outcome of a scan
   // -- not a failure worth surfacing as one.
+  // The barcode each product's label prints: its «الباركود», or a store EAN-13 the server assigns
+  // and saves when it has none (only for someone who may edit products).
+  async labelBarcodes(productIds: string[]): Promise<Record<string, string>> {
+    const response = await client.post<
+      { productIds: string[] },
+      { barcodes: Record<string, string> }
+    >(`${PRODUCTS_ENDPOINT}${String.fromCharCode(47)}label-barcodes`, { productIds })
+    return response.barcodes
+  },
+
   async lookupBySku(sku: string): Promise<{ productId: string; variantId: string | null } | null> {
     try {
       return await client.get<{ productId: string; variantId: string | null }>(

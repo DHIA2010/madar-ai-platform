@@ -6980,6 +6980,29 @@ export function createIdentityApiServer(
       // scanning e.g. a specific size/color's own code resolves straight to that exact variant
       // instead of only ever working for the parent code. Checked ahead of nativeProductMatch's
       // `/v1/products/:id` regex below, which would otherwise treat "lookup-by-sku" as an id.
+      // Products → طباعة الملصقات: the barcode each label prints (see labelBarcodes). Someone who
+      // may edit products also gets a store barcode saved on products that have none.
+      if (method === "POST" && url.pathname === "/v1/products/label-barcodes") {
+        if (!productCatalogService) {
+          return send(503, {
+            code: "PRODUCTS_UNAVAILABLE",
+            message: "Product aggregation is unavailable in memory mode.",
+          })
+        }
+        if (!actor.modulePermissions.includes("products:view")) {
+          throw ERRORS.forbidden()
+        }
+        const body = z
+          .object({ productIds: z.array(z.string()).max(500) })
+          .parse(await readJsonBody(request))
+        const barcodes = await productCatalogService.labelBarcodes(
+          actor.organizationId,
+          body.productIds,
+          actor.modulePermissions.includes("products:edit")
+        )
+        return send(200, { barcodes })
+      }
+
       if (method === "GET" && url.pathname === "/v1/products/lookup-by-sku") {
         if (!productCatalogService) {
           return send(503, {

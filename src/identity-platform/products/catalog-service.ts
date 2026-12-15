@@ -101,6 +101,15 @@ export class ProductCatalogService {
     return product
   }
 
+  async labelBarcodes(
+    organizationId: string,
+    productIds: string[],
+    assign: boolean
+  ): Promise<Record<string, string>> {
+    const ids = productIds.filter((id) => UUID_PATTERN.test(id)).slice(0, 500)
+    return this.repository.labelBarcodes(organizationId, ids, assign)
+  }
+
   async lookupBySku(
     organizationId: string,
     sku: string

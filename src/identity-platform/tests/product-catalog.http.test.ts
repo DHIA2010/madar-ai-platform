@@ -710,6 +710,41 @@ describe("native product catalogue", () => {
       expect(await lookup.json()).toEqual({ productId: created.body.id, variantId: null })
     })
 
+    it("gives a label a store EAN-13 once, keeps an existing barcode, and the scan finds it", async () => {
+      const { token } = await signIn("catalog-label-barcodes@example.com", "Catalog Label Barcodes")
+      const plain = await createProduct(token, { ...SIMPLE_PRODUCT, sku: "SKU-261215-YNH2" })
+      const boxed = await createProduct(token, {
+        ...SIMPLE_PRODUCT,
+        sku: "CBL-231",
+        attributes: { barcode: "6971234567893" },
+      })
+      const ask = async () => {
+        const response = await fetch(`${baseUrl}/v1/products/label-barcodes`, {
+          method: "POST",
+          headers: authHeaders(token),
+          body: JSON.stringify({ productIds: [plain.body.id, boxed.body.id] }),
+        })
+        expect(response.status).toBe(200)
+        return ((await response.json()) as { barcodes: Record<string, string> }).barcodes
+      }
+
+      const first = await ask()
+      const store = first[plain.body.id as string]
+      expect(store).toMatch(/^20\d{11}$/)
+      const digits = store.split("").map(Number)
+      const sum = digits.slice(0, 12).reduce((total, d, i) => total + d * (i % 2 ? 3 : 1), 0)
+      expect((10 - (sum % 10)) % 10).toBe(digits[12])
+      expect(first[boxed.body.id as string]).toBe("6971234567893")
+      // Assigned once: the next print uses the same code.
+      expect((await ask())[plain.body.id as string]).toBe(store)
+
+      const lookup = await fetch(
+        `${baseUrl}/v1/products/lookup-by-sku?sku=${encodeURIComponent(store)}`,
+        { headers: authHeaders(token) }
+      )
+      expect(await lookup.json()).toEqual({ productId: plain.body.id, variantId: null })
+    })
+
     it("never resolves a scanned sku to another organization's product or variant", async () => {
       const owner = await signIn("catalog-lookup-sku-owner@example.com", "Catalog Lookup Owner")
       const other = await signIn("catalog-lookup-sku-other@example.com", "Catalog Lookup Other")

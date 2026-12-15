@@ -65,7 +65,9 @@ interface LabelItem {
   key: string
   name: string
   variant: string | null
-  sku: string
+  // What the barcode encodes (and prints under it): the product's «الباركود» / store EAN-13, or
+  // the SKU for a variant.
+  code: string
   // VAT included; null when the product has no price.
   price: number | null
   copies: number
@@ -101,10 +103,11 @@ export function canPrintBarcode(sku: string) {
   return /^[\x20-\x7e]+$/.test(sku)
 }
 
-// Each bar module 0.25 mm wide: two dots on a 203 dpi thermal printer (Zebra GK420t, Xprinter),
-// the narrowest a scanner reads reliably. The barcode is as wide as its code needs (a short code
-// gets a small barcode, like a shop's own price stickers), never wider than the label allows.
-const MODULE_MM = 0.25
+// Each bar module 0.375 mm wide: three whole dots on a 203 dpi thermal printer (Zebra GK420t,
+// Xprinter), so a dot more or less at an edge can't make the scanner misread the bars (two-dot
+// bars were read as another barcode type). The barcode is as wide as its code needs, never wider
+// than the label allows; a 13-digit store EAN-13 fits a 50 mm label at this size.
+const MODULE_MM = 0.375
 
 function Barcode({
   code,
@@ -133,6 +136,8 @@ function Barcode({
       svg.setAttribute("width", `${Math.min(modules * MODULE_MM, maxWidthMm)}mm`)
       svg.setAttribute("height", `${heightMm}mm`)
       svg.setAttribute("preserveAspectRatio", "none")
+      // Hard bar edges: no grey anti-aliasing for the thermal printer to turn into dots.
+      svg.setAttribute("shape-rendering", "crispEdges")
     } catch {
       svg.replaceChildren()
     }
@@ -192,7 +197,7 @@ function Label({ item, settings }: { item: LabelItem; settings: LabelSettings })
       <div>
         {/* 3 mm each side keeps the scanner's quiet zone clear of the label's edge. */}
         <Barcode
-          code={item.sku}
+          code={item.code}
           heightMm={6 * scale}
           maxWidthMm={Math.max(size.width - pad.left - pad.right - 1, 10)}
         />
@@ -206,7 +211,7 @@ function Label({ item, settings }: { item: LabelItem; settings: LabelSettings })
             letterSpacing: "0.03em",
           }}
         >
-          {item.sku}
+          {item.code}
         </div>
       </div>
       {settings.showPrice && item.price !== null ? (
@@ -311,6 +316,15 @@ export function ProductLabelsDialog({
       const withVat = (product: ProductRecord, price: number) =>
         Math.round((product.priceIncludesTax ? price : price * (1 + rateOf(product))) * 100) / 100
 
+      // Each simple product's barcode: its «الباركود», or a store EAN-13 saved for it now.
+      const barcodes = await productListService
+        .labelBarcodes(
+          products
+            .filter((product) => product.isNative && product.productType !== "variable")
+            .map((product) => product.id)
+        )
+        .catch(() => ({}) as Record<string, string>)
+
       const next: LabelItem[] = []
       const missing: string[] = []
       for (const product of products) {
@@ -326,7 +340,7 @@ export function ProductLabelsDialog({
               key: variant.id,
               name: product.name,
               variant: variant.optionValues.join(" / "),
-              sku: variant.sku,
+              code: variant.sku,
               price: withVat(product, variant.price ?? product.sellingPrice),
               copies: 1,
             })
@@ -334,7 +348,10 @@ export function ProductLabelsDialog({
           if (!detail) missing.push(product.name)
           continue
         }
-        if (!product.sku || !canPrintBarcode(product.sku)) {
+        const code = [barcodes[product.id], product.sku].find(
+          (candidate) => candidate && canPrintBarcode(candidate)
+        )
+        if (!code) {
           missing.push(product.name)
           continue
         }
@@ -342,7 +359,7 @@ export function ProductLabelsDialog({
           key: product.id,
           name: product.name,
           variant: null,
-          sku: product.sku,
+          code,
           price: withVat(product, product.sellingPrice),
           copies: 1,
         })
@@ -547,7 +564,7 @@ export function ProductLabelsDialog({
                           ) : null}
                         </p>
                         <p className="text-[11px] text-muted-foreground" dir="ltr">
-                          {item.sku}
+                          {item.code}
                           {item.price !== null ? ` · ${formatPrice(item.price)} SAR` : ""}
                         </p>
                       </div>
