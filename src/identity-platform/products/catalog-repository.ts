@@ -282,7 +282,18 @@ export class ProductCatalogRepository {
       [organizationId, sku]
     )
     const match = variant.rows[0]
-    return match ? { productId: match.product_id, variantId: match.id } : null
+    if (match) return { productId: match.product_id, variantId: match.id }
+
+    // The product's own «الباركود» field: the manufacturer's barcode printed on the box (EAN/UPC),
+    // which a shop scans instead of printing a Madar label.
+    const byBarcode = await this.database.query<{ id: string }>(
+      `SELECT id FROM products
+        WHERE organization_id = $1 AND deleted_at IS NULL AND attributes->>'barcode' = $2
+        LIMIT 1`,
+      [organizationId, sku]
+    )
+    const barcodeMatch = byBarcode.rows[0]
+    return barcodeMatch ? { productId: barcodeMatch.id, variantId: null } : null
   }
 
   // Every priced, non-deleted native product -- the candidate set for

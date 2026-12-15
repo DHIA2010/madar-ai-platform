@@ -693,6 +693,23 @@ describe("native product catalogue", () => {
       expect(unknown.status).toBe(404)
     })
 
+    it("resolves a scanned manufacturer barcode saved in the product's barcode field", async () => {
+      const { token } = await signIn("catalog-lookup-barcode@example.com", "Catalog Lookup Barcode")
+      const created = await createProduct(token, {
+        ...SIMPLE_PRODUCT,
+        sku: "CBL-230",
+        attributes: { barcode: "6971234567893" },
+      })
+      expect(created.status).toBe(201)
+
+      const lookup = await fetch(
+        `${baseUrl}/v1/products/lookup-by-sku?sku=${encodeURIComponent("6971234567893")}`,
+        { headers: authHeaders(token) }
+      )
+      expect(lookup.status).toBe(200)
+      expect(await lookup.json()).toEqual({ productId: created.body.id, variantId: null })
+    })
+
     it("never resolves a scanned sku to another organization's product or variant", async () => {
       const owner = await signIn("catalog-lookup-sku-owner@example.com", "Catalog Lookup Owner")
       const other = await signIn("catalog-lookup-sku-other@example.com", "Catalog Lookup Other")
