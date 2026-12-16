@@ -131,6 +131,7 @@ import { ThermalInvoiceReceipt } from "./ThermalInvoiceReceipt"
 import {
   type ExchangeDraft,
   ReturnDialog,
+  takePendingExchange,
   useInvoiceReturn,
 } from "@/app/(layout-pages)/invoices/invoice-return-dialog"
 import { ExchangeSettleDialog, type ExchangeSettlement } from "./ExchangeSettleDialog"
@@ -2517,6 +2518,19 @@ export default function CashierPage() {
   // and "إتمام الاستبدال" saves the credit note and the new invoice together, settling only the
   // difference (PosInvoicesService.createExchange).
   const [exchangeDraft, setExchangeDraft] = useState<ExchangeDraft | null>(null)
+  // An exchange started on the invoices page arrives here to be completed.
+  useEffect(() => {
+    const pending = takePendingExchange()
+    if (!pending) return
+    void Promise.resolve().then(() => {
+      setExchangeDraft(pending)
+      toast.info(
+        locale === "ar"
+          ? "أضف المنتجات الجديدة ثم أتمم الاستبدال. قيمة المرتجع محسوبة في السلة."
+          : "Add the new items, then complete the exchange. The returned value is on the cart."
+      )
+    })
+  }, [locale])
   const [isExchangeSettleOpen, setIsExchangeSettleOpen] = useState(false)
   const [exchanging, setExchanging] = useState(false)
   // The credit note and new invoice just made -- printed together, then cleared.

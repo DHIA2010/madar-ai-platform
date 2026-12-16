@@ -16,6 +16,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import QRCode from "qrcode"
 import { format } from "date-fns"
 import { useLocale, useTranslations } from "next-intl"
@@ -48,7 +49,11 @@ import { localeDirection, type Locale } from "@/i18n/locales"
 import { useWorkspace } from "@/features/workspace"
 import { ThermalInvoiceReceipt } from "@/app/(layout-pages)/pos/ThermalInvoiceReceipt"
 import { CreditNoteReceipt } from "@/app/(layout-pages)/pos/CreditNoteReceipt"
-import { ReturnDialog, useInvoiceReturn } from "@/app/(layout-pages)/invoices/invoice-return-dialog"
+import {
+  handExchangeToCashier,
+  ReturnDialog,
+  useInvoiceReturn,
+} from "@/app/(layout-pages)/invoices/invoice-return-dialog"
 import { WhatsAppSendDialog } from "@/app/(layout-pages)/invoices/whatsapp-send-dialog"
 import {
   ZatcaDetailRows,
@@ -356,8 +361,15 @@ export default function InvoicesPage() {
   // target (bottom of this file) reverts to the selected invoice.
   const [lastReturn, setLastReturn] = useState<InvoiceReturn | null>(null)
   const [lastReturnQrDataUrl, setLastReturnQrDataUrl] = useState<string | null>(null)
+  const router = useRouter()
   const invoiceReturn = useInvoiceReturn({
     paymentMethods,
+    // "استبدال": the chosen lines go to the cashier, where the new items are added and the
+    // exchange is completed (handExchangeToCashier).
+    onExchange: (draft) => {
+      handExchangeToCashier(draft)
+      router.push(ROUTES.pos)
+    },
     onReturned: async (created) => {
       void load()
       void posInvoicesService.summary(backendFilter).then(setSummary)

@@ -68,6 +68,30 @@ export interface ExchangeDraft {
   credit: number
 }
 
+// An exchange started outside the cashier (the invoices page): the draft is kept for this tab
+// and the cashier, opened next, puts it on its cart -- the new items are added and it is completed
+// there, the same as an exchange started at the till.
+const PENDING_EXCHANGE_KEY = "madar.pendingExchange"
+
+export function handExchangeToCashier(draft: ExchangeDraft) {
+  try {
+    window.sessionStorage.setItem(PENDING_EXCHANGE_KEY, JSON.stringify(draft))
+  } catch {
+    // Storage blocked: the cashier just opens without it.
+  }
+}
+
+// The exchange handed over by handExchangeToCashier, once (it is cleared as it is read).
+export function takePendingExchange(): ExchangeDraft | null {
+  try {
+    const saved = window.sessionStorage.getItem(PENDING_EXCHANGE_KEY)
+    window.sessionStorage.removeItem(PENDING_EXCHANGE_KEY)
+    return saved ? (JSON.parse(saved) as ExchangeDraft) : null
+  } catch {
+    return null
+  }
+}
+
 // The return's state and submit: open(invoice) starts one (every line at its full remaining
 // quantity, refunded through the sale's own method -- so a full return is "open and submit"), and
 // onReturned gets the created credit note to refresh and print.
