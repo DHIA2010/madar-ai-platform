@@ -311,6 +311,7 @@ describe("WhatsAppLeadAlertsService", () => {
       "madar_laundry_reminder",
       "madar_repair_received",
       "madar_repair_approval",
+      "madar_repair_approval_link",
       "madar_repair_ready",
       "madar_repair_reminder",
     ])

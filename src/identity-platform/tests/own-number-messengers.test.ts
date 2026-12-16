@@ -31,6 +31,7 @@ const ticket = {
   total: 0,
   due: 0,
   readyAt: null,
+  approvalUrl: "https://app.madar.my/rp/abc123",
 } as unknown as RepairTicketDetail
 
 const order = {
@@ -44,7 +45,8 @@ const order = {
 } as unknown as LaundryOrderDetail
 
 function messenger(
-  options: { own: WhatsAppSendingContext | null; approved: boolean },
+  // `approved`: every message text approved, or only the ones named.
+  options: { own: WhatsAppSendingContext | null; approved: boolean | string[] },
   Kind: typeof RepairMessenger | typeof LaundryMessenger = RepairMessenger
 ) {
   const logged: unknown[][] = []
@@ -55,8 +57,11 @@ function messenger(
     }),
   }
   const templates = {
-    requireApproved: vi.fn(async () => {
-      if (!options.approved) throw new Error("not approved")
+    requireApproved: vi.fn(async (template: { name: string }) => {
+      const ok = Array.isArray(options.approved)
+        ? options.approved.includes(template.name)
+        : options.approved
+      if (!ok) throw new Error("not approved")
     }),
   }
   const connections = { sendingContext: vi.fn(async () => options.own) }
@@ -99,7 +104,11 @@ describe("repair and laundry messengers", () => {
       "not_approved"
     )
     expect(send).not.toHaveBeenCalled()
-    expect(submit).toHaveBeenCalledTimes(1)
+    // Both price texts go for review: the one with the link and the one without.
+    expect(submit.mock.calls.map((call: any) => call[1].template.name)).toEqual([
+      "madar_repair_approval_link",
+      "madar_repair_approval",
+    ])
   })
 
   it("sends laundry messages from the business's own number only", async () => {
@@ -126,5 +135,30 @@ describe("repair and laundry messengers", () => {
     expect(await ready.instance.status("org-1")).toEqual({ subscribed: true, ownNumber: true })
     const noNumber = messenger({ own: null, approved: true }, LaundryMessenger)
     expect(await noNumber.instance.status("org-1")).toEqual({ subscribed: true, ownNumber: false })
+  })
+
+  it("sends the repair price with the approval link once Meta approved that text", async () => {
+    const withLink = messenger({ own: OWN, approved: true })
+    expect(await (withLink.instance as RepairMessenger).send("org-1", "approval", ticket)).toBe(
+      "sent"
+    )
+    const message = withLink.send.mock.calls[0]?.[2] as any
+    expect(message.templateName).toBe("madar_repair_approval_link")
+    expect(message.bodyParameters).toHaveLength(6)
+    expect(message.bodyParameters[5]).toBe("https://app.madar.my/rp/abc123")
+  })
+
+  it("keeps sending the approved price text, without the link, while Meta reviews the new one", async () => {
+    const pending = messenger({ own: OWN, approved: ["madar_repair_approval"] })
+    expect(await (pending.instance as RepairMessenger).send("org-1", "approval", ticket)).toBe(
+      "sent"
+    )
+    const message = pending.send.mock.calls[0]?.[2] as any
+    expect(message.templateName).toBe("madar_repair_approval")
+    expect(message.bodyParameters).toHaveLength(5)
+    // The text with the link went to Meta for review.
+    expect((pending.submit.mock.calls[0] as any)?.[1]?.template?.name).toBe(
+      "madar_repair_approval_link"
+    )
   })
 })

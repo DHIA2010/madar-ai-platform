@@ -346,6 +346,32 @@ export const REPAIR_APPROVAL_TEMPLATE: TemplateDefinition = {
   footer: "أُرسلت عبر مدار",
 }
 
+// The Device repair plugin: the price to approve, with the customer's own link to see it and
+// approve or decline it (app.madar.my/rp/<token>). A new template next to madar_repair_approval,
+// which keeps going out until Meta approves this one on the business's number. Meta refuses a
+// body that ends with a value, so it closes with a thank-you.
+export const REPAIR_APPROVAL_LINK_TEMPLATE: TemplateDefinition = {
+  name: "madar_repair_approval_link",
+  language: "ar",
+  category: "UTILITY",
+  body: [
+    "مرحباً {{1}}،",
+    "فحصنا جهازك ({{2}})، وتكلفة الإصلاح {{3}}.",
+    "رقم الطلب {{4}} لدى {{5}}.",
+    "اطّلع على التفاصيل ووافق أو ارفض من هنا: {{6}}",
+    "شكراً لك.",
+  ].join("\n"),
+  bodyExamples: [
+    "خالد",
+    "iPhone 13",
+    "350.00 ر.س",
+    "REP-00012",
+    "مركز الريم للجوالات",
+    "https://app.madar.my/rp/abc123",
+  ],
+  footer: "أُرسلت عبر مدار",
+}
+
 // The Device repair plugin: the device is ready to collect.
 export const REPAIR_READY_TEMPLATE: TemplateDefinition = {
   name: "madar_repair_ready",
@@ -392,6 +418,7 @@ export const MADAR_TEMPLATES: TemplateDefinition[] = [
   LAUNDRY_REMINDER_TEMPLATE,
   REPAIR_RECEIVED_TEMPLATE,
   REPAIR_APPROVAL_TEMPLATE,
+  REPAIR_APPROVAL_LINK_TEMPLATE,
   REPAIR_READY_TEMPLATE,
   REPAIR_REMINDER_TEMPLATE,
 ]

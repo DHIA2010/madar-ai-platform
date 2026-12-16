@@ -8,6 +8,7 @@ import { sendTemplateMessage, submitTemplate, type TemplateDefinition } from "..
 import { toWhatsAppNumber } from "../whatsapp/phone"
 import type { WhatsAppSendingContext } from "../whatsapp/platform-config"
 import {
+  REPAIR_APPROVAL_LINK_TEMPLATE,
   REPAIR_APPROVAL_TEMPLATE,
   REPAIR_READY_TEMPLATE,
   REPAIR_RECEIVED_TEMPLATE,
@@ -103,7 +104,7 @@ export class RepairMessenger implements RepairMessengerPort {
     }
     const own = (await this.merchantConnections?.sendingContext(organizationId)) ?? null
     if (!own) return "no_own_number"
-    const template = TEMPLATES[kind]
+    let template = TEMPLATES[kind]
     let wamid: string | null = null
     let error: string | null = null
     let templateName = template.name
@@ -125,13 +126,22 @@ export class RepairMessenger implements RepairMessengerPort {
         ready: [customer, device, businessName, number, param(due, 20)],
         reminder: [customer, device, businessName, String(days), number],
       }
+      // The price with the customer's link to approve it, once Meta approved that message on the
+      // business's number (asked for on first use); until then the message without the link.
+      const linked =
+        kind === "approval" ? await this.sender(own, REPAIR_APPROVAL_LINK_TEMPLATE) : null
+      if (linked) {
+        template = REPAIR_APPROVAL_LINK_TEMPLATE
+        parameters.approval = [...parameters.approval, param(ticket.approvalUrl, 300)]
+      }
       // The business's own wording, once Meta approved it on its number; Madar's otherwise.
-      const custom = this.customTexts
-        ? await this.customTexts
-            .forOwnNumber(organizationId, template, parameters[kind])
-            .catch(() => null)
-        : null
-      const context = custom ? custom.context : await this.sender(own, template)
+      const custom =
+        this.customTexts && !linked
+          ? await this.customTexts
+              .forOwnNumber(organizationId, template, parameters[kind])
+              .catch(() => null)
+          : null
+      const context = linked ?? (custom ? custom.context : await this.sender(own, template))
       // Not approved on the business's number yet: nothing goes out (never from Madar's).
       if (!context) return "not_approved"
       templateName = custom?.templateName ?? template.name
