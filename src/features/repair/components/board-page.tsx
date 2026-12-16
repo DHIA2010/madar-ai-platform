@@ -22,6 +22,7 @@ import {
   PANEL,
   PRIMARY,
   RepairPage,
+  ScanSearchInput,
   showAutoSendProblem,
   STAGES,
   StatusBadge,
@@ -247,9 +248,9 @@ export function RepairBoardPage() {
           <Search
             className={cn("pointer-events-none absolute inset-y-0 start-3 my-auto size-4", MUTED)}
           />
-          <input
+          <ScanSearchInput
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={setSearch}
             placeholder={tx(
               "رقم الطلب أو الجوال أو الاسم أو الجهاز أو IMEI",
               "Ticket, mobile, name, device or IMEI"

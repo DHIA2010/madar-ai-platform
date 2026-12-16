@@ -24,6 +24,7 @@ import {
   MUTED,
   PANEL,
   PRIMARY,
+  ScanSearchInput,
   SECONDARY,
   StatusBadge,
   useRepairAccess,
@@ -138,9 +139,9 @@ export function CashierRepairMode({
           <Search
             className={cn("pointer-events-none absolute inset-y-0 start-3 my-auto size-4", MUTED)}
           />
-          <input
+          <ScanSearchInput
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={setSearch}
             placeholder={tx("رقم الطلب أو الجوال أو الاسم", "Ticket, mobile or name")}
             className={cn(FIELD, "ps-9")}
             autoFocus

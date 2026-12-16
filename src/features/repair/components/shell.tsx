@@ -1,11 +1,12 @@
 "use client"
 
-import { type ReactNode, useState } from "react"
+import { type ReactNode, useRef, useState } from "react"
 import Link from "next/link"
 import { useLocale } from "next-intl"
 import { Check, Loader2, Plus, Smartphone, X } from "lucide-react"
 import { toast } from "sonner"
 
+import { createScanKeyBuffer, hasArabic } from "@/lib/scanner-keys"
 import { cn } from "@/lib/utils"
 import { ROUTES } from "@/constants/routes"
 
@@ -138,6 +139,51 @@ export function entryLabel(
 ): string {
   const known = Object.hasOwn(labels, value) ? labels[value] : undefined
   return known ? (ar ? known.ar : known.en) : value
+}
+
+// A ticket number as the receipt's code scans it: "REP-00012" (or the start of one).
+const TICKET_NUMBER = /^REP-?\d*$/i
+
+// The repair search box. A receipt's code scanned with the keyboard set to Arabic arrives as
+// Arabic letters ("REP-1" → Arabic); when the keys pressed spell a ticket number, the box shows
+// that number instead (lib/scanner-keys). Arabic names typed by hand stay as they are.
+export function ScanSearchInput({
+  value,
+  onChange,
+  placeholder,
+  className,
+  autoFocus,
+}: {
+  value: string
+  onChange: (next: string) => void
+  placeholder: string
+  className?: string
+  autoFocus?: boolean
+}) {
+  const keys = useRef(createScanKeyBuffer())
+  const asTicket = (typed: string) => {
+    const latin = keys.current.text()
+    return hasArabic(typed) && latin.length >= 3 && TICKET_NUMBER.test(latin)
+      ? latin.toUpperCase()
+      : typed
+  }
+  return (
+    <input
+      value={value}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") return
+        keys.current.key(event)
+      }}
+      onChange={(event) => {
+        const typed = event.target.value
+        if (!typed) keys.current.reset()
+        onChange(asTicket(typed))
+      }}
+      placeholder={placeholder}
+      className={className}
+      autoFocus={autoFocus}
+    />
+  )
 }
 
 // One entry of the business's lists on the intake page: pick it, or drop it from the list (×).
