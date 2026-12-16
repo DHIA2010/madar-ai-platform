@@ -1,8 +1,18 @@
 import { z } from "zod"
 
-import { APPROVAL_CHANNELS, DEVICE_TYPES, FAULT_TYPES } from "./service"
+import { APPROVAL_CHANNELS, MESSAGE_CHANNELS } from "./service"
 
 const optionalText = (max: number) => z.string().trim().max(max).nullable().optional()
+// A device or fault type: a built-in code or the business's own name for it (repair settings).
+const listEntry = z.string().trim().min(1).max(60)
+const entries = z.array(listEntry).max(60)
+const faultType = z
+  .string()
+  .trim()
+  .max(60)
+  .nullable()
+  .optional()
+  .transform((value) => value || null)
 const instant = z.string().datetime({ offset: true }).nullable().optional()
 const amount = z.number().min(0).max(1000000)
 
@@ -20,13 +30,18 @@ export const repairSettingsSchema = z
     unclaimedDays: z.number().int().min(1).max(365),
     autoMessages: z.boolean(),
     receiptTerms: optionalText(1000),
+    deviceTypes: entries,
+    faultTypes: entries,
+    accessories: entries,
+    brands: entries,
+    messageChannel: z.enum(MESSAGE_CHANNELS),
   })
   .partial()
 
 const deviceFields = {
   customerName: optionalText(160),
   customerPhone: optionalText(32),
-  deviceType: z.enum(DEVICE_TYPES),
+  deviceType: listEntry,
   brand: optionalText(60),
   model: optionalText(80),
   serialNumber: optionalText(80),
@@ -35,7 +50,7 @@ const deviceFields = {
   accessories: z.array(z.string().trim().max(60)).max(20).optional(),
   deviceCondition: optionalText(1000),
   issue: z.string().trim().min(1).max(2000),
-  faultType: z.enum(FAULT_TYPES).nullable().optional(),
+  faultType,
   estimate: amount.nullable().optional(),
   promisedAt: instant,
   technicianUserId: z.string().uuid().nullable().optional(),
@@ -59,7 +74,7 @@ export const repairStatusSchema = z.object({
 
 export const repairQuoteSchema = z.object({
   diagnosis: optionalText(2000),
-  faultType: z.enum(FAULT_TYPES).nullable().optional(),
+  faultType,
   laborAmount: amount,
   requestApproval: z.boolean(),
 })

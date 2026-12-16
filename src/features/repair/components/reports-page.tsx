@@ -10,6 +10,7 @@ import { AppDateRangeFilter } from "@/components/app"
 import { type RepairReport, repairService } from "../services/repair.service"
 import {
   DEVICE_LABEL,
+  entryLabel,
   FAULT_LABEL,
   HEADING,
   Loading,
@@ -86,7 +87,7 @@ export function RepairReportsPage() {
     (map: Record<string, { ar: string; en: string }>) => (rows: RepairReport["byFault"]) =>
       rows.map((row) => ({
         ...row,
-        name: map[row.name] ? (ar ? map[row.name].ar : map[row.name].en) : row.name,
+        name: entryLabel(map, row.name, ar),
       }))
   const unit = tx("جهاز", "devices")
 

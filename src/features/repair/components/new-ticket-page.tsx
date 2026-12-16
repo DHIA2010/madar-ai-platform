@@ -2,20 +2,21 @@
 
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
-import { Check, Eye, EyeOff, Loader2, Smartphone } from "lucide-react"
+import { Check, Eye, EyeOff, Loader2, Search, Smartphone, UserPlus, Users } from "lucide-react"
 import { toast } from "sonner"
 
 import { cn } from "@/lib/utils"
 import { ROUTES } from "@/constants/routes"
 
-import { type DeviceType, type FaultType, repairService } from "../services/repair.service"
+import { type RepairCustomer, repairService, type RepairSettings } from "../services/repair.service"
 import {
-  ACCESSORY_SUGGESTIONS,
-  BRAND_SUGGESTIONS,
+  ACCESSORY_LABEL,
+  AddEntryChip,
   CHIP,
   Choice,
   DateTimeField,
   DEVICE_LABEL,
+  entryLabel,
   errorText,
   FAULT_LABEL,
   FIELD,
@@ -29,17 +30,16 @@ import {
   SwitchRow,
   useRepairAccess,
   useTx,
+  withEntry,
 } from "./shell"
 
-const DEVICE_TYPES: DeviceType[] = [
-  "phone",
-  "tablet",
-  "laptop",
-  "computer",
-  "watch",
-  "console",
-  "other",
-]
+type ListKey = "deviceTypes" | "faultTypes" | "accessories" | "brands"
+const LIST_LABELS: Record<ListKey, Record<string, { ar: string; en: string }>> = {
+  deviceTypes: DEVICE_LABEL,
+  faultTypes: FAULT_LABEL,
+  accessories: ACCESSORY_LABEL,
+  brands: {},
+}
 
 // Receiving a device: who it belongs to, what it is, what came with it and how it looks, the
 // complaint, an estimate and a ready date, the technician, and a deposit. Saving prints the
@@ -50,10 +50,18 @@ export function RepairNewTicketPage() {
   const { canManage } = useRepairAccess()
   const [staff, setStaff] = useState<Array<{ userId: string; name: string }>>([])
   const [methods, setMethods] = useState<Array<{ code: string; name: string }>>([])
+  // The business's own lists (repair settings), and a new entry added here goes into them too.
+  const [lists, setLists] = useState<Pick<RepairSettings, ListKey> | null>(null)
 
+  // The customer: one picked from the customers app, or a new one (saved into it on intake).
+  const [customer, setCustomer] = useState<RepairCustomer | null>(null)
+  const [newCustomer, setNewCustomer] = useState(false)
+  const [search, setSearch] = useState("")
+  const [results, setResults] = useState<RepairCustomer[]>([])
+  const [searching, setSearching] = useState(false)
   const [phone, setPhone] = useState("")
   const [name, setName] = useState("")
-  const [deviceType, setDeviceType] = useState<DeviceType>("phone")
+  const [deviceType, setDeviceType] = useState("")
   const [brand, setBrand] = useState("")
   const [model, setModel] = useState("")
   const [serial, setSerial] = useState("")
@@ -64,7 +72,7 @@ export function RepairNewTicketPage() {
   const [otherAccessory, setOtherAccessory] = useState("")
   const [condition, setCondition] = useState("")
   const [issue, setIssue] = useState("")
-  const [fault, setFault] = useState<FaultType | "">("")
+  const [fault, setFault] = useState("")
   const [estimate, setEstimate] = useState("")
   const [promisedAt, setPromisedAt] = useState("")
   const [technician, setTechnician] = useState("")
@@ -79,6 +87,13 @@ export function RepairNewTicketPage() {
       .settings()
       .then((loaded) => {
         setPromisedAt(new Date(Date.now() + loaded.turnaroundDays * 86_400_000).toISOString())
+        setLists({
+          deviceTypes: loaded.deviceTypes,
+          faultTypes: loaded.faultTypes,
+          accessories: loaded.accessories,
+          brands: loaded.brands,
+        })
+        setDeviceType((current) => current || loaded.deviceTypes[0] || "")
       })
       .catch(() => undefined)
     void repairService
@@ -94,7 +109,54 @@ export function RepairNewTicketPage() {
       .catch(() => undefined)
   }, [])
 
-  const accessoryLabel = (entry: { ar: string; en: string }) => (ar ? entry.ar : entry.en)
+  // Customers matching what is typed, a moment after typing stops.
+  useEffect(() => {
+    const term = search.trim()
+    if (!term) return
+    const timer = setTimeout(() => {
+      setSearching(true)
+      void repairService
+        .customers(term)
+        .then(setResults)
+        .catch(() => setResults([]))
+        .finally(() => setSearching(false))
+    }, 250)
+    return () => clearTimeout(timer)
+  }, [search])
+
+  function pickCustomer(picked: RepairCustomer) {
+    setCustomer(picked)
+    setSearch("")
+    setResults([])
+  }
+
+  function startNewCustomer() {
+    // What was typed in the search becomes the new customer's mobile or name.
+    const typed = search.trim()
+    if (typed) {
+      if (/^[\d\s+()-]+$/.test(typed)) setPhone(typed)
+      else setName(typed)
+    }
+    setSearch("")
+    setResults([])
+    setNewCustomer(true)
+  }
+
+  // A new entry typed here: chosen on this ticket, and saved into the business's list.
+  async function addEntry(key: ListKey, typed: string): Promise<string | null> {
+    if (!lists) return null
+    const { list, entry } = withEntry(LIST_LABELS[key], lists[key], typed)
+    if (list !== lists[key]) {
+      setLists({ ...lists, [key]: list })
+      try {
+        await repairService.saveSettings({ [key]: list })
+      } catch (error) {
+        toast.error(errorText(error, ar))
+      }
+    }
+    return entry
+  }
+
   function toggleAccessory(label: string) {
     setAccessories((current) =>
       current.includes(label) ? current.filter((entry) => entry !== label) : [...current, label]
@@ -107,7 +169,11 @@ export function RepairNewTicketPage() {
       return
     }
     const depositAmount = Number(deposit) || 0
-    if (depositAmount > 0 && !phone.trim()) {
+    if (!deviceType) {
+      toast.error(tx("اختر نوع الجهاز.", "Choose the type of device."))
+      return
+    }
+    if (depositAmount > 0 && !customer && !phone.trim()) {
       toast.error(tx("العربون يحتاج جوال العميل.", "A deposit needs the customer's mobile."))
       return
     }
@@ -119,8 +185,9 @@ export function RepairNewTicketPage() {
     try {
       const extra = otherAccessory.trim()
       const ticket = await repairService.create({
-        customerName: name.trim() || null,
-        customerPhone: phone.trim() || null,
+        customerId: customer?.id ?? null,
+        customerName: customer ? null : name.trim() || null,
+        customerPhone: customer ? null : phone.trim() || null,
         deviceType,
         brand: brand.trim() || null,
         model: model.trim() || null,
@@ -176,30 +243,111 @@ export function RepairNewTicketPage() {
         <div className="flex flex-col gap-4">
           {section(
             tx("العميل", "Customer"),
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label>
-                <span className={LABEL}>{tx("جوال العميل", "Customer mobile")}</span>
-                <input
-                  value={phone}
-                  onChange={(event) => setPhone(event.target.value)}
-                  placeholder="05XXXXXXXX"
-                  inputMode="tel"
-                  dir="ltr"
-                  className={FIELD}
-                />
-              </label>
-              <label>
-                <span className={LABEL}>{tx("اسم العميل", "Customer name")}</span>
-                <input
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  className={FIELD}
-                />
-              </label>
-            </div>,
+            customer ? (
+              <div className="flex items-center justify-between gap-3 rounded-[12px] border border-[#e1e7f0] bg-[#f7f9fc] px-4 py-3">
+                <div className="min-w-0">
+                  <p className={cn("truncate text-[14px] font-bold", HEADING)}>{customer.name}</p>
+                  <p className={cn("text-[12.5px]", MUTED)} dir="ltr">
+                    {customer.phone ?? tx("بدون جوال", "No mobile")}
+                  </p>
+                </div>
+                <button type="button" className={SECONDARY} onClick={() => setCustomer(null)}>
+                  {tx("تغيير", "Change")}
+                </button>
+              </div>
+            ) : newCustomer ? (
+              <>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label>
+                    <span className={LABEL}>{tx("جوال العميل", "Customer mobile")}</span>
+                    <input
+                      value={phone}
+                      onChange={(event) => setPhone(event.target.value)}
+                      placeholder="05XXXXXXXX"
+                      inputMode="tel"
+                      dir="ltr"
+                      className={FIELD}
+                    />
+                  </label>
+                  <label>
+                    <span className={LABEL}>{tx("اسم العميل", "Customer name")}</span>
+                    <input
+                      value={name}
+                      onChange={(event) => setName(event.target.value)}
+                      className={FIELD}
+                    />
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1.5 self-start text-[12.5px] font-semibold text-[#2563eb]"
+                  onClick={() => {
+                    setNewCustomer(false)
+                    setPhone("")
+                    setName("")
+                  }}
+                >
+                  <Users className="size-3.5" />
+                  {tx("اختيار عميل مسجّل", "Pick an existing customer")}
+                </button>
+              </>
+            ) : (
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <div className="relative flex-1">
+                  <Search
+                    className={cn(
+                      "pointer-events-none absolute inset-y-0 start-3 my-auto size-4",
+                      MUTED
+                    )}
+                  />
+                  <input
+                    value={search}
+                    onChange={(event) => {
+                      setSearch(event.target.value)
+                      if (!event.target.value.trim()) setResults([])
+                    }}
+                    placeholder={tx("ابحث بالاسم أو الجوال", "Search by name or mobile")}
+                    className={cn(FIELD, "ps-9")}
+                  />
+                  {search.trim() ? (
+                    <div className="absolute inset-x-0 top-full z-20 mt-1 overflow-hidden rounded-[12px] border border-[#e1e7f0] bg-white shadow-lg">
+                      {results.map((entry) => (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          onClick={() => pickCustomer(entry)}
+                          className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-start hover:bg-[#f7f9fc]"
+                        >
+                          <span className={cn("truncate text-[13px] font-semibold", HEADING)}>
+                            {entry.name}
+                          </span>
+                          <span className={cn("text-[12px]", MUTED)} dir="ltr">
+                            {entry.phone ?? ""}
+                          </span>
+                        </button>
+                      ))}
+                      {!searching && results.length === 0 ? (
+                        <p className={cn("px-4 py-2.5 text-[12.5px]", MUTED)}>
+                          {tx("لا يوجد عميل بهذا الاسم أو الجوال.", "No customer matches.")}
+                        </p>
+                      ) : null}
+                      {searching ? (
+                        <p className={cn("px-4 py-2.5 text-[12.5px]", MUTED)}>
+                          <Loader2 className="inline size-3.5 animate-spin" />
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+                <button type="button" className={SECONDARY} onClick={startNewCustomer}>
+                  <UserPlus className="size-4" />
+                  {tx("عميل جديد", "New customer")}
+                </button>
+              </div>
+            ),
             tx(
-              "بالجوال يُربط الطلب بالعميل ورصيده، وتصله رسائل الحالة.",
-              "The mobile links the ticket to the customer and their balance, and gets the status messages."
+              "العميل الجديد يُضاف إلى «العملاء». بالجوال يُربط الطلب برصيده وتصله رسائل الحالة.",
+              "A new customer is added to Customers. The mobile links the ticket to their balance and gets the status messages."
             )
           )}
 
@@ -207,16 +355,24 @@ export function RepairNewTicketPage() {
             tx("الجهاز", "Device"),
             <>
               <div className="flex flex-wrap gap-2">
-                {DEVICE_TYPES.map((type) => (
+                {(lists?.deviceTypes ?? []).map((type) => (
                   <button
                     key={type}
                     type="button"
                     className={CHIP(deviceType === type)}
                     onClick={() => setDeviceType(type)}
                   >
-                    {ar ? DEVICE_LABEL[type].ar : DEVICE_LABEL[type].en}
+                    {entryLabel(DEVICE_LABEL, type, ar)}
                   </button>
                 ))}
+                {canManage && lists ? (
+                  <AddEntryChip
+                    onAdd={async (typed) => {
+                      const entry = await addEntry("deviceTypes", typed)
+                      if (entry) setDeviceType(entry)
+                    }}
+                  />
+                ) : null}
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label>
@@ -229,7 +385,7 @@ export function RepairNewTicketPage() {
                     className={FIELD}
                   />
                   <datalist id="repair-brands">
-                    {BRAND_SUGGESTIONS.map((entry) => (
+                    {(lists?.brands ?? []).map((entry) => (
                       <option key={entry} value={entry} />
                     ))}
                   </datalist>
@@ -297,8 +453,9 @@ export function RepairNewTicketPage() {
             tx("الملحقات وحالة الجهاز", "Accessories and condition"),
             <>
               <div className="flex flex-wrap gap-2">
-                {ACCESSORY_SUGGESTIONS.map((entry) => {
-                  const label = accessoryLabel(entry)
+                {(lists?.accessories ?? []).map((entry) => {
+                  // The ticket keeps the accessory's name as printed on the receipt.
+                  const label = entryLabel(ACCESSORY_LABEL, entry, ar)
                   const on = accessories.includes(label)
                   return (
                     <button
@@ -312,6 +469,18 @@ export function RepairNewTicketPage() {
                     </button>
                   )
                 })}
+                {canManage && lists ? (
+                  <AddEntryChip
+                    onAdd={async (typed) => {
+                      const entry = await addEntry("accessories", typed)
+                      if (!entry) return
+                      const label = entryLabel(ACCESSORY_LABEL, entry, ar)
+                      setAccessories((current) =>
+                        current.includes(label) ? current : [...current, label]
+                      )
+                    }}
+                  />
+                ) : null}
               </div>
               <input
                 value={otherAccessory}
@@ -345,16 +514,24 @@ export function RepairNewTicketPage() {
             tx("المشكلة", "Problem"),
             <>
               <div className="flex flex-wrap gap-2">
-                {(Object.keys(FAULT_LABEL) as FaultType[]).map((key) => (
+                {(lists?.faultTypes ?? []).map((key) => (
                   <button
                     key={key}
                     type="button"
                     className={CHIP(fault === key)}
                     onClick={() => setFault((current) => (current === key ? "" : key))}
                   >
-                    {ar ? FAULT_LABEL[key].ar : FAULT_LABEL[key].en}
+                    {entryLabel(FAULT_LABEL, key, ar)}
                   </button>
                 ))}
+                {canManage && lists ? (
+                  <AddEntryChip
+                    onAdd={async (typed) => {
+                      const entry = await addEntry("faultTypes", typed)
+                      if (entry) setFault(entry)
+                    }}
+                  />
+                ) : null}
               </div>
               <textarea
                 value={issue}

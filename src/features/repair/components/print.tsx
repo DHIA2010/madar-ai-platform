@@ -9,7 +9,7 @@ import { printThermalReceipt } from "@/lib/print-thermal-receipt"
 import { useWorkspace } from "@/features/workspace"
 
 import type { RepairTicket } from "../services/repair.service"
-import { deviceTitle, FAULT_LABEL, useTx } from "./shell"
+import { deviceTitle, entryLabel, FAULT_LABEL, useTx } from "./shell"
 
 const PRINT_ID = "repair-print"
 
@@ -83,9 +83,7 @@ export function useRepairPrinter(terms: string | null) {
                 ) : null}
                 <p>
                   {tx("المشكلة", "Problem")}:{" "}
-                  {ticket.faultType
-                    ? `${ar ? FAULT_LABEL[ticket.faultType]?.ar : FAULT_LABEL[ticket.faultType]?.en} - `
-                    : ""}
+                  {ticket.faultType ? `${entryLabel(FAULT_LABEL, ticket.faultType, ar)} - ` : ""}
                   {ticket.issue}
                 </p>
                 <p>

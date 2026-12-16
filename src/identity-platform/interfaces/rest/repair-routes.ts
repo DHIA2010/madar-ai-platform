@@ -81,6 +81,11 @@ export async function handleRepairRoute(input: {
     requireView()
     return send(200, { items: await service.listStaff(org, actor.workspaceId ?? null) })
   }
+  // The business's customers, to pick the ticket's customer at intake.
+  if (path === "/customers" && method === "GET") {
+    requireView()
+    return send(200, { items: await service.searchCustomers(org, query("search") ?? "") })
+  }
   if (path === "/payment-methods" && method === "GET") {
     requireView()
     return send(200, { items: await input.listPaymentMethods(org, actor.workspaceId ?? null) })

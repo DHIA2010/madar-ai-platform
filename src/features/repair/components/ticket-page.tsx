@@ -34,7 +34,6 @@ import { productListService } from "@/features/products"
 
 import {
   type ApprovalChannel,
-  type FaultType,
   type RepairMessageKind,
   repairService,
   type RepairSettings,
@@ -48,6 +47,7 @@ import {
   DateTimeField,
   DEVICE_LABEL,
   deviceTitle,
+  entryLabel,
   errorText,
   FAULT_LABEL,
   FIELD,
@@ -112,7 +112,7 @@ export function RepairTicketPage() {
 
   // The price form.
   const [diagnosis, setDiagnosis] = useState("")
-  const [fault, setFault] = useState<FaultType | "">("")
+  const [fault, setFault] = useState("")
   const [labor, setLabor] = useState("")
   // The part form.
   const [partProduct, setPartProduct] = useState("")
@@ -125,6 +125,14 @@ export function RepairTicketPage() {
   const [checkFee, setCheckFee] = useState("0")
   const [declineVia, setDeclineVia] = useState<ApprovalChannel>("phone")
   const [confirmCancel, setConfirmCancel] = useState(false)
+
+  // The business's fault list, plus the ticket's own fault if it has since left that list.
+  const faultChoices = [
+    ...(settings?.faultTypes ?? []),
+    ...(ticket?.faultType && !settings?.faultTypes.includes(ticket.faultType)
+      ? [ticket.faultType]
+      : []),
+  ]
 
   const apply = useCallback((next: RepairTicket) => {
     setTicket(next)
@@ -263,6 +271,20 @@ export function RepairTicketPage() {
         )
       else if (result === "no_phone")
         toast.error(tx("لا يوجد جوال للعميل.", "The customer has no mobile."))
+      else if (result === "no_own_number")
+        toast.info(
+          tx(
+            "الإرسال التلقائي من رقمك التجاري فقط، ورقمك غير مربوط. اربطه من «مراسلة واتساب» أو اختر «من واتساب» في إعدادات الصيانة.",
+            "Automatic sending is only from your own number, which isn't connected. Connect it in WhatsApp Messaging, or choose From WhatsApp in the repair settings."
+          )
+        )
+      else if (result === "not_approved")
+        toast.info(
+          tx(
+            "نص هذه الرسالة بانتظار موافقة ميتا على رقمك، ولم تُرسل. أرسلها هذه المرة من واتساب.",
+            "This message's text is waiting for Meta's approval on your number, so it wasn't sent. Send it from WhatsApp this time."
+          )
+        )
       else
         toast.error(
           tx(
@@ -281,7 +303,12 @@ export function RepairTicketPage() {
     if (!ticket) return
     const url = ticket.whatsapp[kind]
     if (!url) return
-    window.open(url, "_blank", "noopener")
+    // On a computer straight into WhatsApp Web (sent from the number signed in there); on a phone
+    // the WhatsApp app opens.
+    const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)
+    const link = new URL(url)
+    const web = `https://web.whatsapp.com/send?phone=${link.pathname.replace(/\D/g, "")}&text=${encodeURIComponent(link.searchParams.get("text") ?? "")}`
+    window.open(mobile ? url : web, "_blank", "noopener")
     void repairService
       .notified(ticket.id, kind)
       .then(apply)
@@ -597,14 +624,14 @@ export function RepairTicketPage() {
                   />
                 </label>
                 <div className="flex flex-wrap gap-2">
-                  {(Object.keys(FAULT_LABEL) as FaultType[]).map((key) => (
+                  {faultChoices.map((key) => (
                     <button
                       key={key}
                       type="button"
                       className={CHIP(fault === key)}
                       onClick={() => setFault((current) => (current === key ? "" : key))}
                     >
-                      {ar ? FAULT_LABEL[key].ar : FAULT_LABEL[key].en}
+                      {entryLabel(FAULT_LABEL, key, ar)}
                     </button>
                   ))}
                 </div>
@@ -862,10 +889,7 @@ export function RepairTicketPage() {
               {tx("الجهاز", "Device")}
             </h2>
             {[
-              [
-                tx("النوع", "Type"),
-                ar ? DEVICE_LABEL[ticket.deviceType]?.ar : DEVICE_LABEL[ticket.deviceType]?.en,
-              ],
+              [tx("النوع", "Type"), entryLabel(DEVICE_LABEL, ticket.deviceType, ar)],
               [tx("الرقم التسلسلي", "Serial / IMEI"), ticket.serialNumber],
               [tx("اللون", "Colour"), ticket.color],
               [tx("الملحقات", "Accessories"), ticket.accessories.join("، ") || null],
@@ -962,7 +986,7 @@ export function RepairTicketPage() {
                         : tx("لم تُرسل", "Not sent")}
                     </p>
                   </div>
-                  {canManage ? (
+                  {canManage && settings?.messageChannel !== "auto" ? (
                     <div className="flex gap-1.5">
                       <button
                         type="button"
@@ -972,13 +996,17 @@ export function RepairTicketPage() {
                         <MessageCircle className="size-3.5" />
                         {tx("واتساب", "WhatsApp")}
                       </button>
+                    </div>
+                  ) : null}
+                  {canManage && settings?.messageChannel === "auto" ? (
+                    <div className="flex gap-1.5">
                       <button
                         type="button"
                         disabled={busy !== null}
                         onClick={() => void sendAuto(row.kind)}
                         title={tx(
-                          "إرسال تلقائي (تطبيق مراسلة واتساب)",
-                          "Send automatically (WhatsApp Messaging app)"
+                          "إرسال من رقمك التجاري (تطبيق مراسلة واتساب)",
+                          "Send from your business number (WhatsApp Messaging app)"
                         )}
                         className="inline-flex h-8 items-center gap-1 rounded-[10px] bg-[#eff6ff] px-2.5 text-[12px] font-bold text-[#2563eb] hover:bg-[#dbeafe] disabled:opacity-60"
                       >

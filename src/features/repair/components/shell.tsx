@@ -1,9 +1,9 @@
 "use client"
 
+import { type ReactNode, useState } from "react"
 import Link from "next/link"
 import { useLocale } from "next-intl"
-import { Loader2, Smartphone } from "lucide-react"
-import type { ReactNode } from "react"
+import { Check, Loader2, Plus, Smartphone, X } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { ROUTES } from "@/constants/routes"
@@ -118,15 +118,110 @@ export const FAULT_LABEL: Record<string, { ar: string; en: string }> = {
   other: { ar: "أخرى", en: "Other" },
 }
 
-export const ACCESSORY_SUGGESTIONS: Array<{ ar: string; en: string }> = [
-  { ar: "شاحن", en: "Charger" },
-  { ar: "كيبل", en: "Cable" },
-  { ar: "كفر", en: "Case" },
-  { ar: "شريحة", en: "SIM card" },
-  { ar: "بطاقة ذاكرة", en: "Memory card" },
-  { ar: "قلم", en: "Stylus" },
-  { ar: "العلبة", en: "Box" },
-]
+export const ACCESSORY_LABEL: Record<string, { ar: string; en: string }> = {
+  charger: { ar: "شاحن", en: "Charger" },
+  cable: { ar: "كيبل", en: "Cable" },
+  case: { ar: "كفر", en: "Case" },
+  sim: { ar: "شريحة", en: "SIM card" },
+  memory_card: { ar: "بطاقة ذاكرة", en: "Memory card" },
+  stylus: { ar: "قلم", en: "Stylus" },
+  box: { ar: "العلبة", en: "Box" },
+}
+
+// An entry of the business's lists (settings): a built-in code in the reader's language, or the
+// business's own name as written.
+export function entryLabel(
+  labels: Record<string, { ar: string; en: string }>,
+  value: string,
+  ar: boolean
+): string {
+  const known = Object.hasOwn(labels, value) ? labels[value] : undefined
+  return known ? (ar ? known.ar : known.en) : value
+}
+
+// A «+ إضافة» chip at the end of a list that turns into a box to type a new entry's name.
+export function AddEntryChip({
+  onAdd,
+  disabled,
+}: {
+  onAdd: (name: string) => void | Promise<void>
+  disabled?: boolean
+}) {
+  const { tx } = useTx()
+  const [open, setOpen] = useState(false)
+  const [name, setName] = useState("")
+  const submit = async () => {
+    if (!name.trim()) return
+    await onAdd(name.trim())
+    setName("")
+    setOpen(false)
+  }
+  if (!open) {
+    return (
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => setOpen(true)}
+        className="inline-flex items-center gap-1 rounded-full border border-dashed border-[#2563eb] px-3.5 py-1.5 text-[12.5px] font-semibold text-[#2563eb] disabled:opacity-50"
+      >
+        <Plus className="size-3.5" />
+        {tx("إضافة", "Add")}
+      </button>
+    )
+  }
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full border border-[#2563eb] bg-white py-0.5 ps-3 pe-1">
+      <input
+        autoFocus
+        value={name}
+        maxLength={60}
+        onChange={(event) => setName(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault()
+            void submit()
+          }
+          if (event.key === "Escape") setOpen(false)
+        }}
+        placeholder={tx("الاسم", "Name")}
+        className="w-32 bg-transparent text-[12.5px] outline-none"
+      />
+      <button
+        type="button"
+        onClick={() => void submit()}
+        className="rounded-full bg-[#2563eb] p-1 text-white"
+        aria-label={tx("إضافة", "Add")}
+      >
+        <Check className="size-3.5" />
+      </button>
+      <button
+        type="button"
+        onClick={() => setOpen(false)}
+        className={cn("rounded-full p-1", MUTED)}
+        aria-label={tx("إلغاء", "Cancel")}
+      >
+        <X className="size-3.5" />
+      </button>
+    </span>
+  )
+}
+
+// Adds an entry to one of the lists, unless one by the same name (in either language) is there.
+export function withEntry(
+  labels: Record<string, { ar: string; en: string }>,
+  current: string[],
+  name: string
+): { list: string[]; entry: string } {
+  const wanted = name.trim().toLowerCase()
+  const existing = current.find((entry) =>
+    [entry, entryLabel(labels, entry, true), entryLabel(labels, entry, false)].some(
+      (label) => label.toLowerCase() === wanted
+    )
+  )
+  return existing
+    ? { list: current, entry: existing }
+    : { list: [...current, name.trim()], entry: name.trim() }
+}
 
 export const BRAND_SUGGESTIONS = [
   "Apple",
@@ -149,8 +244,7 @@ export function deviceTitle(
 ): string {
   const name = [ticket.brand, ticket.model].filter(Boolean).join(" ")
   if (name) return name
-  const label = DEVICE_LABEL[ticket.deviceType] ?? DEVICE_LABEL.other
-  return ar ? label.ar : label.en
+  return entryLabel(DEVICE_LABEL, ticket.deviceType || "other", ar)
 }
 
 export function StatusBadge({ status }: { status: string }) {

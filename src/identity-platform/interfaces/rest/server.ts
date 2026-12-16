@@ -2059,15 +2059,9 @@ export function createIdentityApiServer(
             posInvoicesService.listSalesPeople(organizationId, workspaceId)
         )
       : null
-  if (
-    repairService &&
-    container.infrastructure.database &&
-    whatsAppPlatformService &&
-    whatsAppTemplatesService
-  ) {
+  if (repairService && container.infrastructure.database && whatsAppTemplatesService) {
     repairService.messenger = new RepairMessenger(
       container.infrastructure.database,
-      whatsAppPlatformService,
       whatsAppTemplatesService,
       whatsAppMerchantConnections,
       whatsAppMessagingAccess,

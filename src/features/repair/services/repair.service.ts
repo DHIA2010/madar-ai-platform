@@ -11,20 +11,14 @@ export type RepairStatus =
   | "ready"
   | "delivered"
   | "cancelled"
-export type DeviceType = "phone" | "tablet" | "laptop" | "computer" | "watch" | "console" | "other"
-export type FaultType =
-  | "screen"
-  | "battery"
-  | "charging"
-  | "software"
-  | "water"
-  | "camera"
-  | "audio"
-  | "buttons"
-  | "motherboard"
-  | "other"
+// A built-in code (phone, screen ...) or the business's own name from its lists (settings).
+export type DeviceType = string
+export type FaultType = string
 export type ApprovalChannel = "whatsapp" | "phone" | "in_person"
 export type RepairMessageKind = "received" | "approval" | "ready" | "reminder"
+// "auto": sent on their own, only from the business's own WhatsApp number; "whatsapp": the staff
+// open WhatsApp and send from whichever number they use there.
+export type RepairMessageChannel = "auto" | "whatsapp"
 
 export interface RepairSettings {
   pricesIncludeTax: boolean
@@ -33,6 +27,18 @@ export interface RepairSettings {
   unclaimedDays: number
   autoMessages: boolean
   receiptTerms: string | null
+  // The business's own lists: built-in codes and its own names.
+  deviceTypes: string[]
+  faultTypes: string[]
+  accessories: string[]
+  brands: string[]
+  messageChannel: RepairMessageChannel
+}
+
+export interface RepairCustomer {
+  id: string
+  name: string
+  phone: string | null
 }
 
 export interface RepairTicketSummary {
@@ -191,6 +197,10 @@ export const repairService = {
   staff: () =>
     client
       .get<{ items: Array<{ userId: string; name: string }> }>(path("staff"))
+      .then((response) => response.items),
+  customers: (search: string) =>
+    client
+      .get<{ items: RepairCustomer[] }>(withQuery(path("customers"), { search }))
       .then((response) => response.items),
   paymentMethods: () =>
     client

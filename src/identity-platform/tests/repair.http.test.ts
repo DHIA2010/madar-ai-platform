@@ -404,4 +404,106 @@ describe("device repair", () => {
     ).body
     expect(settings).toMatchObject({ warrantyDays: 90, receiptTerms: "شروط", turnaroundDays: 3 })
   })
+
+  it("keeps each business's own device, fault and accessory lists, with its own names", async () => {
+    const { token } = await signIn("repair-lists@example.com", "Repair Lists")
+    const initial = (await call(token, "GET", "/v1/repair/settings")).body
+    expect(initial.deviceTypes).toEqual([
+      "phone",
+      "tablet",
+      "laptop",
+      "computer",
+      "watch",
+      "console",
+      "other",
+    ])
+    expect(initial.faultTypes).toContain("screen")
+    expect(initial.accessories).toContain("charger")
+    expect(initial.brands).toContain("Samsung")
+    // No WhatsApp number of its own: the staff send the messages from WhatsApp.
+    expect(initial.messageChannel).toBe("whatsapp")
+
+    const chosen = (
+      await call(token, "PUT", "/v1/repair/settings", {
+        brands: ["Apple", "Canon", "Epson"],
+        messageChannel: "auto",
+      })
+    ).body
+    expect(chosen).toMatchObject({ brands: ["Apple", "Canon", "Epson"], messageChannel: "auto" })
+    // Saving another setting keeps the chosen method.
+    expect(
+      (await call(token, "PUT", "/v1/repair/settings", { warrantyDays: 7 })).body.messageChannel
+    ).toBe("auto")
+    expect(
+      (await call(token, "PUT", "/v1/repair/settings", { messageChannel: "sms" })).status
+    ).toBe(400)
+
+    const saved = (
+      await call(token, "PUT", "/v1/repair/settings", {
+        deviceTypes: ["phone", "طابعة", " طابعة ", "ماكينة قهوة"],
+        faultTypes: ["screen", "سوفت وير آيفون"],
+      })
+    ).body
+    // Trimmed and without repeats; the other settings and lists stay.
+    expect(saved.deviceTypes).toEqual(["phone", "طابعة", "ماكينة قهوة"])
+    expect(saved.faultTypes).toEqual(["screen", "سوفت وير آيفون"])
+    expect(saved.accessories).toEqual(initial.accessories)
+    expect(saved.turnaroundDays).toBe(3)
+
+    const ticket = (
+      await call(token, "POST", "/v1/repair/tickets", {
+        customerName: "منى",
+        customerPhone: "0551230020",
+        deviceType: "ماكينة قهوة",
+        issue: "لا تسخّن",
+        faultType: "سوفت وير آيفون",
+      })
+    ).body
+    expect(ticket).toMatchObject({ deviceType: "ماكينة قهوة", faultType: "سوفت وير آيفون" })
+    // A ticket without a brand or model is named by its type in the customer's message.
+    expect(decodeURIComponent(ticket.whatsapp.received)).toContain("ماكينة قهوة")
+
+    const report = (await call(token, "GET", "/v1/repair/report")).body
+    expect(report.byDevice).toEqual([{ name: "ماكينة قهوة", tickets: 1 }])
+  })
+
+  it("finds the business's customers by name or mobile, and links a picked one to the ticket", async () => {
+    const { token } = await signIn("repair-customers@example.com", "Repair Customers")
+    const customer = (
+      await call(token, "POST", "/v1/customers", { name: "عبدالله الحربي", phone: "+966551230030" })
+    ).body
+    expect(customer.id).toBeTruthy()
+
+    const byName = (await call(token, "GET", "/v1/repair/customers?search=الحربي")).body.items
+    expect(byName).toEqual([{ id: customer.id, name: "عبدالله الحربي", phone: "+966551230030" }])
+    // Typed the local way, it still finds the number saved with +966.
+    const byPhone = (await call(token, "GET", "/v1/repair/customers?search=0551230030")).body.items
+    expect(byPhone.map((entry: any) => entry.id)).toEqual([customer.id])
+    expect((await call(token, "GET", "/v1/repair/customers?search=زياد")).body.items).toEqual([])
+
+    const ticket = (
+      await call(token, "POST", "/v1/repair/tickets", {
+        customerId: customer.id,
+        deviceType: "phone",
+        issue: "البطارية",
+      })
+    ).body
+    expect(ticket).toMatchObject({
+      customerId: customer.id,
+      customerName: "عبدالله الحربي",
+      customerPhone: "+966551230030",
+    })
+
+    // A new customer typed at intake is added to the customers app.
+    const fresh = (
+      await call(token, "POST", "/v1/repair/tickets", {
+        customerName: "ريم",
+        customerPhone: "0551230031",
+        deviceType: "phone",
+        issue: "الشاشة",
+      })
+    ).body
+    const listed = (await call(token, "GET", "/v1/repair/customers?search=ريم")).body.items
+    expect(listed.map((entry: any) => entry.id)).toEqual([fresh.customerId])
+  })
 })

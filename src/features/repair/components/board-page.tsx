@@ -12,6 +12,7 @@ import { repairService, type RepairTicketSummary } from "../services/repair.serv
 import {
   CHIP,
   deviceTitle,
+  entryLabel,
   errorText,
   FAULT_LABEL,
   FIELD,
@@ -118,7 +119,7 @@ export function RepairBoardPage() {
         <p className="mt-1.5 line-clamp-2 text-[12px] leading-5 text-[#344054]">
           {ticket.faultType ? (
             <span className="me-1 rounded-full bg-[#f5f3ff] px-1.5 py-0.5 text-[10.5px] font-bold text-[#6d28d9]">
-              {ar ? FAULT_LABEL[ticket.faultType]?.ar : FAULT_LABEL[ticket.faultType]?.en}
+              {entryLabel(FAULT_LABEL, ticket.faultType, ar)}
             </span>
           ) : null}
           {ticket.issue}

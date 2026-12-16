@@ -6,7 +6,7 @@ import type { WhatsAppMerchantConnectionService } from "../whatsapp/merchant-con
 import type { WhatsAppMessagingAccess } from "../whatsapp/messaging-plan"
 import { sendTemplateMessage, submitTemplate, type TemplateDefinition } from "../whatsapp/messaging"
 import { toWhatsAppNumber } from "../whatsapp/phone"
-import type { WhatsAppPlatformService, WhatsAppSendingContext } from "../whatsapp/platform-config"
+import type { WhatsAppSendingContext } from "../whatsapp/platform-config"
 import {
   REPAIR_APPROVAL_TEMPLATE,
   REPAIR_READY_TEMPLATE,
@@ -17,14 +17,12 @@ import {
 import {
   deviceTitle,
   type RepairMessageKind,
+  type RepairMessageResult,
   type RepairMessengerPort,
   type RepairTicketDetail,
 } from "./service"
 
 type Row = Record<string, unknown>
-
-// The same ceiling the other messages from Madar's own number keep, per organization per day.
-const DAILY_MESSAGES_PER_ORGANIZATION = 200
 
 const TEMPLATES: Record<RepairMessageKind, TemplateDefinition> = {
   received: REPAIR_RECEIVED_TEMPLATE,
@@ -41,53 +39,58 @@ function param(value: string, max = 60): string {
 }
 
 // Sends a repair customer their messages on WhatsApp on its own -- only for a business with the
-// WhatsApp messaging app (otherwise the staff send them from their own WhatsApp). From the
-// business's own number once the template is approved there (it is submitted on first use),
-// else from Madar's. Never fails the action that asked for it.
+// WhatsApp messaging app and its own number connected (otherwise the staff send them from their
+// own WhatsApp). Only ever from the business's own number, never from Madar's: until Meta
+// approves the message there (it is submitted on first use) nothing is sent. Never fails the
+// action that asked for it.
 export class RepairMessenger implements RepairMessengerPort {
   constructor(
     private readonly db: PostgresDatabase,
-    private readonly platform: WhatsAppPlatformService,
-    private readonly templates: WhatsAppTemplatesService,
-    private readonly merchantConnections: WhatsAppMerchantConnectionService | null,
+    private readonly templates: Pick<WhatsAppTemplatesService, "requireApproved">,
+    private readonly merchantConnections: Pick<
+      WhatsAppMerchantConnectionService,
+      "sendingContext"
+    > | null,
     private readonly messaging: Pick<WhatsAppMessagingAccess, "plan"> | null,
     // Optional: the business's own approved wording for these messages.
-    private readonly customTexts: Pick<WhatsAppCustomTextsService, "forOwnNumber"> | null = null
+    private readonly customTexts: Pick<WhatsAppCustomTextsService, "forOwnNumber"> | null = null,
+    private readonly submit: typeof submitTemplate = submitTemplate,
+    private readonly sendTemplate: typeof sendTemplateMessage = sendTemplateMessage
   ) {}
 
+  async hasOwnNumber(organizationId: string): Promise<boolean> {
+    return Boolean(await this.merchantConnections?.sendingContext(organizationId).catch(() => null))
+  }
+
+  // The business's own number, when Madar's wording is approved on it (else asks Meta for it).
   private async sender(
-    organizationId: string,
+    own: WhatsAppSendingContext,
     template: TemplateDefinition
-  ): Promise<{ context: WhatsAppSendingContext; own: boolean }> {
-    const own = (await this.merchantConnections?.sendingContext(organizationId)) ?? null
-    if (own) {
-      try {
-        await this.templates.requireApproved(template, own)
-        return { context: own, own: true }
-      } catch {
-        // Not approved on the business's number yet: ask Meta for it there, and send from
-        // Madar's number this time.
-        void submitTemplate(own.auth, { wabaId: own.wabaId, appId: own.appId, template }).catch(
-          () => undefined
-        )
-      }
+  ): Promise<WhatsAppSendingContext | null> {
+    try {
+      await this.templates.requireApproved(template, own)
+      return own
+    } catch {
+      void this.submit(own.auth, { wabaId: own.wabaId, appId: own.appId, template }).catch(
+        () => undefined
+      )
+      return null
     }
-    const context = await this.platform.sendingContext()
-    await this.templates.requireApproved(template, context)
-    return { context, own: false }
   }
 
   async send(
     organizationId: string,
     kind: RepairMessageKind,
     ticket: RepairTicketDetail
-  ): Promise<"sent" | "no_phone" | "not_subscribed" | "limit" | "failed"> {
+  ): Promise<RepairMessageResult> {
     const to = ticket.customerPhone ? toWhatsAppNumber(ticket.customerPhone) : null
     if (!to) return "no_phone"
     if (this.messaging) {
       const plan = await this.messaging.plan(organizationId).catch(() => null)
       if (!plan?.autoSend) return "not_subscribed"
     }
+    const own = (await this.merchantConnections?.sendingContext(organizationId)) ?? null
+    if (!own) return "no_own_number"
     const template = TEMPLATES[kind]
     let wamid: string | null = null
     let error: string | null = null
@@ -116,18 +119,11 @@ export class RepairMessenger implements RepairMessengerPort {
             .forOwnNumber(organizationId, template, parameters[kind])
             .catch(() => null)
         : null
-      const { context, own } = custom
-        ? { context: custom.context, own: true }
-        : await this.sender(organizationId, template)
-      if (!own) {
-        const sent = await this.db.query<Row>(
-          `SELECT id FROM whatsapp_messages WHERE organization_id = $1 AND created_at > $2`,
-          [organizationId, new Date(Date.now() - 86_400_000).toISOString()]
-        )
-        if (sent.rows.length >= DAILY_MESSAGES_PER_ORGANIZATION) return "limit"
-      }
+      const context = custom ? custom.context : await this.sender(own, template)
+      // Not approved on the business's number yet: nothing goes out (never from Madar's).
+      if (!context) return "not_approved"
       templateName = custom?.templateName ?? template.name
-      wamid = await sendTemplateMessage(context.auth, context.phoneNumberId, {
+      wamid = await this.sendTemplate(context.auth, context.phoneNumberId, {
         to,
         templateName,
         language: template.language,

@@ -1,15 +1,23 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { Loader2 } from "lucide-react"
+import { Loader2, RotateCcw, X } from "lucide-react"
 import { toast } from "sonner"
 
 import { cn } from "@/lib/utils"
 
 import { repairService, type RepairSettings } from "../services/repair.service"
 import {
+  ACCESSORY_LABEL,
+  AddEntryChip,
+  BRAND_SUGGESTIONS,
+  CHIP,
+  DEVICE_LABEL,
+  entryLabel,
   errorText,
+  FAULT_LABEL,
   FIELD,
+  HEADING,
   LABEL,
   Loading,
   MUTED,
@@ -19,7 +27,24 @@ import {
   SwitchRow,
   useRepairAccess,
   useTx,
+  withEntry,
 } from "./shell"
+
+type ListKey = "deviceTypes" | "faultTypes" | "accessories" | "brands"
+
+// The built-in lists, for «إرجاع القائمة الأصلية» (the same codes as the server's defaults).
+const BUILT_IN: Record<ListKey, string[]> = {
+  deviceTypes: Object.keys(DEVICE_LABEL),
+  faultTypes: Object.keys(FAULT_LABEL),
+  accessories: Object.keys(ACCESSORY_LABEL),
+  brands: BRAND_SUGGESTIONS,
+}
+const LABELS: Record<ListKey, Record<string, { ar: string; en: string }>> = {
+  deviceTypes: DEVICE_LABEL,
+  faultTypes: FAULT_LABEL,
+  accessories: ACCESSORY_LABEL,
+  brands: {},
+}
 
 export function RepairSettingsPage() {
   const { tx, ar } = useTx()
@@ -79,6 +104,61 @@ export function RepairSettingsPage() {
     />
   )
 
+  // One of the business's lists: its entries as chips to remove, and «+ إضافة».
+  const listEditor = (key: ListKey, title: string, hint: string) => {
+    const entries = settings?.[key] ?? []
+    const setList = (next: string[]) =>
+      setSettings((current) => (current ? { ...current, [key]: next } : current))
+    // A ticket needs a device type, so the last one stays.
+    const keepOne = key === "deviceTypes" && entries.length <= 1
+    return (
+      <div className="flex flex-col gap-2 border-t border-[#eef2f7] pt-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className={cn("text-[13.5px] font-bold", HEADING)}>{title}</h3>
+            <p className={cn("text-[11.5px]", MUTED)}>{hint}</p>
+          </div>
+          {canManage ? (
+            <button
+              type="button"
+              onClick={() => setList(BUILT_IN[key])}
+              className={cn(
+                "inline-flex shrink-0 items-center gap-1 text-[12px] font-semibold",
+                MUTED
+              )}
+            >
+              <RotateCcw className="size-3.5" />
+              {tx("القائمة الأصلية", "Built-in list")}
+            </button>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {entries.map((entry) => (
+            <span
+              key={entry}
+              className="inline-flex items-center gap-1 rounded-full border border-[#e1e7f0] bg-[#f7f9fc] py-1 ps-3 pe-1.5 text-[12.5px] font-semibold text-[#0b1738]"
+            >
+              {entryLabel(LABELS[key], entry, ar)}
+              {canManage && !keepOne ? (
+                <button
+                  type="button"
+                  onClick={() => setList(entries.filter((value) => value !== entry))}
+                  className={cn("rounded-full p-0.5 hover:bg-[#e4e9f2]", MUTED)}
+                  aria-label={tx("حذف", "Remove")}
+                >
+                  <X className="size-3.5" />
+                </button>
+              ) : null}
+            </span>
+          ))}
+          {canManage ? (
+            <AddEntryChip onAdd={(name) => setList(withEntry(LABELS[key], entries, name).list)} />
+          ) : null}
+        </div>
+      </div>
+    )
+  }
+
   return (
     <RepairPage title={tx("إعدادات الصيانة", "Repair settings")}>
       {!settings ? (
@@ -110,14 +190,57 @@ export function RepairSettingsPage() {
               "As you tell the customer. The invoice breaks VAT out. Parts from your products follow the product's own setting."
             )
           )}
-          {toggle(
-            "autoMessages",
-            tx("أرسل رسائل العميل تلقائيًا", "Send the customer messages automatically"),
-            tx(
-              "عند الاستلام وطلب الموافقة والجاهزية، لمشتركي تطبيق «مراسلة واتساب» (بعد موافقة ميتا على نصوص الرسائل). وإلا تُرسل بضغطة من صفحة الطلب.",
-              "At intake, approval and ready, for WhatsApp Messaging subscribers (once Meta approves the texts). Otherwise send them with a tap from the ticket page."
-            )
-          )}
+          <div className="flex flex-col gap-2">
+            <span className={LABEL}>
+              {tx("إرسال رسائل العميل", "Sending the customer messages")}
+            </span>
+            <div className="flex flex-wrap gap-2">
+              {(
+                [
+                  [
+                    "whatsapp",
+                    tx("من واتساب (أختار الرقم بنفسي)", "From WhatsApp (I pick the number)"),
+                  ],
+                  ["auto", tx("تلقائي من رقمي التجاري", "Automatic from my business number")],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  disabled={!canManage}
+                  className={CHIP(settings.messageChannel === value)}
+                  onClick={() =>
+                    setSettings((current) =>
+                      current ? { ...current, messageChannel: value } : current
+                    )
+                  }
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <span className={cn("text-[11.5px]", MUTED)}>
+              {settings.messageChannel === "auto"
+                ? tx(
+                    "تُرسل من رقمك التجاري المربوط في تطبيق «مراسلة واتساب» فقط، ولا تُرسل أبدًا من رقم مدار. تحتاج موافقة ميتا على نص كل رسالة على رقمك.",
+                    "Sent only from your own number connected in the WhatsApp Messaging app, never from Madar's. Each text needs Meta's approval on your number."
+                  )
+                : tx(
+                    "زر «واتساب» في صفحة الطلب يفتح واتساب ويب والرسالة جاهزة، وترسلها من الرقم الذي تختاره.",
+                    "The WhatsApp button on the ticket opens WhatsApp Web with the message ready; send it from the number you choose."
+                  )}
+            </span>
+          </div>
+          {settings.messageChannel === "auto"
+            ? toggle(
+                "autoMessages",
+                tx("أرسلها تلقائيًا عند كل مرحلة", "Send them on their own at each stage"),
+                tx(
+                  "عند الاستلام وطلب الموافقة والجاهزية. وإلا تُرسل بضغطة من صفحة الطلب.",
+                  "At intake, approval and ready. Otherwise send them with a tap from the ticket page."
+                )
+              )
+            : null}
           <label className="block">
             <span className={LABEL}>{tx("شروط الإيصال", "Receipt terms")}</span>
             <textarea
@@ -142,6 +265,44 @@ export function RepairSettingsPage() {
               )}
             </span>
           </label>
+          {listEditor(
+            "deviceTypes",
+            tx("أنواع الأجهزة", "Device types"),
+            tx(
+              "ما تستلمه في محلك: جوال، لابتوب، طابعة...",
+              "What your shop takes in: phones, laptops, printers..."
+            )
+          )}
+          {listEditor(
+            "faultTypes",
+            tx("أنواع الأعطال", "Fault types"),
+            tx(
+              "تظهر عند الاستلام والتسعير وفي التقارير.",
+              "Shown at intake, pricing and in reports."
+            )
+          )}
+          {listEditor(
+            "accessories",
+            tx("الملحقات", "Accessories"),
+            tx(
+              "ما قد يأتي مع الجهاز، ويُطبع على الإيصال.",
+              "What may come with the device, printed on the receipt."
+            )
+          )}
+          {listEditor(
+            "brands",
+            tx("الماركات", "Brands"),
+            tx(
+              "تظهر كاقتراحات في خانة الماركة عند الاستلام.",
+              "Suggested in the brand box at intake."
+            )
+          )}
+          <p className={cn("text-[11.5px]", MUTED)}>
+            {tx(
+              "حذف نوع من القائمة لا يغيّر الطلبات القديمة. ويمكن إضافة نوع جديد أيضًا من شاشة «استلام جهاز».",
+              "Removing an entry doesn't change older tickets. You can also add a new one from Receive a device."
+            )}
+          </p>
           {canManage ? (
             <button
               type="button"

@@ -39,16 +39,10 @@ const OPEN_STATUSES: RepairStatus[] = [
 // their own actions).
 export type RepairManualStatus = "received" | "diagnosing" | "repairing" | "ready"
 
-export const DEVICE_TYPES = [
-  "phone",
-  "tablet",
-  "laptop",
-  "computer",
-  "watch",
-  "console",
-  "other",
-] as const
-export type DeviceType = (typeof DEVICE_TYPES)[number]
+// The built-in lists. Each business edits its own (repair settings); an entry is a built-in code
+// (shown in the person's language) or the business's own name for it.
+export const DEVICE_TYPES = ["phone", "tablet", "laptop", "computer", "watch", "console", "other"]
+export type DeviceType = string
 
 export const FAULT_TYPES = [
   "screen",
@@ -61,8 +55,24 @@ export const FAULT_TYPES = [
   "buttons",
   "motherboard",
   "other",
-] as const
-export type FaultType = (typeof FAULT_TYPES)[number]
+]
+export type FaultType = string
+
+export const ACCESSORIES = ["charger", "cable", "case", "sim", "memory_card", "stylus", "box"]
+
+export const BRANDS = [
+  "Apple",
+  "Samsung",
+  "Huawei",
+  "Xiaomi",
+  "Oppo",
+  "Honor",
+  "Lenovo",
+  "HP",
+  "Dell",
+  "Asus",
+  "Sony",
+]
 
 export const APPROVAL_CHANNELS = ["whatsapp", "phone", "in_person"] as const
 export type ApprovalChannel = (typeof APPROVAL_CHANNELS)[number]
@@ -91,6 +101,22 @@ export interface RepairSettings {
   unclaimedDays: number
   autoMessages: boolean
   receiptTerms: string | null
+  deviceTypes: string[]
+  faultTypes: string[]
+  accessories: string[]
+  brands: string[]
+  messageChannel: RepairMessageChannel
+}
+
+// Trimmed, without blanks or repeats, in the order given.
+const uniqueEntries = (entries: string[]) => [
+  ...new Set(entries.map((entry) => entry.trim()).filter(Boolean)),
+]
+
+// A stored list, or the built-in one when the business never changed it.
+const list = (value: unknown, fallback: string[]): string[] => {
+  const parsed = json<unknown>(value, null)
+  return Array.isArray(parsed) ? parsed.map(String) : [...fallback]
 }
 
 export interface RepairPaymentSplit {
@@ -195,8 +221,25 @@ export interface RepairMessengerPort {
     organizationId: string,
     kind: RepairMessageKind,
     ticket: RepairTicketDetail
-  ): Promise<"sent" | "no_phone" | "not_subscribed" | "limit" | "failed">
+  ): Promise<RepairMessageResult>
+  // Whether the business has its own WhatsApp number connected (the messaging app).
+  hasOwnNumber(organizationId: string): Promise<boolean>
 }
+
+// What sending a message on its own came to. Only ever from the business's own number:
+// "no_own_number" without one, "not_approved" while Meta still reviews the text on it.
+export type RepairMessageResult =
+  | "sent"
+  | "no_phone"
+  | "not_subscribed"
+  | "no_own_number"
+  | "not_approved"
+  | "failed"
+
+// How the staff send the customer messages: on their own from the business's number, or by
+// opening WhatsApp and sending from whichever number they use there.
+export const MESSAGE_CHANNELS = ["auto", "whatsapp"] as const
+export type RepairMessageChannel = (typeof MESSAGE_CHANNELS)[number]
 
 // The branch's staff, for the technician picker.
 export type StaffLister = (
@@ -204,7 +247,7 @@ export type StaffLister = (
   workspaceId: string | null
 ) => Promise<Array<{ userId: string; name: string }>>
 
-const DEVICE_LABEL: Record<DeviceType, string> = {
+const DEVICE_LABEL: Record<string, string> = {
   phone: "جوال",
   tablet: "جهاز لوحي",
   laptop: "لابتوب",
@@ -220,7 +263,7 @@ export function deviceTitle(ticket: {
   model: string | null
 }): string {
   const name = [ticket.brand, ticket.model].filter(Boolean).join(" ")
-  return name || DEVICE_LABEL[ticket.deviceType]
+  return name || DEVICE_LABEL[ticket.deviceType] || ticket.deviceType
 }
 
 export class RepairService {
@@ -242,6 +285,14 @@ export class RepairService {
         organizationId,
       ])
     ).rows[0]
+    // Unless chosen: sent on their own when the business has its own number, else by WhatsApp.
+    const storedChannel = text(row?.message_channel)
+    const messageChannel: RepairMessageChannel =
+      storedChannel === "auto" || storedChannel === "whatsapp"
+        ? storedChannel
+        : (await this.messenger?.hasOwnNumber(organizationId).catch(() => false))
+          ? "auto"
+          : "whatsapp"
     return {
       pricesIncludeTax: row ? row.prices_include_tax !== false : true,
       turnaroundDays: row ? Number(row.turnaround_days) : 3,
@@ -249,19 +300,32 @@ export class RepairService {
       unclaimedDays: row ? Number(row.unclaimed_days) : 14,
       autoMessages: row ? row.auto_messages !== false : true,
       receiptTerms: row ? text(row.receipt_terms) : null,
+      deviceTypes: list(row?.device_types, DEVICE_TYPES),
+      faultTypes: list(row?.fault_types, FAULT_TYPES),
+      accessories: list(row?.accessories, ACCESSORIES),
+      brands: list(row?.brands, BRANDS),
+      messageChannel,
     }
   }
 
   async updateSettings(organizationId: string, patch: Partial<RepairSettings>) {
     const next = { ...(await this.getSettings(organizationId)), ...patch }
+    // The sending method is kept only once chosen, so it can still follow a number connected later.
+    const stored = await this.db.query<Row>(
+      `SELECT message_channel FROM repair_settings WHERE organization_id = $1`,
+      [organizationId]
+    )
+    const channel = patch.messageChannel ?? text(stored.rows[0]?.message_channel)
     await this.db.query(
       `INSERT INTO repair_settings
          (organization_id, prices_include_tax, turnaround_days, warranty_days, unclaimed_days,
-          auto_messages, receipt_terms, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+          auto_messages, receipt_terms, device_types, fault_types, accessories, brands,
+          message_channel, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10::jsonb, $11::jsonb, $12, now())
        ON CONFLICT (organization_id) DO UPDATE SET
          prices_include_tax = $2, turnaround_days = $3, warranty_days = $4, unclaimed_days = $5,
-         auto_messages = $6, receipt_terms = $7, updated_at = now()`,
+         auto_messages = $6, receipt_terms = $7, device_types = $8::jsonb, fault_types = $9::jsonb,
+         accessories = $10::jsonb, brands = $11::jsonb, message_channel = $12, updated_at = now()`,
       [
         organizationId,
         next.pricesIncludeTax,
@@ -270,6 +334,11 @@ export class RepairService {
         next.unclaimedDays,
         next.autoMessages,
         next.receiptTerms,
+        JSON.stringify(uniqueEntries(next.deviceTypes)),
+        JSON.stringify(uniqueEntries(next.faultTypes)),
+        JSON.stringify(uniqueEntries(next.accessories)),
+        JSON.stringify(uniqueEntries(next.brands)),
+        channel,
       ]
     )
     return this.getSettings(organizationId)
@@ -277,6 +346,30 @@ export class RepairService {
 
   async listStaff(organizationId: string, workspaceId: string | null) {
     return this.staff ? this.staff(organizationId, workspaceId) : []
+  }
+
+  // The business's customers (the customers app) matching a name or a mobile, to pick at intake.
+  // A mobile matches however it was saved: "0551234567" finds "+966551234567".
+  async searchCustomers(
+    organizationId: string,
+    search: string
+  ): Promise<Array<{ id: string; name: string; phone: string | null }>> {
+    const term = search.trim()
+    if (!term) return []
+    const numbers = term.replace(/\D/g, "").replace(/^0+/, "")
+    const rows = await this.db.query<Row>(
+      `SELECT id, name, phone FROM customers
+        WHERE organization_id = $1 AND deleted_at IS NULL
+          AND (name ILIKE $2 OR ($3 <> '' AND phone ILIKE $4))
+        ORDER BY name
+        LIMIT 8`,
+      [organizationId, `%${term}%`, numbers.length >= 2 ? numbers : "", `%${numbers}%`]
+    )
+    return rows.rows.map((row) => ({
+      id: String(row.id),
+      name: String(row.name),
+      phone: text(row.phone),
+    }))
   }
 
   // ---- Customers and staff ----
@@ -458,7 +551,8 @@ export class RepairService {
   ): Promise<RepairTicketDetail & { messageSent?: string }> {
     const ticket = await this.getTicket(organizationId, id)
     if (!this.messenger || !ticket.customerPhone) return ticket
-    if (!(await this.getSettings(organizationId)).autoMessages) return ticket
+    const settings = await this.getSettings(organizationId)
+    if (settings.messageChannel !== "auto" || !settings.autoMessages) return ticket
     const result = await this.messenger
       .send(organizationId, kind, ticket)
       .catch(() => "failed" as const)
@@ -523,11 +617,11 @@ export class RepairService {
       customerId: text(row.customer_id),
       customerName: text(row.customer_name),
       customerPhone: text(row.customer_phone),
-      deviceType: String(row.device_type) as DeviceType,
+      deviceType: String(row.device_type),
       brand: text(row.brand),
       model: text(row.model),
       issue: String(row.issue),
-      faultType: (text(row.fault_type) as FaultType | null) ?? null,
+      faultType: text(row.fault_type),
       technicianUserId: text(row.technician_user_id),
       technicianName: text(row.technician_name),
       estimate: row.estimate === null || row.estimate === undefined ? null : money(row.estimate),
