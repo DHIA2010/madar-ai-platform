@@ -365,12 +365,13 @@ describe("native product catalogue bulk import", () => {
 
     const catalogue = await catalogueProducts(token)
     const coffee = catalogue.find((product) => product.name === "قهوة")!
-    expect(coffee.sku).toMatch(/^SKU-\d{6}-[A-Z2-9]{4}$/)
+    // Generated codes are digits only: the date (YYMMDD) then four random digits.
+    expect(coffee.sku).toMatch(/^\d{10}$/)
     expect(coffee.stockQuantity).toBe(0)
     const shirt = catalogue.find((product) => product.name === "تيشيرت")!
     expect(shirt.variants.map((variant) => [variant.sku, variant.price, variant.stock])).toEqual([
-      [`${shirt.sku}-1`, 79, 3],
-      [`${shirt.sku}-2`, 85, null],
+      [`${shirt.sku}01`, 79, 3],
+      [`${shirt.sku}02`, 85, null],
     ])
 
     // The same file again: matched by name, nothing duplicated, the generated codes kept.

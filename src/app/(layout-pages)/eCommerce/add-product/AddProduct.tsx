@@ -196,8 +196,8 @@ function emptyOption(): VariantOption {
   return { id: crypto.randomUUID(), name: "", values: [], draft: "" }
 }
 
-// Generated SKUs are dated so they sort sensibly and carry a short random tail. The alphabet
-// omits I, O, 0 and 1 so a code read off a label cannot be mistyped.
+// Generated SKUs are digits only (merchants asked for no letters or dashes): the date (YYMMDD)
+// then a random tail, e.g. 2612160427. An even count of digits also makes the shortest barcode.
 function generateSku(taken: ReadonlySet<string>) {
   const stamp = new Date()
   const datePart = [
@@ -206,15 +206,13 @@ function generateSku(taken: ReadonlySet<string>) {
     String(stamp.getDate()).padStart(2, "0"),
   ].join("")
 
-  for (let attempt = 0; attempt < 50; attempt += 1) {
+  for (let attempt = 0; ; attempt += 1) {
     const tail = Array.from({ length: attempt < 40 ? 4 : 6 }, () =>
-      "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".charAt(Math.floor(Math.random() * 32))
+      Math.floor(Math.random() * 10)
     ).join("")
-    const candidate = `SKU-${datePart}-${tail}`
+    const candidate = `${datePart}${tail}`
     if (!taken.has(candidate)) return candidate
   }
-
-  return `SKU-${datePart}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`
 }
 
 // Settings -> الضرائب -> "الأسعار تشمل الضريبة" -> "الاختيار يدوي أثناء إضافة المنتج" replaces
@@ -975,7 +973,15 @@ export default function AddProduct() {
 
     setVariantOverrides((current) => {
       const next = { ...current }
-      generatedVariants.forEach((variant) => {
+      generatedVariants.forEach((variant, position) => {
+        // A digits-only base keeps its variants digits only: 2612160427 → 261216042701, 02 …
+        if (/^\d+$/.test(base)) {
+          next[variant.key] = {
+            ...variantOverride(variant.key),
+            sku: `${base}${String(position + 1).padStart(2, "0")}`,
+          }
+          return
+        }
         const suffix = variant.values
           .map((value, index) => {
             const ascii = value

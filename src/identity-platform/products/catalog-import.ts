@@ -102,14 +102,22 @@ export function buildVariantsFromRows(
   return { variantOptions, variants }
 }
 
-// Quick variants all share the product row's price and stock; each gets "<product sku>-<n>" as
-// its own stock code so it can still be scanned and pushed to a storefront individually.
+// A variant's own stock code made from its product's: a digits-only code stays digits only
+// (2612160427 → 261216042701, 02 …), any other gets "-1", "-2" ….
+export function variantSkuFrom(productSku: string, index: number): string {
+  return /^\d+$/.test(productSku)
+    ? `${productSku}${String(index + 1).padStart(2, "0")}`
+    : `${productSku}-${index + 1}`
+}
+
+// Quick variants all share the product row's price and stock; each gets its own stock code from
+// the product's (variantSkuFrom) so it can still be scanned and pushed to a storefront on its own.
 export function buildQuickVariants(
   options: ProductVariantOptionInput[],
   base: { sku: string | null; price: number | null; stock: number | null }
 ): ProductVariantInput[] {
   return expandVariantCombinations(options).map((optionValues, index) => ({
-    sku: base.sku ? `${base.sku}-${index + 1}` : null,
+    sku: base.sku ? variantSkuFrom(base.sku, index) : null,
     price: base.price,
     stock: base.stock,
     optionValues,
@@ -153,8 +161,8 @@ export function buildComponent(
 }
 
 // A stock code for a product the sheet gave none -- most merchants' own lists have no SKU column
-// at all. Same shape the Add Product page's "generate" button makes (dated, with a random tail
-// that leaves out I, O, 0 and 1), so an imported code reads like any other.
+// at all. Same shape the Add Product page's "generate" button makes (digits only: the date then
+// a random tail), so an imported code reads like any other.
 export function generateImportSku(taken: ReadonlySet<string>, now = new Date()): string {
   const datePart = [
     String(now.getFullYear()).slice(2),
@@ -164,9 +172,9 @@ export function generateImportSku(taken: ReadonlySet<string>, now = new Date()):
 
   for (let attempt = 0; ; attempt += 1) {
     const tail = Array.from({ length: attempt < 40 ? 4 : 8 }, () =>
-      "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".charAt(Math.floor(Math.random() * 32))
+      Math.floor(Math.random() * 10)
     ).join("")
-    const candidate = `SKU-${datePart}-${tail}`
+    const candidate = `${datePart}${tail}`
     if (!taken.has(candidate)) return candidate
   }
 }

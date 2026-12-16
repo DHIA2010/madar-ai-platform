@@ -182,7 +182,7 @@ const INSTRUCTIONS: Record<WorkbookLocale, string[]> = {
     "",
     "Variable products -- two ways:",
     "a) Quick: write the options in the “Quick variants” column like:  Color: Red|Blue ; Size: M|L",
-    "   Every combination is created with the row's selling price and stock; each variant's SKU is the product SKU-1, -2 ...",
+    "   Every combination is created with the row's selling price and stock; each variant's SKU is the product SKU then 01, 02 ... (or -1, -2 ... when the SKU has letters)",
     "b) Detailed: one row per variant on the “Variants” sheet with the same product code, each with its own price, stock and SKU.",
     "   When the Variants sheet has rows for a product, they win and the quick column is ignored.",
     "",

@@ -8,6 +8,7 @@ import {
   buildQuickVariants,
   buildVariantsFromRows,
   generateImportSku,
+  variantSkuFrom,
   MAX_QUICK_VARIANTS,
   parseImportNumber,
   parseQuickOptions,
@@ -321,11 +322,11 @@ export class ProductCatalogService {
           price: sellPrice,
           stock: stockQuantity,
         }))
-        // A new product's variants left without a code get "<product sku>-<n>", like quick
+        // A new product's variants left without a code get one from the product's, like quick
         // variants do, so each can still be scanned at the till.
         if (!existing && sku) {
           variants = variants.map((variant, index) =>
-            variant.sku ? variant : { ...variant, sku: `${sku}-${index + 1}` }
+            variant.sku ? variant : { ...variant, sku: variantSkuFrom(sku, index) }
           )
         }
       } else if (row.options?.trim()) {
