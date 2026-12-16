@@ -1,6 +1,6 @@
 "use client"
 
-import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useState } from "react"
+import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useLocale, useTranslations } from "next-intl"
 import {
@@ -16,6 +16,7 @@ import {
 import { toast } from "sonner"
 
 import { toLocalDay } from "@/lib/local-day"
+import { createScanKeyBuffer, hasArabic } from "@/lib/scanner-keys"
 import { cn } from "@/lib/utils"
 import { ROUTES } from "@/constants/routes"
 
@@ -211,20 +212,38 @@ export function StockCountFormPage() {
     })
   }, [allRows, search, filter])
 
+  // The keys typed in the search box, to rebuild a scan typed with the keyboard set to Arabic.
+  const scanKeys = useRef(createScanKeyBuffer())
+
   // A scan (a barcode scanner types the SKU then Enter) or Enter on a search counts one more of
   // that product: its exact SKU first, otherwise the only product matching what was typed.
   function scanToCount(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key !== "Enter" || completed) return
+    if (event.key !== "Enter") {
+      scanKeys.current.key(event)
+      return
+    }
+    if (completed) return
     event.preventDefault()
-    const query = search.trim().toLowerCase()
+    // With the keyboard set to Arabic a scanner's "SKU-1" arrives as Arabic letters: use the Latin
+    // text of the keys it pressed instead (lib/scanner-keys).
+    const typed = search.trim()
+    const latin = hasArabic(typed) ? scanKeys.current.text() : ""
+    scanKeys.current.reset()
+    const query = (latin || typed).toLowerCase()
     if (!query) return
+    // The rows the text finds: those on screen, or for a rebuilt scan the ones it matches.
+    const candidates = latin
+      ? allRows.filter(
+          (row) => row.name.toLowerCase().includes(query) || row.sku.toLowerCase().includes(query)
+        )
+      : visibleRows
     const match =
       allRows.find((row) => row.sku && row.sku.toLowerCase() === query) ??
-      (visibleRows.length === 1 ? visibleRows[0] : undefined)
+      (candidates.length === 1 ? candidates[0] : undefined)
     if (!match) {
       toast.error(
-        visibleRows.length === 0
-          ? t("toasts.scanNoMatch", { query: search.trim() })
+        candidates.length === 0
+          ? t("toasts.scanNoMatch", { query: latin || typed })
           : t("toasts.scanManyMatches")
       )
       return
@@ -474,7 +493,10 @@ export function StockCountFormPage() {
           <>
             <AppInput
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              onChange={(event) => {
+                setSearch(event.target.value)
+                if (!event.target.value) scanKeys.current.reset()
+              }}
               onKeyDown={scanToCount}
               autoFocus={!completed}
               placeholder={completed ? t("searchPlaceholderReadOnly") : t("searchPlaceholder")}
