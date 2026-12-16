@@ -1,11 +1,12 @@
 "use client"
 
-import { type KeyboardEvent, useMemo, useState } from "react"
+import { type KeyboardEvent, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useTranslations } from "next-intl"
 import { ScanLine, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 
+import { createScanKeyBuffer, hasArabic } from "@/lib/scanner-keys"
 import { cn } from "@/lib/utils"
 import { ROUTES } from "@/constants/routes"
 
@@ -121,10 +122,21 @@ export function PurchaseLineItemsTable({
     setResultsOpen(false)
   }
 
+  // The keys typed in the search box, to rebuild a scan typed with the keyboard set to Arabic.
+  const scanKeys = useRef(createScanKeyBuffer())
+
   function handleSearchKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key !== "Enter") return
+    if (event.key !== "Enter") {
+      scanKeys.current.key(event)
+      return
+    }
     event.preventDefault()
-    const query = searchValue.trim().toLowerCase()
+    // With the keyboard set to Arabic a scanner's "SKU-1" arrives as Arabic letters: use the Latin
+    // text of the keys it pressed instead (lib/scanner-keys).
+    const typed = searchValue.trim()
+    const latin = hasArabic(typed) ? scanKeys.current.text() : ""
+    scanKeys.current.reset()
+    const query = (latin || typed).toLowerCase()
     if (!query) return
 
     const exactSkuMatch = products.find((product) => product.sku.toLowerCase() === query)
@@ -132,11 +144,19 @@ export function PurchaseLineItemsTable({
       handleSelectProduct(exactSkuMatch)
       return
     }
-    if (filteredProducts.length > 0) {
-      handleSelectProduct(filteredProducts[0])
+    const candidates = latin
+      ? products.filter(
+          (product) =>
+            !items.some((item) => item.productId === product.id) &&
+            (product.name.toLowerCase().includes(query) ||
+              product.sku.toLowerCase().includes(query))
+        )
+      : filteredProducts
+    if (candidates.length > 0) {
+      handleSelectProduct(candidates[0])
       return
     }
-    toast.error(t("toastNoMatch", { query: searchValue.trim() }))
+    toast.error(t("toastNoMatch", { query: latin || typed }))
   }
 
   function updateItem(id: string, patch: Partial<PurchaseLineItem>) {
@@ -174,6 +194,7 @@ export function PurchaseLineItemsTable({
           onChange={(event) => {
             setSearchValue(event.target.value)
             setResultsOpen(true)
+            if (!event.target.value) scanKeys.current.reset()
           }}
           onFocus={() => setResultsOpen(true)}
           onBlur={() => {

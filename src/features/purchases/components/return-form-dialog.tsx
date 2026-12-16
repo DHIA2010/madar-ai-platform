@@ -1,10 +1,11 @@
 "use client"
 
-import { type KeyboardEvent, useEffect, useMemo, useState } from "react"
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react"
 import { useLocale, useTranslations } from "next-intl"
 import { CheckCheck, ScanLine, X } from "lucide-react"
 import { toast } from "sonner"
 
+import { createScanKeyBuffer, hasArabic } from "@/lib/scanner-keys"
 import { cn } from "@/lib/utils"
 
 import { AppButton, AppDateField, AppDialog, AppInput, AppSearchableSelect } from "@/components/app"
@@ -214,20 +215,40 @@ export function ReturnFormDialog({
     }))
   }
 
+  // The keys typed in the item search, to rebuild a scan typed with the keyboard set to Arabic.
+  const scanKeys = useRef(createScanKeyBuffer())
+
   // Enter on an exact SKU match adds that item directly, matching the scan-to-add convention
   // already used in the purchase line-items table.
   function handleItemSearchKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key !== "Enter") return
+    if (event.key !== "Enter") {
+      scanKeys.current.key(event)
+      return
+    }
     event.preventDefault()
     if (!selectedPurchase) return
-    const query = itemSearch.trim().toLowerCase()
+    // With the keyboard set to Arabic a scanner's "SKU-1" arrives as Arabic letters: use the Latin
+    // text of the keys it pressed instead (lib/scanner-keys).
+    const typed = itemSearch.trim()
+    const latin = hasArabic(typed) ? scanKeys.current.text() : ""
+    scanKeys.current.reset()
+    const query = (latin || typed).toLowerCase()
     if (!query) return
     const exactMatch = selectedPurchase.items.find((item) => item.sku.toLowerCase() === query)
     if (!exactMatch) {
-      if (filteredSearchItems.length > 0) {
-        addItemToSelection(filteredSearchItems[0])
+      const candidates = latin
+        ? selectedPurchase.items.filter(
+            (item) =>
+              !values.items.some((entry) => entry.productId === item.productId) &&
+              item.qty - (alreadyReturnedByProduct.get(item.productId) ?? 0) > 0 &&
+              (item.productName.toLowerCase().includes(query) ||
+                item.sku.toLowerCase().includes(query))
+          )
+        : filteredSearchItems
+      if (candidates.length > 0) {
+        addItemToSelection(candidates[0])
       } else {
-        toast.error(t("toasts.noProductMatch", { query: itemSearch.trim() }))
+        toast.error(t("toasts.noProductMatch", { query: latin || typed }))
       }
       return
     }
@@ -368,6 +389,7 @@ export function ReturnFormDialog({
                     onChange={(event) => {
                       setItemSearch(event.target.value)
                       setSearchResultsOpen(true)
+                      if (!event.target.value) scanKeys.current.reset()
                     }}
                     onFocus={() => setSearchResultsOpen(true)}
                     onBlur={() => {
