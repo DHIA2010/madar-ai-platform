@@ -186,6 +186,20 @@ export class WhatsAppCustomTextsService {
     private readonly messaging: Pick<WhatsAppMessagingAccess, "plan"> | null = null
   ) {}
 
+  // Whether the business has the Booking app (Madar Complete turns it on too): switched on, and
+  // not a trial that has ended -- the same rule as the booking page (booking/service.ts).
+  private async bookingAppOn(organizationId: string): Promise<boolean> {
+    const result = await this.db
+      .query<Row>(`SELECT settings FROM organizations WHERE id = $1`, [organizationId])
+      .catch(() => null)
+    const raw = result?.rows[0]?.settings
+    const settings = (typeof raw === "string" ? JSON.parse(raw) : (raw ?? {})) as Row
+    if (settings.bookingEnabled !== true) return false
+    const trialEnd =
+      typeof settings.bookingTrialEndsAt === "string" ? settings.bookingTrialEndsAt : ""
+    return !trialEnd || new Date(trialEnd).getTime() > Date.now()
+  }
+
   private async rows(organizationId: string): Promise<Map<string, Row>> {
     const result = await this.db.query<Row>(
       `SELECT * FROM whatsapp_custom_texts WHERE organization_id = $1`,
@@ -235,7 +249,7 @@ export class WhatsAppCustomTextsService {
       this.pluginEnabled
         ? this.pluginEnabled(organizationId, plugin).catch(() => false)
         : Promise.resolve(true)
-    const [context, plan, rows, laundryOn, repairOn] = await Promise.all([
+    const [context, plan, rows, laundryOn, repairOn, bookingOn] = await Promise.all([
       this.connections.sendingContext(organizationId).catch(() => null),
       this.messaging
         ? this.messaging.plan(organizationId).catch(() => null)
@@ -243,10 +257,14 @@ export class WhatsAppCustomTextsService {
       this.rows(organizationId),
       addOn("laundry"),
       addOn("repair"),
+      this.bookingAppOn(organizationId),
     ])
-    // A switched-off add-on's messages aren't shown.
+    // The messages of an app or add-on the business doesn't have aren't shown.
     const shown = CUSTOMIZABLE_MESSAGES.filter(
-      (entry) => (entry.group !== "laundry" || laundryOn) && (entry.group !== "repair" || repairOn)
+      (entry) =>
+        (entry.group !== "laundry" || laundryOn) &&
+        (entry.group !== "repair" || repairOn) &&
+        (entry.group !== "booking" || bookingOn)
     )
     await this.refresh(organizationId, [...rows.values()], context)
     return {

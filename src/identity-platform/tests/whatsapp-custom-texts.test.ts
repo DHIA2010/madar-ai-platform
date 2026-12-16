@@ -67,7 +67,8 @@ beforeEach(async () => {
     [userId]
   )
   await database.query(
-    `insert into organizations (id, name, owner_user_id) values ($1, 'Org', $2)`,
+    `insert into organizations (id, name, owner_user_id, settings)
+     values ($1, 'Org', $2, '{"bookingEnabled": true}'::jsonb)`,
     [organizationId, userId]
   )
   connected = true
@@ -199,6 +200,24 @@ describe("custom message texts", () => {
     const overview = await service.list(organizationId)
     expect(overview).toMatchObject({ connected: false, allowed: true })
     expect(overview.items).toHaveLength(CUSTOMIZABLE_MESSAGES.length)
+  })
+
+  it("lists the booking messages only while the Booking app is on", async () => {
+    const groups = async () =>
+      new Set((await service.list(organizationId)).items.map((item) => item.group))
+    expect(await groups()).toContain("booking")
+    const setSettings = (settings: Record<string, unknown>) =>
+      database.query(`update organizations set settings = $2::jsonb where id = $1`, [
+        organizationId,
+        JSON.stringify(settings),
+      ])
+    await setSettings({ bookingEnabled: false })
+    expect(await groups()).not.toContain("booking")
+    // A trial that has ended counts as off; one still running as on.
+    await setSettings({ bookingEnabled: true, bookingTrialEndsAt: "2020-01-01T00:00:00.000Z" })
+    expect(await groups()).not.toContain("booking")
+    await setSettings({ bookingEnabled: true, bookingTrialEndsAt: "2999-01-01T00:00:00.000Z" })
+    expect(await groups()).toContain("booking")
   })
 
   it("lists the laundry and repair messages only while their add-on is on", async () => {
