@@ -60,6 +60,7 @@ export interface LaundrySettings {
   deliveryFee: number
   unclaimedDays: number
   autoReadyMessage: boolean
+  messageChannel: LaundryMessageChannel
 }
 
 export interface LaundryCatalog {
@@ -215,8 +216,25 @@ export interface LaundryMessengerPort {
     organizationId: string,
     kind: "ready" | "reminder",
     order: LaundryOrderDetail
-  ): Promise<"sent" | "no_phone" | "limit" | "failed">
+  ): Promise<LaundryMessageResult>
+  // Whether the business has its own WhatsApp number connected (the messaging app).
+  hasOwnNumber(organizationId: string): Promise<boolean>
 }
+
+// What sending a message on its own came to. Only ever from the business's own number:
+// "no_own_number" without one, "not_approved" while Meta still reviews the text on it.
+export type LaundryMessageResult =
+  | "sent"
+  | "no_phone"
+  | "not_subscribed"
+  | "no_own_number"
+  | "not_approved"
+  | "failed"
+
+// How the staff send the customer messages: on their own from the business's number, or by
+// opening WhatsApp and sending from whichever number they use there.
+export const LAUNDRY_MESSAGE_CHANNELS = ["auto", "whatsapp"] as const
+export type LaundryMessageChannel = (typeof LAUNDRY_MESSAGE_CHANNELS)[number]
 
 export class LaundryService {
   messenger: LaundryMessengerPort | null = null
@@ -236,6 +254,14 @@ export class LaundryService {
         organizationId,
       ])
     ).rows[0]
+    // Unless chosen: sent on their own when the business has its own number, else by WhatsApp.
+    const storedChannel = text(row?.message_channel)
+    const messageChannel: LaundryMessageChannel =
+      storedChannel === "auto" || storedChannel === "whatsapp"
+        ? storedChannel
+        : (await this.messenger?.hasOwnNumber(organizationId).catch(() => false))
+          ? "auto"
+          : "whatsapp"
     return {
       pricesIncludeTax: row ? row.prices_include_tax !== false : true,
       turnaroundHours: Number(row?.turnaround_hours ?? 48),
@@ -244,20 +270,28 @@ export class LaundryService {
       deliveryFee: money(row?.delivery_fee ?? 0),
       unclaimedDays: Number(row?.unclaimed_days ?? 7),
       autoReadyMessage: row ? row.auto_ready_message !== false : true,
+      messageChannel,
     }
   }
 
   async updateSettings(organizationId: string, patch: Partial<LaundrySettings>) {
     const next = { ...(await this.getSettings(organizationId)), ...patch }
+    // The sending method is kept only once chosen, so it can still follow a number connected later.
+    const stored = await this.db.query<Row>(
+      `SELECT message_channel FROM laundry_settings WHERE organization_id = $1`,
+      [organizationId]
+    )
+    const channel = patch.messageChannel ?? text(stored.rows[0]?.message_channel)
     await this.db.query(
       `INSERT INTO laundry_settings
          (organization_id, prices_include_tax, turnaround_hours, urgent_turnaround_hours,
-          urgent_surcharge_percent, delivery_fee, unclaimed_days, auto_ready_message, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
+          urgent_surcharge_percent, delivery_fee, unclaimed_days, auto_ready_message,
+          message_channel, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
        ON CONFLICT (organization_id) DO UPDATE SET
          prices_include_tax = $2, turnaround_hours = $3, urgent_turnaround_hours = $4,
          urgent_surcharge_percent = $5, delivery_fee = $6, unclaimed_days = $7,
-         auto_ready_message = $8, updated_at = now()`,
+         auto_ready_message = $8, message_channel = $9, updated_at = now()`,
       [
         organizationId,
         next.pricesIncludeTax,
@@ -267,6 +301,7 @@ export class LaundryService {
         next.deliveryFee,
         next.unclaimedDays,
         next.autoReadyMessage,
+        channel,
       ]
     )
     return this.getSettings(organizationId)
@@ -1097,7 +1132,12 @@ export class LaundryService {
     const order = await this.getOrder(organizationId, id)
     if (status === "ready" && row.status !== "ready") {
       const settings = await this.getSettings(organizationId)
-      if (settings.autoReadyMessage && this.messenger && order.customerPhone) {
+      if (
+        settings.messageChannel === "auto" &&
+        settings.autoReadyMessage &&
+        this.messenger &&
+        order.customerPhone
+      ) {
         const result = await this.messenger
           .send(organizationId, "ready", order)
           .catch(() => "failed" as const)
@@ -1249,20 +1289,31 @@ export class LaundryService {
     return this.getOrder(organizationId, id)
   }
 
-  // Sends a reminder for an unclaimed order on WhatsApp on its own, when the business can.
-  async sendReminder(organizationId: string, id: string, actorUserId: string | null) {
+  // Sends the ready message or a reminder on WhatsApp on its own (the staff pressed "send"),
+  // from the business's own number only.
+  async sendMessage(
+    organizationId: string,
+    id: string,
+    kind: "ready" | "reminder",
+    actorUserId: string | null
+  ) {
     const order = await this.getOrder(organizationId, id)
     if (!this.messenger) return { result: "unavailable" as const, order }
     const result = await this.messenger
-      .send(organizationId, "reminder", order)
+      .send(organizationId, kind, order)
       .catch(() => "failed" as const)
     if (result === "sent") {
       return {
         result,
-        order: await this.markNotified(organizationId, id, "reminder", actorUserId, "auto"),
+        order: await this.markNotified(organizationId, id, kind, actorUserId, "auto"),
       }
     }
     return { result, order }
+  }
+
+  // Sends a reminder for an unclaimed order on WhatsApp on its own, when the business can.
+  async sendReminder(organizationId: string, id: string, actorUserId: string | null) {
+    return this.sendMessage(organizationId, id, "reminder", actorUserId)
   }
 
   // ---- Subscriptions ----

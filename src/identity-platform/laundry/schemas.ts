@@ -23,6 +23,7 @@ export const laundrySettingsSchema = z
     deliveryFee: z.number().min(0).max(100000),
     unclaimedDays: z.number().int().min(1).max(365),
     autoReadyMessage: z.boolean(),
+    messageChannel: z.enum(["auto", "whatsapp"]),
   })
   .partial()
 

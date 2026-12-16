@@ -174,6 +174,12 @@ export interface CustomTextsOverview {
 const iso = (value: unknown) => new Date(value as string).toISOString()
 
 export class WhatsAppCustomTextsService {
+  // Whether a business has a sector add-on switched on (plugins/): the laundry and repair
+  // messages are listed only while their add-on is on. Set once the plugins service exists.
+  pluginEnabled:
+    | ((organizationId: string, plugin: "laundry" | "repair") => Promise<boolean>)
+    | null = null
+
   constructor(
     private readonly db: PostgresDatabase,
     private readonly connections: WhatsAppMerchantConnectionService,
@@ -225,18 +231,28 @@ export class WhatsAppCustomTextsService {
   }
 
   async list(organizationId: string): Promise<CustomTextsOverview> {
-    const [context, plan, rows] = await Promise.all([
+    const addOn = (plugin: "laundry" | "repair") =>
+      this.pluginEnabled
+        ? this.pluginEnabled(organizationId, plugin).catch(() => false)
+        : Promise.resolve(true)
+    const [context, plan, rows, laundryOn, repairOn] = await Promise.all([
       this.connections.sendingContext(organizationId).catch(() => null),
       this.messaging
         ? this.messaging.plan(organizationId).catch(() => null)
         : Promise.resolve(null),
       this.rows(organizationId),
+      addOn("laundry"),
+      addOn("repair"),
     ])
+    // A switched-off add-on's messages aren't shown.
+    const shown = CUSTOMIZABLE_MESSAGES.filter(
+      (entry) => (entry.group !== "laundry" || laundryOn) && (entry.group !== "repair" || repairOn)
+    )
     await this.refresh(organizationId, [...rows.values()], context)
     return {
       connected: context !== null,
       allowed: this.messaging ? plan?.autoSend === true : true,
-      items: CUSTOMIZABLE_MESSAGES.map((entry) => {
+      items: shown.map((entry) => {
         const row = rows.get(entry.template.name)
         return {
           baseName: entry.template.name,

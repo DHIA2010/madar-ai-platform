@@ -2013,6 +2013,10 @@ export function createIdentityApiServer(
   const pluginsService = container.infrastructure.database
     ? new PluginsService(container.infrastructure.database)
     : null
+  if (whatsAppCustomTexts && pluginsService) {
+    whatsAppCustomTexts.pluginEnabled = (organizationId, plugin) =>
+      pluginsService.isEnabled(organizationId, plugin)
+  }
 
   // The Laundry plugin (laundry/): orders, the price list, payments and invoices, subscriptions,
   // delivery, and the "ready" WhatsApp message.
@@ -2028,17 +2032,12 @@ export function createIdentityApiServer(
           taxRatesService
         )
       : null
-  if (
-    laundryService &&
-    container.infrastructure.database &&
-    whatsAppPlatformService &&
-    whatsAppTemplatesService
-  ) {
+  if (laundryService && container.infrastructure.database && whatsAppTemplatesService) {
     laundryService.messenger = new LaundryMessenger(
       container.infrastructure.database,
-      whatsAppPlatformService,
       whatsAppTemplatesService,
       whatsAppMerchantConnections,
+      whatsAppMessagingAccess,
       whatsAppCustomTexts
     )
   }

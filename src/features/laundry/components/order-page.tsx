@@ -9,6 +9,7 @@ import {
   Loader2,
   MessageCircle,
   Printer,
+  Send,
   Tag,
   Trash2,
   Truck,
@@ -77,6 +78,8 @@ export function LaundryOrderPage() {
   const [busy, setBusy] = useState(false)
   const [methods, setMethods] = useState<Array<{ code: string; name: string; kind: string }>>([])
   const [staff, setStaff] = useState<Array<{ userId: string; name: string }>>([])
+  // How the customer messages go out (settings): one kind of button shows.
+  const [channel, setChannel] = useState<"auto" | "whatsapp">("whatsapp")
   const [collecting, setCollecting] = useState(false)
   const [method, setMethod] = useState("")
   const fileInput = useRef<HTMLInputElement>(null)
@@ -101,6 +104,10 @@ export function LaundryOrderPage() {
     void laundryService
       .staff()
       .then(setStaff)
+      .catch(() => undefined)
+    void laundryService
+      .settings()
+      .then((loaded) => setChannel(loaded.messageChannel))
       .catch(() => undefined)
   }, [id, load])
 
@@ -131,9 +138,70 @@ export function LaundryOrderPage() {
       toast.error(tx("لا يوجد جوال للعميل.", "The customer has no mobile."))
       return
     }
-    window.open(url, "_blank")
+    // On a computer straight into WhatsApp Web (sent from the number signed in there); on a phone
+    // the WhatsApp app opens.
+    const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)
+    const link = new URL(url)
+    const web = `https://web.whatsapp.com/send?phone=${link.pathname.replace(/\D/g, "")}&text=${encodeURIComponent(link.searchParams.get("text") ?? "")}`
+    window.open(mobile ? url : web, "_blank", "noopener")
     void run(() => laundryService.markNotified(order.id, kind))
   }
+
+  // Sends the message on its own, only from the business's own number (never Madar's).
+  async function sendAuto(kind: "ready" | "reminder") {
+    if (!order) return
+    setBusy(true)
+    try {
+      const { result, order: next } = await laundryService.send(order.id, kind)
+      setOrder(next)
+      if (result === "sent") toast.success(tx("أُرسلت الرسالة.", "Message sent."))
+      else if (result === "no_phone")
+        toast.error(tx("لا يوجد جوال للعميل.", "The customer has no mobile."))
+      else if (result === "not_subscribed")
+        toast.info(
+          tx(
+            "الإرسال التلقائي ضمن تطبيق «مراسلة واتساب». اختر «من واتساب» في إعدادات المغسلة.",
+            "Automatic sending is in the WhatsApp Messaging app. Choose From WhatsApp in the laundry settings."
+          )
+        )
+      else if (result === "no_own_number")
+        toast.info(
+          tx(
+            "الإرسال التلقائي من رقمك التجاري فقط، ورقمك غير مربوط. اربطه من «مراسلة واتساب» أو اختر «من واتساب» في إعدادات المغسلة.",
+            "Automatic sending is only from your own number, which isn't connected. Connect it in WhatsApp Messaging, or choose From WhatsApp in the laundry settings."
+          )
+        )
+      else if (result === "not_approved")
+        toast.info(
+          tx(
+            "نص هذه الرسالة بانتظار موافقة ميتا على رقمك، ولم تُرسل.",
+            "This message's text is waiting for Meta's approval on your number, so it wasn't sent."
+          )
+        )
+      else toast.error(tx("تعذر الإرسال.", "Couldn't send it."))
+    } catch (error) {
+      toast.error(errorText(error, ar))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // Each message as one button: sent on its own, or opened in WhatsApp (settings).
+  const messageButton = (kind: "ready" | "reminder", label: string) => (
+    <button
+      type="button"
+      className={SECONDARY}
+      disabled={busy}
+      onClick={() => (channel === "auto" ? void sendAuto(kind) : openWhatsApp(kind))}
+    >
+      {channel === "auto" ? (
+        <Send className="size-4 text-[#2563eb]" />
+      ) : (
+        <MessageCircle className="size-4 text-[#16a34a]" />
+      )}
+      {label}
+    </button>
+  )
 
   if (!id || failed) {
     return (
@@ -457,20 +525,15 @@ export function LaundryOrderPage() {
               ) : null}
               {order.status === "ready" ? (
                 <>
-                  <button type="button" className={SECONDARY} onClick={() => openWhatsApp("ready")}>
-                    <MessageCircle className="size-4 text-[#16a34a]" />
-                    {order.readyNotifiedAt
+                  {messageButton(
+                    "ready",
+                    order.readyNotifiedAt
                       ? tx("إعادة رسالة الجاهزية", "Send the ready message again")
-                      : tx("رسالة الجاهزية بالواتساب", "WhatsApp: order ready")}
-                  </button>
-                  <button
-                    type="button"
-                    className={SECONDARY}
-                    onClick={() => openWhatsApp("reminder")}
-                  >
-                    <MessageCircle className="size-4 text-[#16a34a]" />
-                    {tx("تذكير بالاستلام", "Pickup reminder")}
-                  </button>
+                      : channel === "auto"
+                        ? tx("إرسال رسالة الجاهزية", "Send the ready message")
+                        : tx("رسالة الجاهزية بالواتساب", "WhatsApp: order ready")
+                  )}
+                  {messageButton("reminder", tx("تذكير بالاستلام", "Pickup reminder"))}
                 </>
               ) : null}
               <button

@@ -200,4 +200,18 @@ describe("custom message texts", () => {
     expect(overview).toMatchObject({ connected: false, allowed: true })
     expect(overview.items).toHaveLength(CUSTOMIZABLE_MESSAGES.length)
   })
+
+  it("lists the laundry and repair messages only while their add-on is on", async () => {
+    const on = new Set<string>(["repair"])
+    service.pluginEnabled = async (_organizationId, plugin) => on.has(plugin)
+    const groups = async () =>
+      new Set((await service.list(organizationId)).items.map((item) => item.group))
+
+    expect(await groups()).toEqual(new Set(["invoices", "booking", "repair"]))
+    on.add("laundry")
+    on.delete("repair")
+    expect(await groups()).toEqual(new Set(["invoices", "booking", "laundry"]))
+    on.clear()
+    expect(await groups()).toEqual(new Set(["invoices", "booking"]))
+  })
 })

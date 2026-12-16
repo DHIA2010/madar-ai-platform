@@ -13,6 +13,9 @@ export interface LaundrySettings {
   deliveryFee: number
   unclaimedDays: number
   autoReadyMessage: boolean
+  // "auto": sent on their own, only from the business's own WhatsApp number; "whatsapp": the
+  // staff open WhatsApp and send from whichever number they use there.
+  messageChannel: "auto" | "whatsapp"
 }
 
 export interface LaundryCatalog {
@@ -257,6 +260,11 @@ export const laundryService = {
     client.patch<Record<string, unknown>, LaundryOrder>(path("orders", id), patch),
   markNotified: (id: string, kind: "ready" | "reminder") =>
     client.post<{ kind: string }, LaundryOrder>(path("orders", id, "notified"), { kind }),
+  send: (id: string, kind: "ready" | "reminder") =>
+    client.post<{ kind: string }, { result: string; order: LaundryOrder }>(
+      path("orders", id, "send"),
+      { kind }
+    ),
   sendReminder: (id: string) =>
     client.post<undefined, { result: string; order: LaundryOrder }>(
       path("orders", id, "reminder"),

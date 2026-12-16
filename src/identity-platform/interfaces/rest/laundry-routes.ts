@@ -215,6 +215,12 @@ export async function handleLaundryRoute(input: {
       const { kind } = laundryNotifiedSchema.parse(await body())
       return send(200, await service.markNotified(org, id, kind, who))
     }
+    // Sends the ready message or a reminder on its own, from the business's own number only.
+    if (rest === "/send" && method === "POST") {
+      requireManage()
+      const { kind } = laundryNotifiedSchema.parse(await body())
+      return send(200, await service.sendMessage(org, id, kind, who))
+    }
     if (rest === "/reminder" && method === "POST") {
       requireManage()
       return send(200, await service.sendReminder(org, id, who))

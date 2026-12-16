@@ -543,4 +543,20 @@ describe("laundry", () => {
     expect(afterService.services.some((service: any) => service.id === washIron.id)).toBe(false)
     expect(afterService.prices[`${thobe.id}:${washIron.id}`]).toBeUndefined()
   })
+
+  it("lets the business choose how the customer messages go out", async () => {
+    const { token } = await signIn("laundry-channel@example.com", "Laundry Channel")
+    // No WhatsApp number of its own: the staff send the messages from WhatsApp.
+    expect((await call(token, "GET", "/v1/laundry/settings")).body.messageChannel).toBe("whatsapp")
+    const chosen = (await call(token, "PUT", "/v1/laundry/settings", { messageChannel: "auto" }))
+      .body
+    expect(chosen.messageChannel).toBe("auto")
+    // Saving another setting keeps the chosen method.
+    expect(
+      (await call(token, "PUT", "/v1/laundry/settings", { unclaimedDays: 5 })).body.messageChannel
+    ).toBe("auto")
+    expect(
+      (await call(token, "PUT", "/v1/laundry/settings", { messageChannel: "sms" })).status
+    ).toBe(400)
+  })
 })

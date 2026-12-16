@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils"
 
 import { laundryService, type LaundrySettings } from "../services/laundry.service"
 import {
+  CHIP,
   errorText,
   FIELD,
   LABEL,
@@ -102,14 +103,57 @@ export function LaundrySettingsPage() {
               "As you show them. The invoice breaks VAT out."
             )
           )}
-          {toggle(
-            "autoReadyMessage",
-            tx("أرسل رسالة الجاهزية تلقائيًا", "Send the ready message automatically"),
-            tx(
-              "عند تحويل الطلب إلى «جاهز» تصل العميل رسالة واتساب (بعد موافقة ميتا على القالب). وإلا تُرسل بضغطة من صفحة الطلب.",
-              "When an order turns Ready the customer gets a WhatsApp message (once Meta approves the template). Otherwise send it with a tap."
-            )
-          )}
+          <div className="flex flex-col gap-2">
+            <span className={LABEL}>
+              {tx("إرسال رسائل العميل", "Sending the customer messages")}
+            </span>
+            <div className="flex flex-wrap gap-2">
+              {(
+                [
+                  [
+                    "whatsapp",
+                    tx("من واتساب (أختار الرقم بنفسي)", "From WhatsApp (I pick the number)"),
+                  ],
+                  ["auto", tx("تلقائي من رقمي التجاري", "Automatic from my business number")],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  disabled={!canManage}
+                  className={CHIP(settings.messageChannel === value)}
+                  onClick={() =>
+                    setSettings((current) =>
+                      current ? { ...current, messageChannel: value } : current
+                    )
+                  }
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <span className={cn("text-[11.5px]", MUTED)}>
+              {settings.messageChannel === "auto"
+                ? tx(
+                    "تُرسل من رقمك التجاري المربوط في تطبيق «مراسلة واتساب» فقط، ولا تُرسل أبدًا من رقم مدار. تحتاج موافقة ميتا على نص كل رسالة على رقمك.",
+                    "Sent only from your own number connected in the WhatsApp Messaging app, never from Madar's. Each text needs Meta's approval on your number."
+                  )
+                : tx(
+                    "أزرار «واتساب» في صفحة الطلب تفتح واتساب ويب والرسالة جاهزة، وترسلها من الرقم الذي تختاره.",
+                    "The WhatsApp buttons on the order open WhatsApp Web with the message ready; send it from the number you choose."
+                  )}
+            </span>
+          </div>
+          {settings.messageChannel === "auto"
+            ? toggle(
+                "autoReadyMessage",
+                tx("أرسل رسالة الجاهزية تلقائيًا", "Send the ready message on its own"),
+                tx(
+                  "عند تحويل الطلب إلى «جاهز». وإلا تُرسل بضغطة من صفحة الطلب.",
+                  "When an order turns Ready. Otherwise send it with a tap from the order page."
+                )
+              )
+            : null}
           {canManage ? (
             <button
               type="button"

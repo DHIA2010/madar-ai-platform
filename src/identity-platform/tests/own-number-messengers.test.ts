@@ -1,11 +1,14 @@
 // @vitest-environment node
 /* eslint-disable @typescript-eslint/no-explicit-any -- light fakes of the WhatsApp services */
 //
-// The repair customer messages sent on their own (repair/messenger.ts) only ever leave from the
-// business's own WhatsApp number -- never from Madar's.
+// The repair and laundry customer messages sent on their own (repair/messenger.ts,
+// laundry/messenger.ts) only ever leave from the business's own WhatsApp number -- never from
+// Madar's.
 
 import { describe, expect, it, vi } from "vitest"
 
+import { LaundryMessenger } from "../laundry/messenger"
+import type { LaundryOrderDetail } from "../laundry/service"
 import { RepairMessenger } from "../repair/messenger"
 import type { RepairTicketDetail } from "../repair/service"
 import type { WhatsAppSendingContext } from "../whatsapp/platform-config"
@@ -30,7 +33,20 @@ const ticket = {
   readyAt: null,
 } as unknown as RepairTicketDetail
 
-function messenger(options: { own: WhatsAppSendingContext | null; approved: boolean }) {
+const order = {
+  id: "order-1",
+  orderNumber: "LND-00001",
+  customerName: "خالد",
+  customerPhone: "0551230009",
+  pieces: 3,
+  due: 0,
+  readyAt: null,
+} as unknown as LaundryOrderDetail
+
+function messenger(
+  options: { own: WhatsAppSendingContext | null; approved: boolean },
+  Kind: typeof RepairMessenger | typeof LaundryMessenger = RepairMessenger
+) {
   const logged: unknown[][] = []
   const db = {
     query: vi.fn(async (sql: string, params: unknown[] = []) => {
@@ -47,7 +63,7 @@ function messenger(options: { own: WhatsAppSendingContext | null; approved: bool
   const plan = { plan: vi.fn(async () => ({ autoSend: true })) }
   const submit = vi.fn(async () => undefined)
   const send = vi.fn<(...args: unknown[]) => Promise<string>>(async () => "wamid.1")
-  const instance = new RepairMessenger(
+  const instance = new Kind(
     db as any,
     templates as any,
     connections as any,
@@ -59,10 +75,10 @@ function messenger(options: { own: WhatsAppSendingContext | null; approved: bool
   return { instance, submit, send, logged }
 }
 
-describe("repair messenger", () => {
+describe("repair and laundry messengers", () => {
   it("sends from the business's own number once the text is approved there", async () => {
     const { instance, send } = messenger({ own: OWN, approved: true })
-    expect(await instance.send("org-1", "received", ticket)).toBe("sent")
+    expect(await (instance as RepairMessenger).send("org-1", "received", ticket)).toBe("sent")
     expect(send).toHaveBeenCalledTimes(1)
     expect(send.mock.calls[0]?.[0]).toBe(OWN.auth)
     expect(send.mock.calls[0]?.[1]).toBe("own-phone-id")
@@ -71,7 +87,7 @@ describe("repair messenger", () => {
 
   it("sends nothing without the business's own number", async () => {
     const { instance, send, logged } = messenger({ own: null, approved: true })
-    expect(await instance.send("org-1", "ready", ticket)).toBe("no_own_number")
+    expect(await (instance as RepairMessenger).send("org-1", "ready", ticket)).toBe("no_own_number")
     expect(send).not.toHaveBeenCalled()
     expect(logged).toEqual([])
     expect(await instance.hasOwnNumber("org-1")).toBe(false)
@@ -79,8 +95,29 @@ describe("repair messenger", () => {
 
   it("asks Meta for the text on the business's number and sends nothing meanwhile", async () => {
     const { instance, send, submit } = messenger({ own: OWN, approved: false })
-    expect(await instance.send("org-1", "approval", ticket)).toBe("not_approved")
+    expect(await (instance as RepairMessenger).send("org-1", "approval", ticket)).toBe(
+      "not_approved"
+    )
     expect(send).not.toHaveBeenCalled()
     expect(submit).toHaveBeenCalledTimes(1)
+  })
+
+  it("sends laundry messages from the business's own number only", async () => {
+    const approved = messenger({ own: OWN, approved: true }, LaundryMessenger)
+    expect(await (approved.instance as LaundryMessenger).send("org-1", "ready", order)).toBe("sent")
+    expect(approved.send.mock.calls[0]?.[1]).toBe("own-phone-id")
+
+    const none = messenger({ own: null, approved: true }, LaundryMessenger)
+    expect(await (none.instance as LaundryMessenger).send("org-1", "reminder", order)).toBe(
+      "no_own_number"
+    )
+    expect(none.send).not.toHaveBeenCalled()
+
+    const pending = messenger({ own: OWN, approved: false }, LaundryMessenger)
+    expect(await (pending.instance as LaundryMessenger).send("org-1", "ready", order)).toBe(
+      "not_approved"
+    )
+    expect(pending.send).not.toHaveBeenCalled()
+    expect(pending.submit).toHaveBeenCalledTimes(1)
   })
 })
