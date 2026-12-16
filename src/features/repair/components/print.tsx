@@ -6,15 +6,18 @@ import { createPortal } from "react-dom"
 
 import { printThermalReceipt } from "@/lib/print-thermal-receipt"
 
+import { LabelBarcode, readLabelPaper } from "@/features/products"
 import { useWorkspace } from "@/features/workspace"
 
 import type { RepairTicket } from "../services/repair.service"
 import { deviceTitle, entryLabel, FAULT_LABEL, useTx } from "./shell"
 
 const PRINT_ID = "repair-print"
+const LABEL_ID = "repair-label-print"
 
-// Prints a ticket's customer receipt or the label stuck on the device, on the receipt printer
-// (72mm). Render `node` once on the screen.
+// Prints a ticket's customer receipt on the receipt printer (72mm), or the sticker that goes on
+// the device on the label printer -- the same paper size and margins as the product labels
+// (Products → طباعة الملصقات), with the ticket number as a barcode to scan. Render `node` once.
 export function useRepairPrinter(terms: string | null) {
   const { tx, ar, dateTime } = useTx()
   const { currentOrganization } = useWorkspace()
@@ -23,6 +26,15 @@ export function useRepairPrinter(terms: string | null) {
 
   useEffect(() => {
     if (!job) return
+    if (job.kind === "label") {
+      // The receipt's 72 mm page size would otherwise still apply.
+      document.getElementById("thermal-receipt-page-size")?.remove()
+      const timer = window.setTimeout(() => {
+        window.print()
+        setJob(null)
+      }, 250)
+      return () => window.clearTimeout(timer)
+    }
     let active = true
     void QRCode.toDataURL(job.ticket.ticketNumber, { margin: 0, width: 160 })
       .catch(() => null)
@@ -133,30 +145,7 @@ export function useRepairPrinter(terms: string | null) {
                   <span>{tx("توقيع العميل", "Customer signature")}: ________</span>
                 </div>
               </div>
-            ) : (
-              <div className="w-full p-2 text-[12px] text-black">
-                <div className="flex items-center justify-between">
-                  <span className="text-[18px] font-black">{ticket.ticketNumber}</span>
-                  {qr ? (
-                    // eslint-disable-next-line @next/next/no-img-element -- the ticket number as a QR
-                    <img src={qr} alt="" className="size-14" />
-                  ) : null}
-                </div>
-                <p className="font-bold">{deviceTitle(ticket, ar)}</p>
-                <p>
-                  {ticket.customerName ?? ""} {ticket.customerPhone ?? ""}
-                </p>
-                <p className="line-clamp-2">{ticket.issue}</p>
-                {ticket.passcode ? (
-                  <p>
-                    {tx("الرمز", "Code")}: <span dir="ltr">{ticket.passcode}</span>
-                  </p>
-                ) : null}
-                <p>
-                  {tx("جاهز", "Ready")}: {dateTime(ticket.promisedAt)}
-                </p>
-              </div>
-            )}
+            ) : null}
           </div>,
           document.body
         )}
@@ -169,8 +158,97 @@ export function useRepairPrinter(terms: string | null) {
       </>
     ) : null
 
+  const label =
+    ticket && job?.kind === "label" && typeof document !== "undefined" ? (
+      <DeviceLabel ticket={ticket} />
+    ) : null
+
   return {
     print: (target: RepairTicket, kind: "receipt" | "label") => setJob({ ticket: target, kind }),
-    node,
+    node: (
+      <>
+        {job?.kind === "label" ? null : node}
+        {label}
+      </>
+    ),
   }
+}
+
+// The sticker on the device: the ticket number (big, and as a barcode to scan), the device and
+// its owner, the screen code when given, and the ready date -- sized like the product labels.
+function DeviceLabel({ ticket }: { ticket: RepairTicket }) {
+  const { ar } = useTx()
+  const paper = readLabelPaper()
+  const scale = Math.min(paper.height / 25, 1.45) * paper.textSize
+  const pt = (value: number) => `${(value * scale).toFixed(2)}pt`
+  const pad = paper.padding
+  const line = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } as const
+  const ready = ticket.promisedAt
+    ? new Intl.DateTimeFormat(ar ? "ar-SA-u-ca-gregory-nu-latn" : "en-GB", {
+        day: "numeric",
+        month: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      }).format(new Date(ticket.promisedAt))
+    : null
+  return createPortal(
+    <div id={LABEL_ID} dir="rtl">
+      <div
+        style={{
+          width: `${paper.width}mm`,
+          height: `${paper.height}mm`,
+          padding: `${pad.top}mm ${pad.right}mm ${pad.bottom}mm ${pad.left}mm`,
+          boxSizing: "border-box",
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "center",
+          gap: `${0.35 * scale}mm`,
+          overflow: "hidden",
+          background: "#fff",
+          color: "#000",
+          lineHeight: 1.2,
+          textAlign: "center",
+        }}
+      >
+        <div dir="ltr" style={{ fontSize: pt(10), fontWeight: 900, letterSpacing: "0.02em" }}>
+          {ticket.ticketNumber}
+        </div>
+        <LabelBarcode
+          code={ticket.ticketNumber}
+          heightMm={5 * Math.min(paper.height / 25, 1.45)}
+          preferredWidthMm={Math.min(paper.width * 0.7, paper.width - pad.left - pad.right)}
+          maxWidthMm={paper.width - 2}
+        />
+        <div style={{ ...line, fontSize: pt(6.5), fontWeight: 700 }}>
+          {[deviceTitle(ticket, ar), ticket.customerName].filter(Boolean).join(" · ")}
+        </div>
+        <div style={{ ...line, fontSize: pt(6) }}>
+          {ticket.customerPhone ? <span dir="ltr">{ticket.customerPhone}</span> : null}
+          {ticket.passcode ? (
+            <>
+              {ticket.customerPhone ? " · " : ""}
+              {ar ? "الرمز" : "Code"}: <span dir="ltr">{ticket.passcode}</span>
+            </>
+          ) : null}
+          {ready ? (
+            <>
+              {ticket.customerPhone || ticket.passcode ? " · " : ""}
+              {ar ? "جاهز" : "Ready"} {ready}
+            </>
+          ) : null}
+        </div>
+      </div>
+      <style>{`
+        #${LABEL_ID} { display: none; }
+        @media print {
+          @page { size: ${paper.width}mm ${paper.height}mm; margin: 0; }
+          html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
+          body > *:not(#${LABEL_ID}) { display: none !important; }
+          #${LABEL_ID} { display: block !important; }
+          #${LABEL_ID} * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        }
+      `}</style>
+    </div>,
+    document.body
+  )
 }

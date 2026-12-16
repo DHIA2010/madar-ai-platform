@@ -62,6 +62,18 @@ export class RepairMessenger implements RepairMessengerPort {
     return Boolean(await this.merchantConnections?.sendingContext(organizationId).catch(() => null))
   }
 
+  // Whether sending on its own can work: subscribed to the WhatsApp messaging app, and its own
+  // number connected -- for the settings page to say what is missing.
+  async status(organizationId: string): Promise<{ subscribed: boolean; ownNumber: boolean }> {
+    const [plan, ownNumber] = await Promise.all([
+      this.messaging
+        ? this.messaging.plan(organizationId).catch(() => null)
+        : Promise.resolve({ autoSend: true }),
+      this.hasOwnNumber(organizationId),
+    ])
+    return { subscribed: plan?.autoSend === true, ownNumber }
+  }
+
   // The business's own number, when Madar's wording is approved on it (else asks Meta for it).
   private async sender(
     own: WhatsAppSendingContext,

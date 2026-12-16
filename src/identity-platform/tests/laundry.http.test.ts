@@ -547,7 +547,9 @@ describe("laundry", () => {
   it("lets the business choose how the customer messages go out", async () => {
     const { token } = await signIn("laundry-channel@example.com", "Laundry Channel")
     // No WhatsApp number of its own: the staff send the messages from WhatsApp.
-    expect((await call(token, "GET", "/v1/laundry/settings")).body.messageChannel).toBe("whatsapp")
+    const initial = (await call(token, "GET", "/v1/laundry/settings")).body
+    expect(initial.messageChannel).toBe("whatsapp")
+    expect(initial.autoSend).toEqual({ subscribed: false, ownNumber: false })
     const chosen = (await call(token, "PUT", "/v1/laundry/settings", { messageChannel: "auto" }))
       .body
     expect(chosen.messageChannel).toBe("auto")

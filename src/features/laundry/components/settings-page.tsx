@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils"
 
 import { laundryService, type LaundrySettings } from "../services/laundry.service"
 import {
+  AutoSendNotice,
   CHIP,
   errorText,
   FIELD,
@@ -143,6 +144,19 @@ export function LaundrySettingsPage() {
                     "The WhatsApp buttons on the order open WhatsApp Web with the message ready; send it from the number you choose."
                   )}
             </span>
+            {settings.messageChannel === "auto" ? (
+              <AutoSendNotice
+                status={settings.autoSend}
+                onUseWhatsApp={
+                  canManage
+                    ? () =>
+                        setSettings((current) =>
+                          current ? { ...current, messageChannel: "whatsapp" } : current
+                        )
+                    : undefined
+                }
+              />
+            ) : null}
           </div>
           {settings.messageChannel === "auto"
             ? toggle(

@@ -22,6 +22,7 @@ import {
   PANEL,
   PRIMARY,
   RepairPage,
+  showAutoSendProblem,
   STAGES,
   StatusBadge,
   useRepairAccess,
@@ -92,6 +93,7 @@ export function RepairBoardPage() {
                 "Ready. Message the customer from the ticket page."
               )
         )
+        showAutoSendProblem(updated.messageSent, tx)
       }
       setReload((key) => key + 1)
     } catch (error) {

@@ -35,6 +35,7 @@ export const repairSettingsSchema = z
     accessories: entries,
     brands: entries,
     messageChannel: z.enum(MESSAGE_CHANNELS),
+    savedParts: z.array(z.object({ name: listEntry, price: amount })).max(500),
   })
   .partial()
 

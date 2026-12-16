@@ -36,6 +36,7 @@ import {
   PANEL,
   PRIMARY,
   SECONDARY,
+  showAutoSendProblem,
   StatusBadge,
   useLaundryAccess,
   useTx,
@@ -157,27 +158,7 @@ export function LaundryOrderPage() {
       if (result === "sent") toast.success(tx("أُرسلت الرسالة.", "Message sent."))
       else if (result === "no_phone")
         toast.error(tx("لا يوجد جوال للعميل.", "The customer has no mobile."))
-      else if (result === "not_subscribed")
-        toast.info(
-          tx(
-            "الإرسال التلقائي ضمن تطبيق «مراسلة واتساب». اختر «من واتساب» في إعدادات المغسلة.",
-            "Automatic sending is in the WhatsApp Messaging app. Choose From WhatsApp in the laundry settings."
-          )
-        )
-      else if (result === "no_own_number")
-        toast.info(
-          tx(
-            "الإرسال التلقائي من رقمك التجاري فقط، ورقمك غير مربوط. اربطه من «مراسلة واتساب» أو اختر «من واتساب» في إعدادات المغسلة.",
-            "Automatic sending is only from your own number, which isn't connected. Connect it in WhatsApp Messaging, or choose From WhatsApp in the laundry settings."
-          )
-        )
-      else if (result === "not_approved")
-        toast.info(
-          tx(
-            "نص هذه الرسالة بانتظار موافقة ميتا على رقمك، ولم تُرسل.",
-            "This message's text is waiting for Meta's approval on your number, so it wasn't sent."
-          )
-        )
+      else if (showAutoSendProblem(result, tx)) return
       else toast.error(tx("تعذر الإرسال.", "Couldn't send it."))
     } catch (error) {
       toast.error(errorText(error, ar))
@@ -518,6 +499,7 @@ export function LaundryOrderPage() {
                         )
                       )
                     }
+                    showAutoSendProblem(updated?.messageSent, tx)
                   }}
                 >
                   {tx("جاهز للاستلام", "Mark ready")}

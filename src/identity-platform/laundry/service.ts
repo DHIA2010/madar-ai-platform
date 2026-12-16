@@ -219,6 +219,8 @@ export interface LaundryMessengerPort {
   ): Promise<LaundryMessageResult>
   // Whether the business has its own WhatsApp number connected (the messaging app).
   hasOwnNumber(organizationId: string): Promise<boolean>
+  // Subscribed to the WhatsApp messaging app, and its own number connected.
+  status(organizationId: string): Promise<{ subscribed: boolean; ownNumber: boolean }>
 }
 
 // What sending a message on its own came to. Only ever from the business's own number:
@@ -272,6 +274,13 @@ export class LaundryService {
       autoReadyMessage: row ? row.auto_ready_message !== false : true,
       messageChannel,
     }
+  }
+
+  // What sending the customer messages on their own needs (for the settings page).
+  async messagingStatus(organizationId: string) {
+    return this.messenger
+      ? this.messenger.status(organizationId).catch(() => ({ subscribed: false, ownNumber: false }))
+      : { subscribed: false, ownNumber: false }
   }
 
   async updateSettings(organizationId: string, patch: Partial<LaundrySettings>) {

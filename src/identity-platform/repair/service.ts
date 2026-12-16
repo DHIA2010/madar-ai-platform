@@ -39,40 +39,11 @@ const OPEN_STATUSES: RepairStatus[] = [
 // their own actions).
 export type RepairManualStatus = "received" | "diagnosing" | "repairing" | "ready"
 
-// The built-in lists. Each business edits its own (repair settings); an entry is a built-in code
-// (shown in the person's language) or the business's own name for it.
-export const DEVICE_TYPES = ["phone", "tablet", "laptop", "computer", "watch", "console", "other"]
+// Each business keeps its own lists (repair settings), starting empty. An entry is the business's
+// own name, or one of the built-in codes the first businesses started with (phone, screen,
+// charger ...; migration 215), shown in the person's language.
 export type DeviceType = string
-
-export const FAULT_TYPES = [
-  "screen",
-  "battery",
-  "charging",
-  "software",
-  "water",
-  "camera",
-  "audio",
-  "buttons",
-  "motherboard",
-  "other",
-]
 export type FaultType = string
-
-export const ACCESSORIES = ["charger", "cable", "case", "sim", "memory_card", "stylus", "box"]
-
-export const BRANDS = [
-  "Apple",
-  "Samsung",
-  "Huawei",
-  "Xiaomi",
-  "Oppo",
-  "Honor",
-  "Lenovo",
-  "HP",
-  "Dell",
-  "Asus",
-  "Sony",
-]
 
 export const APPROVAL_CHANNELS = ["whatsapp", "phone", "in_person"] as const
 export type ApprovalChannel = (typeof APPROVAL_CHANNELS)[number]
@@ -106,6 +77,25 @@ export interface RepairSettings {
   accessories: string[]
   brands: string[]
   messageChannel: RepairMessageChannel
+  // The business's own parts and jobs with their price (VAT included), to pick on a ticket.
+  savedParts: RepairSavedPart[]
+}
+
+export interface RepairSavedPart {
+  name: string
+  price: number
+}
+
+// Trimmed, priced, one per name (the last price given wins), in the order given.
+const uniqueParts = (parts: RepairSavedPart[]): RepairSavedPart[] => {
+  const byName = new Map<string, RepairSavedPart>()
+  for (const part of parts) {
+    const name = part.name.trim()
+    if (!name) continue
+    byName.delete(name.toLowerCase())
+    byName.set(name.toLowerCase(), { name, price: money(part.price) })
+  }
+  return [...byName.values()]
 }
 
 // Trimmed, without blanks or repeats, in the order given.
@@ -113,10 +103,10 @@ const uniqueEntries = (entries: string[]) => [
   ...new Set(entries.map((entry) => entry.trim()).filter(Boolean)),
 ]
 
-// A stored list, or the built-in one when the business never changed it.
-const list = (value: unknown, fallback: string[]): string[] => {
+// A stored list; empty until the business adds to it.
+const list = (value: unknown): string[] => {
   const parsed = json<unknown>(value, null)
-  return Array.isArray(parsed) ? parsed.map(String) : [...fallback]
+  return Array.isArray(parsed) ? parsed.map(String) : []
 }
 
 export interface RepairPaymentSplit {
@@ -224,6 +214,8 @@ export interface RepairMessengerPort {
   ): Promise<RepairMessageResult>
   // Whether the business has its own WhatsApp number connected (the messaging app).
   hasOwnNumber(organizationId: string): Promise<boolean>
+  // Subscribed to the WhatsApp messaging app, and its own number connected.
+  status(organizationId: string): Promise<{ subscribed: boolean; ownNumber: boolean }>
 }
 
 // What sending a message on its own came to. Only ever from the business's own number:
@@ -300,11 +292,17 @@ export class RepairService {
       unclaimedDays: row ? Number(row.unclaimed_days) : 14,
       autoMessages: row ? row.auto_messages !== false : true,
       receiptTerms: row ? text(row.receipt_terms) : null,
-      deviceTypes: list(row?.device_types, DEVICE_TYPES),
-      faultTypes: list(row?.fault_types, FAULT_TYPES),
-      accessories: list(row?.accessories, ACCESSORIES),
-      brands: list(row?.brands, BRANDS),
+      deviceTypes: list(row?.device_types),
+      faultTypes: list(row?.fault_types),
+      accessories: list(row?.accessories),
+      brands: list(row?.brands),
       messageChannel,
+      savedParts: (() => {
+        const parsed = json<unknown>(row?.saved_parts, null)
+        return Array.isArray(parsed)
+          ? parsed.map((part: Row) => ({ name: String(part.name), price: money(part.price) }))
+          : []
+      })(),
     }
   }
 
@@ -320,12 +318,14 @@ export class RepairService {
       `INSERT INTO repair_settings
          (organization_id, prices_include_tax, turnaround_days, warranty_days, unclaimed_days,
           auto_messages, receipt_terms, device_types, fault_types, accessories, brands,
-          message_channel, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10::jsonb, $11::jsonb, $12, now())
+          message_channel, saved_parts, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10::jsonb, $11::jsonb, $12,
+               $13::jsonb, now())
        ON CONFLICT (organization_id) DO UPDATE SET
          prices_include_tax = $2, turnaround_days = $3, warranty_days = $4, unclaimed_days = $5,
          auto_messages = $6, receipt_terms = $7, device_types = $8::jsonb, fault_types = $9::jsonb,
-         accessories = $10::jsonb, brands = $11::jsonb, message_channel = $12, updated_at = now()`,
+         accessories = $10::jsonb, brands = $11::jsonb, message_channel = $12,
+         saved_parts = $13::jsonb, updated_at = now()`,
       [
         organizationId,
         next.pricesIncludeTax,
@@ -339,9 +339,17 @@ export class RepairService {
         JSON.stringify(uniqueEntries(next.accessories)),
         JSON.stringify(uniqueEntries(next.brands)),
         channel,
+        JSON.stringify(uniqueParts(next.savedParts)),
       ]
     )
     return this.getSettings(organizationId)
+  }
+
+  // What sending the customer messages on their own needs (for the settings page).
+  async messagingStatus(organizationId: string) {
+    return this.messenger
+      ? this.messenger.status(organizationId).catch(() => ({ subscribed: false, ownNumber: false }))
+      : { subscribed: false, ownNumber: false }
   }
 
   async listStaff(organizationId: string, workspaceId: string | null) {
@@ -355,14 +363,13 @@ export class RepairService {
     search: string
   ): Promise<Array<{ id: string; name: string; phone: string | null }>> {
     const term = search.trim()
-    if (!term) return []
     const numbers = term.replace(/\D/g, "").replace(/^0+/, "")
     const rows = await this.db.query<Row>(
       `SELECT id, name, phone FROM customers
         WHERE organization_id = $1 AND deleted_at IS NULL
           AND (name ILIKE $2 OR ($3 <> '' AND phone ILIKE $4))
         ORDER BY name
-        LIMIT 8`,
+        LIMIT 30`,
       [organizationId, `%${term}%`, numbers.length >= 2 ? numbers : "", `%${numbers}%`]
     )
     return rows.rows.map((row) => ({

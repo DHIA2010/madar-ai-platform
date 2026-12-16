@@ -33,6 +33,15 @@ export interface RepairSettings {
   accessories: string[]
   brands: string[]
   messageChannel: RepairMessageChannel
+  // The business's own parts and jobs with their price (VAT included), to pick on a ticket.
+  savedParts: RepairSavedPart[]
+  // Read only: what sending on its own needs -- the WhatsApp messaging app and its own number.
+  autoSend?: { subscribed: boolean; ownNumber: boolean }
+}
+
+export interface RepairSavedPart {
+  name: string
+  price: number
 }
 
 export interface RepairCustomer {

@@ -19,6 +19,7 @@ import {
   MUTED,
   PANEL,
   PRIMARY,
+  showAutoSendProblem,
   StatusBadge,
   useLaundryAccess,
   useTx,
@@ -94,6 +95,7 @@ export function LaundryBoardPage() {
                 "Ready. Message the customer from the order page."
               )
         )
+        showAutoSendProblem(updated.messageSent, tx)
       }
       setReload((key) => key + 1)
     } catch (error) {

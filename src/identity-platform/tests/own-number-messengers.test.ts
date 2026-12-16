@@ -120,4 +120,11 @@ describe("repair and laundry messengers", () => {
     expect(pending.send).not.toHaveBeenCalled()
     expect(pending.submit).toHaveBeenCalledTimes(1)
   })
+
+  it("says what automatic sending still needs", async () => {
+    const ready = messenger({ own: OWN, approved: true })
+    expect(await ready.instance.status("org-1")).toEqual({ subscribed: true, ownNumber: true })
+    const noNumber = messenger({ own: null, approved: true }, LaundryMessenger)
+    expect(await noNumber.instance.status("org-1")).toEqual({ subscribed: true, ownNumber: false })
+  })
 })

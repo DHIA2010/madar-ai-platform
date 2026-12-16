@@ -4,6 +4,7 @@ import { type ReactNode, useState } from "react"
 import Link from "next/link"
 import { useLocale } from "next-intl"
 import { Check, Loader2, Plus, Smartphone, X } from "lucide-react"
+import { toast } from "sonner"
 
 import { cn } from "@/lib/utils"
 import { ROUTES } from "@/constants/routes"
@@ -222,20 +223,6 @@ export function withEntry(
     ? { list: current, entry: existing }
     : { list: [...current, name.trim()], entry: name.trim() }
 }
-
-export const BRAND_SUGGESTIONS = [
-  "Apple",
-  "Samsung",
-  "Huawei",
-  "Xiaomi",
-  "Oppo",
-  "Honor",
-  "Lenovo",
-  "HP",
-  "Dell",
-  "Asus",
-  "Sony",
-]
 
 // "Apple iPhone 13", or the kind of device when nothing more is known.
 export function deviceTitle(
@@ -496,6 +483,108 @@ export function SwitchRow({
         disabled={disabled}
         aria-label={label}
       />
+    </div>
+  )
+}
+
+// What to tell the staff when a message could not go out on its own, with where to fix it. The
+// free way is always there: "From WhatsApp" opens WhatsApp Web on the number they choose.
+export function autoSendProblem(
+  result: string | undefined,
+  tx: (arabic: string, english: string) => string
+): { message: string; action: { label: string; href: string } } | null {
+  if (result === "not_subscribed") {
+    return {
+      message: tx(
+        "الإرسال التلقائي يحتاج تفعيل تطبيق «مراسلة واتساب» أولًا، ولم تُرسل الرسالة. الطريقة المجانية: اختر «من واتساب» في الإعدادات لترسلها من واتساب ويب.",
+        "Automatic sending needs the WhatsApp Messaging app switched on first, so the message wasn't sent. The free way: choose From WhatsApp in the settings to send it from WhatsApp Web."
+      ),
+      action: {
+        label: tx("فعّل «مراسلة واتساب»", "Get WhatsApp Messaging"),
+        href: ROUTES.marketplaceDetails("whatsapp"),
+      },
+    }
+  }
+  if (result === "no_own_number") {
+    return {
+      message: tx(
+        "الإرسال التلقائي من رقمك التجاري فقط، ورقمك غير مربوط، فلم تُرسل الرسالة. اربطه، أو اختر «من واتساب» المجاني في الإعدادات.",
+        "Automatic sending is only from your own number, which isn't connected, so the message wasn't sent. Connect it, or choose the free From WhatsApp in the settings."
+      ),
+      action: { label: tx("ربط رقمي", "Connect my number"), href: ROUTES.settingsWhatsApp },
+    }
+  }
+  if (result === "not_approved") {
+    return {
+      message: tx(
+        "نص هذه الرسالة بانتظار موافقة ميتا على رقمك، فلم تُرسل. أرسلها هذه المرة من واتساب.",
+        "This message's text is waiting for Meta's approval on your number, so it wasn't sent. Send it from WhatsApp this time."
+      ),
+      action: { label: tx("نصوص الرسائل", "Message texts"), href: ROUTES.settingsWhatsApp },
+    }
+  }
+  return null
+}
+
+// Shows that problem, with a button to where it is fixed. True when there was one.
+export function showAutoSendProblem(
+  result: string | undefined,
+  tx: (arabic: string, english: string) => string
+): boolean {
+  const problem = autoSendProblem(result, tx)
+  if (!problem) return false
+  toast.info(problem.message, {
+    duration: 12000,
+    action: {
+      label: problem.action.label,
+      onClick: () => window.location.assign(problem.action.href),
+    },
+  })
+  return true
+}
+
+// Settings → how the messages are sent: with "automatic" chosen, what it still needs.
+export function AutoSendNotice({
+  status,
+  onUseWhatsApp,
+}: {
+  status: { subscribed: boolean; ownNumber: boolean } | undefined
+  onUseWhatsApp?: () => void
+}) {
+  const { tx } = useTx()
+  if (!status || (status.subscribed && status.ownNumber)) return null
+  return (
+    <div className="flex flex-col gap-2 rounded-[12px] border border-[#fedf89] bg-[#fffaeb] p-3 text-[12.5px] leading-6 text-[#93370d]">
+      <p>
+        {!status.subscribed
+          ? tx(
+              "«تلقائي» يحتاج تفعيل تطبيق «مراسلة واتساب» أولًا، ولن تُرسل أي رسالة قبل تفعيله. الطريقة المجانية: «من واتساب»، وتُرسل من واتساب ويب بالرقم الذي تختاره.",
+              "Automatic needs the WhatsApp Messaging app switched on first; no message goes out until then. The free way: From WhatsApp, sent from WhatsApp Web on the number you choose."
+            )
+          : tx(
+              "«تلقائي» يرسل من رقمك التجاري فقط، ورقمك غير مربوط بعد. اربطه من إعدادات واتساب، أو استخدم «من واتساب» المجاني.",
+              "Automatic sends only from your own number, which isn't connected yet. Connect it in the WhatsApp settings, or use the free From WhatsApp."
+            )}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Link
+          href={status.subscribed ? ROUTES.settingsWhatsApp : ROUTES.marketplaceDetails("whatsapp")}
+          className="inline-flex h-9 items-center rounded-[10px] bg-[#b54708] px-3 text-[12.5px] font-bold text-white"
+        >
+          {status.subscribed
+            ? tx("ربط رقمي", "Connect my number")
+            : tx("فعّل «مراسلة واتساب»", "Get WhatsApp Messaging")}
+        </Link>
+        {onUseWhatsApp ? (
+          <button
+            type="button"
+            onClick={onUseWhatsApp}
+            className="inline-flex h-9 items-center rounded-[10px] border border-[#fec84b] bg-white px-3 text-[12.5px] font-bold text-[#93370d]"
+          >
+            {tx("استخدم «من واتساب» المجاني", "Use the free From WhatsApp")}
+          </button>
+        ) : null}
+      </div>
     </div>
   )
 }

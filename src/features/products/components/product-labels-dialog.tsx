@@ -81,6 +81,26 @@ function readSettings(): Partial<LabelSettings> {
   }
 }
 
+// The label paper this browser prints on (Products → طباعة الملصقات), for other labels that go on
+// the same roll -- e.g. the sticker on a device in for repair. An A4 sticker sheet counts as one
+// sheet label (70 × 37 mm).
+export function readLabelPaper(): {
+  width: number
+  height: number
+  padding: { top: number; right: number; bottom: number; left: number }
+  textSize: number
+} {
+  const saved = readSettings()
+  const size = SIZES[saved.size ?? "50x25"] ?? SIZES["50x25"]
+  const textSize = saved.textSize ?? 1
+  return {
+    width: size.width,
+    height: size.height,
+    padding: { ...DEFAULT_PADDING, ...saved.padding },
+    textSize: TEXT_SIZES.includes(textSize) ? textSize : 1,
+  }
+}
+
 function saveSettings(settings: LabelSettings) {
   try {
     window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
@@ -120,6 +140,16 @@ function moduleWidthMm(modules: number, preferredMm: number, maxMm: number) {
 
 // The barcode's preferred share of the label's width, so it sits narrower than the label.
 const BARCODE_WIDTH_SHARE = 0.7
+
+// The label barcode (whole printer dots, see moduleWidthMm), for other labels too.
+export function LabelBarcode(props: {
+  code: string
+  heightMm: number
+  preferredWidthMm: number
+  maxWidthMm: number
+}) {
+  return <Barcode {...props} />
+}
 
 function Barcode({
   code,

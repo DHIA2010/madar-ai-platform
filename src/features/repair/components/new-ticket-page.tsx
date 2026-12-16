@@ -2,7 +2,17 @@
 
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
-import { Check, Eye, EyeOff, Loader2, Search, Smartphone, UserPlus, Users } from "lucide-react"
+import {
+  Check,
+  ChevronDown,
+  Eye,
+  EyeOff,
+  Loader2,
+  Search,
+  Smartphone,
+  UserPlus,
+  Users,
+} from "lucide-react"
 import { toast } from "sonner"
 
 import { cn } from "@/lib/utils"
@@ -27,6 +37,7 @@ import {
   PRIMARY,
   RepairPage,
   SECONDARY,
+  showAutoSendProblem,
   SwitchRow,
   useRepairAccess,
   useTx,
@@ -59,6 +70,8 @@ export function RepairNewTicketPage() {
   const [search, setSearch] = useState("")
   const [results, setResults] = useState<RepairCustomer[]>([])
   const [searching, setSearching] = useState(false)
+  // The customer list is open (on a click in the box, or while typing).
+  const [listOpen, setListOpen] = useState(false)
   const [phone, setPhone] = useState("")
   const [name, setName] = useState("")
   const [deviceType, setDeviceType] = useState("")
@@ -109,25 +122,30 @@ export function RepairNewTicketPage() {
       .catch(() => undefined)
   }, [])
 
-  // Customers matching what is typed, a moment after typing stops.
+  // The customers while the list is open: all of them (first 30 by name) until something is
+  // typed, then those matching, a moment after typing stops.
   useEffect(() => {
+    if (!listOpen) return
     const term = search.trim()
-    if (!term) return
-    const timer = setTimeout(() => {
-      setSearching(true)
-      void repairService
-        .customers(term)
-        .then(setResults)
-        .catch(() => setResults([]))
-        .finally(() => setSearching(false))
-    }, 250)
+    const timer = setTimeout(
+      () => {
+        setSearching(true)
+        void repairService
+          .customers(term)
+          .then(setResults)
+          .catch(() => setResults([]))
+          .finally(() => setSearching(false))
+      },
+      term ? 250 : 0
+    )
     return () => clearTimeout(timer)
-  }, [search])
+  }, [search, listOpen])
 
   function pickCustomer(picked: RepairCustomer) {
     setCustomer(picked)
     setSearch("")
     setResults([])
+    setListOpen(false)
   }
 
   function startNewCustomer() {
@@ -169,10 +187,6 @@ export function RepairNewTicketPage() {
       return
     }
     const depositAmount = Number(deposit) || 0
-    if (!deviceType) {
-      toast.error(tx("اختر نوع الجهاز.", "Choose the type of device."))
-      return
-    }
     if (depositAmount > 0 && !customer && !phone.trim()) {
       toast.error(tx("العربون يحتاج جوال العميل.", "A deposit needs the customer's mobile."))
       return
@@ -188,7 +202,8 @@ export function RepairNewTicketPage() {
         customerId: customer?.id ?? null,
         customerName: customer ? null : name.trim() || null,
         customerPhone: customer ? null : phone.trim() || null,
-        deviceType,
+        // No type picked (the business has none yet): "other".
+        deviceType: deviceType || "other",
         brand: brand.trim() || null,
         model: model.trim() || null,
         serialNumber: serial.trim() || null,
@@ -212,6 +227,7 @@ export function RepairNewTicketPage() {
             )
           : tx(`استُلم الجهاز برقم ${ticket.ticketNumber}.`, `Received as ${ticket.ticketNumber}.`)
       )
+      showAutoSendProblem(ticket.messageSent, tx)
       // The ticket page prints the customer's receipt as it opens.
       router.push(`${ROUTES.repairTicket(ticket.id)}${printAfter ? "&print=1" : ""}`)
     } catch (error) {
@@ -304,17 +320,34 @@ export function RepairNewTicketPage() {
                     value={search}
                     onChange={(event) => {
                       setSearch(event.target.value)
-                      if (!event.target.value.trim()) setResults([])
+                      setListOpen(true)
                     }}
-                    placeholder={tx("ابحث بالاسم أو الجوال", "Search by name or mobile")}
-                    className={cn(FIELD, "ps-9")}
+                    onFocus={() => setListOpen(true)}
+                    onClick={() => setListOpen(true)}
+                    // Lets a click on the list land before it closes.
+                    onBlur={() => window.setTimeout(() => setListOpen(false), 150)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") setListOpen(false)
+                    }}
+                    placeholder={tx(
+                      "اختر عميلًا أو ابحث بالاسم أو الجوال",
+                      "Pick a customer or search by name or mobile"
+                    )}
+                    className={cn(FIELD, "ps-9 pe-9")}
                   />
-                  {search.trim() ? (
-                    <div className="absolute inset-x-0 top-full z-20 mt-1 overflow-hidden rounded-[12px] border border-[#e1e7f0] bg-white shadow-lg">
+                  <ChevronDown
+                    className={cn(
+                      "pointer-events-none absolute inset-y-0 end-3 my-auto size-4",
+                      MUTED
+                    )}
+                  />
+                  {listOpen ? (
+                    <div className="absolute inset-x-0 top-full z-20 mt-1 max-h-72 overflow-y-auto rounded-[12px] border border-[#e1e7f0] bg-white shadow-lg">
                       {results.map((entry) => (
                         <button
                           key={entry.id}
                           type="button"
+                          onMouseDown={(event) => event.preventDefault()}
                           onClick={() => pickCustomer(entry)}
                           className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-start hover:bg-[#f7f9fc]"
                         >
@@ -328,7 +361,9 @@ export function RepairNewTicketPage() {
                       ))}
                       {!searching && results.length === 0 ? (
                         <p className={cn("px-4 py-2.5 text-[12.5px]", MUTED)}>
-                          {tx("لا يوجد عميل بهذا الاسم أو الجوال.", "No customer matches.")}
+                          {search.trim()
+                            ? tx("لا يوجد عميل بهذا الاسم أو الجوال.", "No customer matches.")
+                            : tx("لا يوجد عملاء بعد.", "No customers yet.")}
                         </p>
                       ) : null}
                       {searching ? (

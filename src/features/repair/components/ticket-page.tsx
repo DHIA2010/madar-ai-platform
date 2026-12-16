@@ -30,15 +30,18 @@ import { ROUTES } from "@/constants/routes"
 
 import { AppDialog } from "@/components/app"
 
+import { taxRatesService } from "@/features/pos"
 import { productListService } from "@/features/products"
 
 import {
   type ApprovalChannel,
   type RepairMessageKind,
+  type RepairSavedPart,
   repairService,
   type RepairSettings,
   type RepairTicket,
 } from "../services/repair.service"
+import { PartPicker, type PartProduct, type PickedPart } from "./part-picker"
 import { useRepairPrinter } from "./print"
 import {
   CHIP,
@@ -59,12 +62,11 @@ import {
   PRIMARY,
   RepairPage,
   SECONDARY,
+  showAutoSendProblem,
   StatusBadge,
   useRepairAccess,
   useTx,
 } from "./shell"
-
-type PartProduct = { id: string; name: string; price: number; includesTax: boolean; stock: number }
 
 const EVENT_LABEL: Record<string, [string, string]> = {
   created: ["استُلم الجهاز", "Device received"],
@@ -115,8 +117,9 @@ export function RepairTicketPage() {
   const [fault, setFault] = useState("")
   const [labor, setLabor] = useState("")
   // The part form.
-  const [partProduct, setPartProduct] = useState("")
-  const [partName, setPartName] = useState("")
+  // The part form: what is typed in the search, what was picked, and its price (VAT included).
+  const [partText, setPartText] = useState("")
+  const [picked, setPicked] = useState<PickedPart | null>(null)
   const [partPrice, setPartPrice] = useState("")
   const [partQuantity, setPartQuantity] = useState("1")
   // Handing over and going back unrepaired.
@@ -162,21 +165,25 @@ export function RepairTicketPage() {
         setMethod((current) => current || items[0]?.code || "")
       })
       .catch(() => undefined)
-    void productListService
-      .listProducts()
-      .then((items) =>
+    // The products to use as parts, priced as the invoice will charge them: VAT included at the
+    // business's default rate (the same as the server's addPart).
+    void Promise.all([productListService.listProducts(), taxRatesService.list().catch(() => [])])
+      .then(([items, rates]) => {
+        const rate =
+          (rates.find((entry) => entry.isDefault && entry.isActive)?.ratePercent ?? 15) / 100
         setProducts(
           items
             .filter((item) => item.isNative && item.productType !== "variable")
             .map((item) => ({
               id: item.id,
               name: item.name,
-              price: item.sellingPrice,
-              includesTax: item.priceIncludesTax,
+              price: item.priceIncludesTax
+                ? item.sellingPrice
+                : Math.round(item.sellingPrice * (1 + rate) * 100) / 100,
               stock: item.availableStock,
             }))
         )
-      )
+      })
       .catch(() => undefined)
   }, [id, apply])
 
@@ -202,6 +209,7 @@ export function RepairTicketPage() {
       } else if (done) {
         toast.success(done)
       }
+      showAutoSendProblem(next.messageSent, tx)
       return next
     } catch (error) {
       toast.error(errorText(error, ar))
@@ -233,25 +241,63 @@ export function RepairTicketPage() {
   const canQuote =
     editable && ["received", "diagnosing", "repairing", "awaiting_approval"].includes(ticket.status)
 
+  // Picking from the list fills the name and the price (still editable).
+  function pickPart(next: PickedPart) {
+    setPicked(next)
+    if (next.kind === "product") {
+      setPartText(next.product.name)
+      setPartPrice(String(next.product.price))
+    } else if (next.kind === "saved") {
+      setPartText(next.part.name)
+      setPartPrice(String(next.part.price))
+    } else {
+      setPartText(next.name)
+      setPartPrice("")
+    }
+  }
+
+  // The business's saved parts, changed and stored in the repair settings.
+  async function saveParts(next: RepairSavedPart[]) {
+    try {
+      setSettings(await repairService.saveSettings({ savedParts: next }))
+    } catch (error) {
+      toast.error(errorText(error, ar))
+    }
+  }
+
   async function addPart() {
     if (!ticket) return
     const quantity = Number(partQuantity) || 0
-    if (quantity <= 0) return
-    const product = products.find((entry) => entry.id === partProduct)
+    const name = partText.trim()
+    if (quantity <= 0 || !name) return
+    const product = picked?.kind === "product" ? picked.product : null
+    const unitPrice = partPrice.trim() ? Number(partPrice) : null
     const result = await run("part", () =>
       repairService.addPart(ticket.id, {
         productId: product?.id ?? null,
-        name: product ? null : partName.trim() || null,
+        name: product ? null : name,
         quantity,
-        unitPrice: partPrice.trim() ? Number(partPrice) : null,
+        unitPrice,
       })
     )
-    if (result) {
-      setPartProduct("")
-      setPartName("")
-      setPartPrice("")
-      setPartQuantity("1")
+    if (!result) return
+    // A part typed by hand is kept for next time, with the price it was charged at.
+    if (!product && unitPrice !== null && settings) {
+      const known = settings.savedParts.find(
+        (entry) => entry.name.trim().toLowerCase() === name.toLowerCase()
+      )
+      if (!known || known.price !== unitPrice) {
+        await saveParts([
+          ...settings.savedParts.filter((entry) => entry !== known),
+          { name, price: unitPrice },
+        ])
+        if (!known) toast.success(tx(`حُفظت «${name}» في قطعك.`, `"${name}" saved to your parts.`))
+      }
     }
+    setPartText("")
+    setPicked(null)
+    setPartPrice("")
+    setPartQuantity("1")
   }
 
   // A message: sent on its own (the WhatsApp messaging app), or opened in the staff's WhatsApp.
@@ -262,29 +308,9 @@ export function RepairTicketPage() {
       const { result, ticket: next } = await repairService.send(ticket.id, kind)
       apply(next)
       if (result === "sent") toast.success(tx("أُرسلت الرسالة.", "Message sent."))
-      else if (result === "not_subscribed")
-        toast.info(
-          tx(
-            "الإرسال التلقائي ضمن تطبيق «مراسلة واتساب». افتح واتساب وأرسلها بنفسك.",
-            "Automatic sending is in the WhatsApp Messaging app. Open WhatsApp and send it yourself."
-          )
-        )
       else if (result === "no_phone")
         toast.error(tx("لا يوجد جوال للعميل.", "The customer has no mobile."))
-      else if (result === "no_own_number")
-        toast.info(
-          tx(
-            "الإرسال التلقائي من رقمك التجاري فقط، ورقمك غير مربوط. اربطه من «مراسلة واتساب» أو اختر «من واتساب» في إعدادات الصيانة.",
-            "Automatic sending is only from your own number, which isn't connected. Connect it in WhatsApp Messaging, or choose From WhatsApp in the repair settings."
-          )
-        )
-      else if (result === "not_approved")
-        toast.info(
-          tx(
-            "نص هذه الرسالة بانتظار موافقة ميتا على رقمك، ولم تُرسل. أرسلها هذه المرة من واتساب.",
-            "This message's text is waiting for Meta's approval on your number, so it wasn't sent. Send it from WhatsApp this time."
-          )
-        )
+      else if (showAutoSendProblem(result, tx)) return
       else
         toast.error(
           tx(
@@ -752,41 +778,25 @@ export function RepairTicketPage() {
             )}
             {editable ? (
               <div className="grid gap-2 rounded-[14px] bg-[#f7f9fc] p-3 sm:grid-cols-[minmax(0,1fr)_7rem_5rem_auto]">
-                <div className="min-w-0">
-                  <Choice
-                    value={partProduct}
-                    onChange={(next) => {
-                      setPartProduct(next)
-                      const product = products.find((entry) => entry.id === next)
-                      setPartPrice("")
-                      if (product) setPartName("")
-                    }}
-                    options={[
-                      { value: "", label: tx("قطعة تُكتب يدويًا", "Type a part by hand") },
-                      ...products.map((product) => ({
-                        value: product.id,
-                        label: product.name,
-                        hint: `${tx("المتوفر", "In stock")} ${product.stock}`,
-                      })),
-                    ]}
-                    placeholder={tx("اختر من منتجاتك", "Pick from your products")}
-                  />
-                  {!partProduct ? (
-                    <input
-                      value={partName}
-                      onChange={(event) => setPartName(event.target.value)}
-                      placeholder={tx("اسم القطعة", "Part name")}
-                      className={cn(FIELD, "mt-2")}
-                    />
-                  ) : null}
-                </div>
+                <PartPicker
+                  text={partText}
+                  onText={(next) => {
+                    setPartText(next)
+                    setPicked(null)
+                  }}
+                  products={products}
+                  savedParts={settings?.savedParts ?? []}
+                  onPick={pickPart}
+                  onForget={(part) =>
+                    void saveParts((settings?.savedParts ?? []).filter((entry) => entry !== part))
+                  }
+                />
                 <input
                   value={partPrice}
                   onChange={(event) => setPartPrice(event.target.value.replace(/[^\d.]/g, ""))}
                   inputMode="decimal"
-                  placeholder={
-                    partProduct ? tx("سعر المنتج", "Product price") : tx("السعر", "Price")
-                  }
+                  placeholder={tx("السعر", "Price")}
+                  aria-label={tx("السعر شامل الضريبة", "Price incl. VAT")}
                   className={FIELD}
                 />
                 <input
@@ -800,7 +810,9 @@ export function RepairTicketPage() {
                   type="button"
                   className={PRIMARY}
                   disabled={
-                    busy !== null || (!partProduct && (!partName.trim() || !partPrice.trim()))
+                    busy !== null ||
+                    !partText.trim() ||
+                    (picked?.kind !== "product" && !partPrice.trim())
                   }
                   onClick={() => void addPart()}
                 >

@@ -66,13 +66,18 @@ export async function handleRepairRoute(input: {
   const query = (key: string) => url.searchParams.get(key)
 
   if (path === "/settings") {
+    // With what sending the messages on their own needs, for the page to say what is missing.
     if (method === "GET") {
       requireView()
-      return send(200, await service.getSettings(org))
+      return send(200, {
+        ...(await service.getSettings(org)),
+        autoSend: await service.messagingStatus(org),
+      })
     }
     if (method === "PUT") {
       requireManage()
-      return send(200, await service.updateSettings(org, repairSettingsSchema.parse(await body())))
+      const saved = await service.updateSettings(org, repairSettingsSchema.parse(await body()))
+      return send(200, { ...saved, autoSend: await service.messagingStatus(org) })
     }
   }
 

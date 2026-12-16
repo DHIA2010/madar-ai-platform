@@ -408,20 +408,12 @@ describe("device repair", () => {
   it("keeps each business's own device, fault and accessory lists, with its own names", async () => {
     const { token } = await signIn("repair-lists@example.com", "Repair Lists")
     const initial = (await call(token, "GET", "/v1/repair/settings")).body
-    expect(initial.deviceTypes).toEqual([
-      "phone",
-      "tablet",
-      "laptop",
-      "computer",
-      "watch",
-      "console",
-      "other",
-    ])
-    expect(initial.faultTypes).toContain("screen")
-    expect(initial.accessories).toContain("charger")
-    expect(initial.brands).toContain("Samsung")
+    // A business new to the add-on starts with empty lists and builds its own.
+    expect(initial).toMatchObject({ deviceTypes: [], faultTypes: [], accessories: [], brands: [] })
     // No WhatsApp number of its own: the staff send the messages from WhatsApp.
     expect(initial.messageChannel).toBe("whatsapp")
+    // And the page can say what automatic sending still needs.
+    expect(initial.autoSend).toEqual({ subscribed: false, ownNumber: false })
 
     const chosen = (
       await call(token, "PUT", "/v1/repair/settings", {
@@ -437,6 +429,22 @@ describe("device repair", () => {
     expect(
       (await call(token, "PUT", "/v1/repair/settings", { messageChannel: "sms" })).status
     ).toBe(400)
+
+    // The business's saved parts: one per name, the last price wins.
+    expect(initial.savedParts).toEqual([])
+    const parts = (
+      await call(token, "PUT", "/v1/repair/settings", {
+        savedParts: [
+          { name: "شاشة iPhone 13", price: 400 },
+          { name: "بطارية S22", price: 160 },
+          { name: " شاشة iphone 13 ", price: 450 },
+        ],
+      })
+    ).body.savedParts
+    expect(parts).toEqual([
+      { name: "بطارية S22", price: 160 },
+      { name: "شاشة iphone 13", price: 450 },
+    ])
 
     const saved = (
       await call(token, "PUT", "/v1/repair/settings", {
@@ -480,6 +488,9 @@ describe("device repair", () => {
     const byPhone = (await call(token, "GET", "/v1/repair/customers?search=0551230030")).body.items
     expect(byPhone.map((entry: any) => entry.id)).toEqual([customer.id])
     expect((await call(token, "GET", "/v1/repair/customers?search=زياد")).body.items).toEqual([])
+    // Nothing typed: the customers to pick from.
+    const all = (await call(token, "GET", "/v1/repair/customers?search=")).body.items
+    expect(all.map((entry: any) => entry.id)).toContain(customer.id)
 
     const ticket = (
       await call(token, "POST", "/v1/repair/tickets", {
@@ -505,5 +516,30 @@ describe("device repair", () => {
     ).body
     const listed = (await call(token, "GET", "/v1/repair/customers?search=ريم")).body.items
     expect(listed.map((entry: any) => entry.id)).toEqual([fresh.customerId])
+  })
+
+  it("keeps the lists of a business already using the add-on when lists start empty", async () => {
+    const { token, actor } = await signIn("repair-existing@example.com", "Repair Existing")
+    // A business from before: its settings row has no lists of its own.
+    await database.query(`insert into repair_settings (organization_id) values ($1)`, [
+      actor.organizationId,
+    ])
+    await runSqlFile(
+      database,
+      `${process.cwd()}/identity-platform/migrations/215_repair_lists_start_empty.sql`
+    )
+    const settings = (await call(token, "GET", "/v1/repair/settings")).body
+    expect(settings.deviceTypes).toEqual([
+      "phone",
+      "tablet",
+      "laptop",
+      "computer",
+      "watch",
+      "console",
+      "other",
+    ])
+    expect(settings.faultTypes).toContain("screen")
+    expect(settings.accessories).toContain("charger")
+    expect(settings.brands).toContain("Samsung")
   })
 })

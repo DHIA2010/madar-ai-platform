@@ -16,6 +16,8 @@ export interface LaundrySettings {
   // "auto": sent on their own, only from the business's own WhatsApp number; "whatsapp": the
   // staff open WhatsApp and send from whichever number they use there.
   messageChannel: "auto" | "whatsapp"
+  // Read only: what sending on its own needs -- the WhatsApp messaging app and its own number.
+  autoSend?: { subscribed: boolean; ownNumber: boolean }
 }
 
 export interface LaundryCatalog {
