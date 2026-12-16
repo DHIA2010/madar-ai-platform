@@ -64,6 +64,7 @@ import { toast } from "sonner"
 
 import { AppError } from "@/lib/errors/app-error"
 import { printThermalReceipt } from "@/lib/print-thermal-receipt"
+import { createScanKeyBuffer, hasArabic } from "@/lib/scanner-keys"
 import { cn } from "@/lib/utils"
 import { localeDirection, type Locale } from "@/i18n/locales"
 import { useAuth } from "@/features/authentication"
@@ -1077,17 +1078,28 @@ export default function CashierPage() {
     }
   }
 
+  // The keys typed in the search box, to rebuild a scan typed with the keyboard set to Arabic.
+  const scanKeys = useRef(createScanKeyBuffer())
+
   // Enter is what a scanner sends right after typing the code -- an exact SKU match adds the
   // product straight to the cart and clears the box for the next scan, instead of leaving the
   // scanned code sitting in the search field as a name/SKU filter.
   function handleSearchKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
-    if (event.key !== "Enter") return
+    if (event.key !== "Enter") {
+      scanKeys.current.key(event)
+      return
+    }
     // This exact-SKU-on-Enter fast path is what a real barcode gun's input looks like -- typing
     // a full SKU by hand and pressing Enter is indistinguishable from it, so "تفعيل قارئ
     // الباركود" off narrows to just this shortcut rather than the search box itself (which stays
     // usable for manual lookups either way via the suggestion dropdown below).
     if (!posSettings.enableBarcodeScanner) return
-    const query = search.trim()
+    // With the keyboard set to Arabic a scanner's "SKU-1" arrives as "سنع-1": use the Latin text
+    // of the keys it pressed instead (lib/scanner-keys).
+    const typed = search.trim()
+    const latin = hasArabic(typed) ? scanKeys.current.text() : ""
+    scanKeys.current.reset()
+    const query = latin || typed
     if (!query) return
 
     const match = products.find((product) => product.status === "Active" && product.sku === query)
@@ -3025,7 +3037,10 @@ export default function CashierPage() {
               <Input
                 ref={searchInputRef}
                 value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                onChange={(event) => {
+                  setSearch(event.target.value)
+                  if (!event.target.value) scanKeys.current.reset()
+                }}
                 onKeyDown={handleSearchKeyDown}
                 onFocus={() => setIsSearchFocused(true)}
                 onBlur={() => setIsSearchFocused(false)}
