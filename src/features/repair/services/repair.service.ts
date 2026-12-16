@@ -1,4 +1,5 @@
 import { createHttpDataClient } from "@/infrastructure/data/api/http-data-client"
+import { getClientEnvironment } from "@/infrastructure/environment/app-environment"
 import { createSessionManager } from "@/infrastructure/identity"
 
 // The Device repair plugin's API (identity-platform/repair, /v1/repair/*).
@@ -14,7 +15,8 @@ export type RepairStatus =
 // A built-in code (phone, screen ...) or the business's own name from its lists (settings).
 export type DeviceType = string
 export type FaultType = string
-export type ApprovalChannel = "whatsapp" | "phone" | "in_person"
+// "link": the customer answered from their own link (/rp/<token>).
+export type ApprovalChannel = "whatsapp" | "phone" | "in_person" | "link"
 export type RepairMessageKind = "received" | "approval" | "ready" | "reminder"
 // "auto": sent on their own, only from the business's own WhatsApp number; "whatsapp": the staff
 // open WhatsApp and send from whichever number they use there.
@@ -111,6 +113,8 @@ export interface RepairTicket extends RepairTicketSummary {
   parts: RepairPart[]
   events: Array<{ kind: string; detail: Record<string, unknown>; createdAt: string }>
   whatsapp: Record<RepairMessageKind, string | null>
+  // The customer's link to see the repair price and approve or decline it.
+  approvalUrl: string
   // Set after an action that tried to send a message on its own.
   messageSent?: string
 }
@@ -274,4 +278,49 @@ export const repairService = {
     ),
   report: (range: { from?: string; to?: string }) =>
     client.get<RepairReport>(withQuery(path("report"), range)),
+}
+
+// What the customer sees at their link (/rp/<token>): the repair price to approve or decline.
+export interface RepairPublicView {
+  businessName: string
+  logoUrl: string | null
+  ticketNumber: string
+  customerName: string | null
+  device: string
+  issue: string
+  diagnosis: string | null
+  parts: Array<{ name: string; quantity: number; unitPrice: number; lineTotal: number }>
+  laborAmount: number
+  total: number
+  depositAmount: number
+  due: number
+  warrantyDays: number
+  status: RepairStatus
+  approvalStatus: "none" | "pending" | "approved" | "declined"
+  approvalVia: ApprovalChannel | null
+  canRespond: boolean
+}
+
+// The customer's link (no session).
+async function publicRequest<T>(target: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(new URL(target, getClientEnvironment().API_BASE_URL), {
+    ...init,
+    headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
+  })
+  const body = (await response.json().catch(() => null)) as T & { code?: string; message?: string }
+  if (!response.ok) throw Object.assign(new Error(body?.message ?? "request"), { code: body?.code })
+  return body
+}
+
+const SLASH = String.fromCharCode(47)
+const publicPath = (token: string, ...rest: string[]) =>
+  ["", "v1", "public", "repair", encodeURIComponent(token), ...rest].join(SLASH)
+
+export const publicRepairService = {
+  get: (token: string) => publicRequest<RepairPublicView>(publicPath(token)),
+  respond: (token: string, action: "approve" | "decline", reason: string | null) =>
+    publicRequest<RepairPublicView>(publicPath(token, "respond"), {
+      method: "POST",
+      body: JSON.stringify({ action, reason }),
+    }),
 }

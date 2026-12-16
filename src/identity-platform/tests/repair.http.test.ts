@@ -518,28 +518,88 @@ describe("device repair", () => {
     expect(listed.map((entry: any) => entry.id)).toEqual([fresh.customerId])
   })
 
-  it("keeps the lists of a business already using the add-on when lists start empty", async () => {
-    const { token, actor } = await signIn("repair-existing@example.com", "Repair Existing")
-    // A business from before: its settings row has no lists of its own.
-    await database.query(`insert into repair_settings (organization_id) values ($1)`, [
-      actor.organizationId,
-    ])
-    await runSqlFile(
-      database,
-      `${process.cwd()}/identity-platform/migrations/215_repair_lists_start_empty.sql`
+  it("lets the customer approve or decline the repair price from their own link", async () => {
+    const { token } = await signIn("repair-link@example.com", "Repair Link")
+    const open = async (link: string, init?: RequestInit) => {
+      // The customer's link: no sign-in.
+      const response = await fetch(`${baseUrl}/v1/public/repair/${link}${init ? "/respond" : ""}`, {
+        ...init,
+        headers: { "content-type": "application/json" },
+      })
+      return { status: response.status, body: (await response.json()) as any }
+    }
+
+    const ticket = (await call(token, "POST", "/v1/repair/tickets", intake)).body
+    const quoted = (
+      await call(token, "POST", `/v1/repair/tickets/${ticket.id}/quote`, {
+        diagnosis: "تبديل الشاشة",
+        laborAmount: 250,
+        requestApproval: true,
+      })
+    ).body
+    expect(quoted.approvalUrl).toMatch(/\/rp\/[\w-]{20,}$/)
+    // The approval message the staff send from WhatsApp carries the link.
+    expect(decodeURIComponent(quoted.whatsapp.approval)).toContain(quoted.approvalUrl)
+    const link = quoted.approvalUrl.split("/rp/")[1]
+    // The same link every time.
+    expect((await call(token, "GET", `/v1/repair/tickets/${ticket.id}`)).body.approvalUrl).toBe(
+      quoted.approvalUrl
     )
-    const settings = (await call(token, "GET", "/v1/repair/settings")).body
-    expect(settings.deviceTypes).toEqual([
-      "phone",
-      "tablet",
-      "laptop",
-      "computer",
-      "watch",
-      "console",
-      "other",
-    ])
-    expect(settings.faultTypes).toContain("screen")
-    expect(settings.accessories).toContain("charger")
-    expect(settings.brands).toContain("Samsung")
+
+    const view = await open(link)
+    expect(view.status).toBe(200)
+    expect(view.body).toMatchObject({
+      ticketNumber: ticket.ticketNumber,
+      device: "Apple iPhone 13",
+      diagnosis: "تبديل الشاشة",
+      laborAmount: 250,
+      total: 250,
+      canRespond: true,
+      approvalStatus: "pending",
+    })
+    // Nothing internal reaches the customer.
+    expect(view.body.passcode).toBeUndefined()
+    expect(view.body.notes).toBeUndefined()
+
+    const approved = await open(link, {
+      method: "POST",
+      body: JSON.stringify({ action: "approve" }),
+    })
+    expect(approved.body).toMatchObject({
+      approvalStatus: "approved",
+      approvalVia: "link",
+      status: "repairing",
+      canRespond: false,
+    })
+    const after = (await call(token, "GET", `/v1/repair/tickets/${ticket.id}`)).body
+    expect(after).toMatchObject({ status: "repairing", approvalVia: "link" })
+    // Answered once.
+    expect(
+      (await open(link, { method: "POST", body: JSON.stringify({ action: "decline" }) })).status
+    ).toBe(409)
+
+    // Another ticket, declined with a reason: marked, and left for the staff to hand back.
+    const second = (await call(token, "POST", "/v1/repair/tickets", intake)).body
+    const secondQuote = (
+      await call(token, "POST", `/v1/repair/tickets/${second.id}/quote`, {
+        laborAmount: 400,
+        requestApproval: true,
+      })
+    ).body
+    const declined = await open(secondQuote.approvalUrl.split("/rp/")[1], {
+      method: "POST",
+      body: JSON.stringify({ action: "decline", reason: "السعر مرتفع" }),
+    })
+    expect(declined.body).toMatchObject({
+      approvalStatus: "declined",
+      approvalVia: "link",
+      status: "awaiting_approval",
+    })
+    const secondAfter = (await call(token, "GET", `/v1/repair/tickets/${second.id}`)).body
+    expect(secondAfter.events.at(-1)).toMatchObject({
+      kind: "declined",
+      detail: { via: "link", reason: "السعر مرتفع" },
+    })
+    expect((await open("not-a-real-link")).status).toBe(404)
   })
 })

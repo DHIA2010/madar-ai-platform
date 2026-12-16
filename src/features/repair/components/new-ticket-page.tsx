@@ -22,16 +22,17 @@ import { type RepairCustomer, repairService, type RepairSettings } from "../serv
 import {
   ACCESSORY_LABEL,
   AddEntryChip,
-  CHIP,
   Choice,
   DateTimeField,
   DEVICE_LABEL,
+  EntryChip,
   entryLabel,
   errorText,
   FAULT_LABEL,
   FIELD,
   HEADING,
   LABEL,
+  ListInput,
   MUTED,
   PANEL,
   PRIMARY,
@@ -175,6 +176,24 @@ export function RepairNewTicketPage() {
     return entry
   }
 
+  // Drops an entry from the business's list (older tickets keep it).
+  async function removeEntry(key: ListKey, entry: string) {
+    if (!lists) return
+    const list = lists[key].filter((value) => value !== entry)
+    setLists({ ...lists, [key]: list })
+    if (key === "deviceTypes" && deviceType === entry) setDeviceType("")
+    if (key === "faultTypes" && fault === entry) setFault("")
+    if (key === "accessories") {
+      const label = entryLabel(ACCESSORY_LABEL, entry, ar)
+      setAccessories((current) => current.filter((value) => value !== label))
+    }
+    try {
+      await repairService.saveSettings({ [key]: list })
+    } catch (error) {
+      toast.error(errorText(error, ar))
+    }
+  }
+
   function toggleAccessory(label: string) {
     setAccessories((current) =>
       current.includes(label) ? current.filter((entry) => entry !== label) : [...current, label]
@@ -219,6 +238,8 @@ export function RepairNewTicketPage() {
         notes: notes.trim() || null,
         deposit: depositAmount > 0 ? { amount: depositAmount, paymentMethodCode: method } : null,
       })
+      // A brand typed for the first time joins the business's list for next time.
+      if (canManage && brand.trim()) void addEntry("brands", brand.trim())
       toast.success(
         ticket.messageSent === "sent"
           ? tx(
@@ -391,14 +412,14 @@ export function RepairNewTicketPage() {
             <>
               <div className="flex flex-wrap gap-2">
                 {(lists?.deviceTypes ?? []).map((type) => (
-                  <button
+                  <EntryChip
                     key={type}
-                    type="button"
-                    className={CHIP(deviceType === type)}
-                    onClick={() => setDeviceType(type)}
+                    active={deviceType === type}
+                    onSelect={() => setDeviceType(type)}
+                    onRemove={canManage ? () => void removeEntry("deviceTypes", type) : undefined}
                   >
                     {entryLabel(DEVICE_LABEL, type, ar)}
-                  </button>
+                  </EntryChip>
                 ))}
                 {canManage && lists ? (
                   <AddEntryChip
@@ -412,18 +433,13 @@ export function RepairNewTicketPage() {
               <div className="grid gap-3 sm:grid-cols-2">
                 <label>
                   <span className={LABEL}>{tx("الماركة", "Brand")}</span>
-                  <input
+                  <ListInput
                     value={brand}
-                    onChange={(event) => setBrand(event.target.value)}
-                    list="repair-brands"
+                    onChange={setBrand}
+                    entries={lists?.brands ?? []}
+                    onRemove={canManage ? (entry) => void removeEntry("brands", entry) : undefined}
                     placeholder="Apple, Samsung..."
-                    className={FIELD}
                   />
-                  <datalist id="repair-brands">
-                    {(lists?.brands ?? []).map((entry) => (
-                      <option key={entry} value={entry} />
-                    ))}
-                  </datalist>
                 </label>
                 <label>
                   <span className={LABEL}>{tx("الموديل", "Model")}</span>
@@ -448,6 +464,9 @@ export function RepairNewTicketPage() {
                   <input
                     value={color}
                     onChange={(event) => setColor(event.target.value)}
+                    // Not a field the browser should fill in (it put the owner's email here).
+                    name="device-colour"
+                    autoComplete="off"
                     className={FIELD}
                   />
                 </label>
@@ -460,7 +479,11 @@ export function RepairNewTicketPage() {
                       value={passcode}
                       onChange={(event) => setPasscode(event.target.value)}
                       type={showPasscode ? "text" : "password"}
-                      autoComplete="off"
+                      // The customer's code, never the browser's saved password.
+                      name="device-lock-code"
+                      autoComplete="new-password"
+                      data-lpignore="true"
+                      data-1p-ignore="true"
                       dir="ltr"
                       className={cn(FIELD, "pe-11")}
                     />
@@ -493,15 +516,17 @@ export function RepairNewTicketPage() {
                   const label = entryLabel(ACCESSORY_LABEL, entry, ar)
                   const on = accessories.includes(label)
                   return (
-                    <button
+                    <EntryChip
                       key={label}
-                      type="button"
-                      className={CHIP(on)}
-                      onClick={() => toggleAccessory(label)}
+                      active={on}
+                      onSelect={() => toggleAccessory(label)}
+                      onRemove={
+                        canManage ? () => void removeEntry("accessories", entry) : undefined
+                      }
                     >
                       {on ? <Check className="me-1 inline size-3.5" /> : null}
                       {label}
-                    </button>
+                    </EntryChip>
                   )
                 })}
                 {canManage && lists ? (
@@ -550,14 +575,14 @@ export function RepairNewTicketPage() {
             <>
               <div className="flex flex-wrap gap-2">
                 {(lists?.faultTypes ?? []).map((key) => (
-                  <button
+                  <EntryChip
                     key={key}
-                    type="button"
-                    className={CHIP(fault === key)}
-                    onClick={() => setFault((current) => (current === key ? "" : key))}
+                    active={fault === key}
+                    onSelect={() => setFault((current) => (current === key ? "" : key))}
+                    onRemove={canManage ? () => void removeEntry("faultTypes", key) : undefined}
                   >
                     {entryLabel(FAULT_LABEL, key, ar)}
-                  </button>
+                  </EntryChip>
                 ))}
                 {canManage && lists ? (
                   <AddEntryChip

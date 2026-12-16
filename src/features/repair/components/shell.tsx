@@ -140,6 +140,111 @@ export function entryLabel(
   return known ? (ar ? known.ar : known.en) : value
 }
 
+// One entry of the business's lists on the intake page: pick it, or drop it from the list (×).
+export function EntryChip({
+  active,
+  onSelect,
+  onRemove,
+  children,
+}: {
+  active: boolean
+  onSelect: () => void
+  onRemove?: () => void
+  children: ReactNode
+}) {
+  const { tx } = useTx()
+  return (
+    <span className={cn(CHIP(active), "inline-flex items-center gap-1.5", onRemove && "pe-2")}>
+      <button type="button" onClick={onSelect}>
+        {children}
+      </button>
+      {onRemove ? (
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label={tx("حذف من القائمة", "Remove from the list")}
+          title={tx("حذف من القائمة", "Remove from the list")}
+          className="rounded-full p-0.5 opacity-50 transition hover:bg-black/10 hover:opacity-100"
+        >
+          <X className="size-3" />
+        </button>
+      ) : null}
+    </span>
+  )
+}
+
+// A text box with the business's own list under it (e.g. brands): pick one, drop one from the
+// list (×), or type a new one -- which the page saves to the list.
+export function ListInput({
+  value,
+  onChange,
+  entries,
+  onRemove,
+  placeholder,
+}: {
+  value: string
+  onChange: (next: string) => void
+  entries: string[]
+  onRemove?: (entry: string) => void
+  placeholder?: string
+}) {
+  const [open, setOpen] = useState(false)
+  const term = value.trim().toLowerCase()
+  const shown = entries.filter((entry) => !term || entry.toLowerCase().includes(term))
+  return (
+    <div className="relative">
+      <input
+        value={value}
+        onChange={(event) => {
+          onChange(event.target.value)
+          setOpen(true)
+        }}
+        onFocus={() => setOpen(true)}
+        onClick={() => setOpen(true)}
+        onBlur={() => window.setTimeout(() => setOpen(false), 150)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") setOpen(false)
+        }}
+        autoComplete="off"
+        placeholder={placeholder}
+        className={FIELD}
+      />
+      {open && shown.length > 0 ? (
+        <div className="absolute inset-x-0 top-full z-20 mt-1 max-h-60 overflow-y-auto rounded-[12px] border border-[#e1e7f0] bg-white py-1 shadow-lg">
+          {shown.map((entry) => (
+            <div key={entry} className="flex items-center hover:bg-[#f7f9fc]">
+              <button
+                type="button"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  onChange(entry)
+                  setOpen(false)
+                }}
+                className="min-w-0 flex-1 truncate py-2 ps-4 text-start text-[13px] font-semibold text-[#0b1738]"
+              >
+                {entry}
+              </button>
+              {onRemove ? (
+                <button
+                  type="button"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => onRemove(entry)}
+                  className={cn(
+                    "mx-2 rounded-full p-1 hover:bg-[#fee4e2] hover:text-[#b42318]",
+                    MUTED
+                  )}
+                >
+                  <X className="size-3.5" />
+                </button>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 // A «+ إضافة» chip at the end of a list that turns into a box to type a new entry's name.
 export function AddEntryChip({
   onAdd,

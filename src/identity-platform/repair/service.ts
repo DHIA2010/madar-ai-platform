@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto"
+import { randomBytes, randomUUID } from "node:crypto"
 
 import { IdentityError } from "../application/errors/IdentityError"
 import type { NativeCustomersService } from "../customers/native-customers-service"
@@ -45,7 +45,37 @@ export type RepairManualStatus = "received" | "diagnosing" | "repairing" | "read
 export type DeviceType = string
 export type FaultType = string
 
-export const APPROVAL_CHANNELS = ["whatsapp", "phone", "in_person"] as const
+export const APPROVAL_CHANNELS = ["whatsapp", "phone", "in_person", "link"] as const
+
+// The app's address for the customer's links (the repair price at /rp/<token>).
+const appUrl = () =>
+  (process.env.NEXT_PUBLIC_APP_URL ?? process.env.APP_URL ?? "https://app.madar.my").replace(
+    /\/$/,
+    ""
+  )
+
+// What the customer sees at their link: the price to approve, without anything internal (no
+// passcode, notes, technician or cost).
+export interface RepairPublicView {
+  businessName: string
+  logoUrl: string | null
+  ticketNumber: string
+  customerName: string | null
+  device: string
+  issue: string
+  diagnosis: string | null
+  parts: Array<{ name: string; quantity: number; unitPrice: number; lineTotal: number }>
+  laborAmount: number
+  total: number
+  depositAmount: number
+  due: number
+  warrantyDays: number
+  status: RepairStatus
+  approvalStatus: "none" | "pending" | "approved" | "declined"
+  approvalVia: ApprovalChannel | null
+  // The price is waiting for the customer's answer.
+  canRespond: boolean
+}
 export type ApprovalChannel = (typeof APPROVAL_CHANNELS)[number]
 
 export type RepairMessageKind = "received" | "approval" | "ready" | "reminder"
@@ -203,6 +233,8 @@ export interface RepairTicketDetail extends RepairTicketSummary {
   events: Array<{ kind: string; detail: Record<string, unknown>; createdAt: string }>
   // Each customer message, ready to open in the staff's own WhatsApp (null without a mobile).
   whatsapp: Record<RepairMessageKind, string | null>
+  // The customer's link to see the repair price and approve or decline it.
+  approvalUrl: string
 }
 
 // Sends the customer messages on its own when the business can (repair/messenger.ts).
@@ -715,7 +747,8 @@ export class RepairService {
     ])
     const summary = this.summary(row)
     const businessName = String(business.rows[0]?.name ?? "")
-    const messages = repairMessages(summary, businessName)
+    const approvalUrl = `${appUrl()}/rp/${await this.publicToken(id, row)}`
+    const messages = repairMessages(summary, businessName, approvalUrl)
     const to = summary.customerPhone ? toWhatsAppNumber(summary.customerPhone) : null
     const link = (body: string) =>
       to ? `https://wa.me/${to}?text=${encodeURIComponent(body)}` : null
@@ -758,7 +791,96 @@ export class RepairService {
         ready: link(messages.ready),
         reminder: link(messages.reminder),
       },
+      approvalUrl,
     }
+  }
+
+  // The ticket's secret link code, made the first time it is needed.
+  private async publicToken(id: string, row: Row): Promise<string> {
+    if (row.public_token) return String(row.public_token)
+    const token = randomBytes(18).toString("base64url")
+    await this.db.query(
+      `UPDATE repair_tickets SET public_token = $2 WHERE id = $1 AND public_token IS NULL`,
+      [id, token]
+    )
+    const saved = await this.db.query<Row>(
+      `SELECT public_token FROM repair_tickets WHERE id = $1`,
+      [id]
+    )
+    return String(saved.rows[0]?.public_token ?? token)
+  }
+
+  private async rowByToken(token: string): Promise<Row> {
+    const row = (
+      await this.db.query<Row>(`SELECT * FROM repair_tickets WHERE public_token = $1`, [token])
+    ).rows[0]
+    if (!row || !token) throw notFound()
+    return row
+  }
+
+  // The customer's link: the repair price, and whether it still waits for their answer.
+  async getPublic(token: string): Promise<RepairPublicView> {
+    const row = await this.rowByToken(token)
+    const organizationId = String(row.organization_id)
+    const ticket = await this.getTicket(organizationId, String(row.id))
+    const business = await this.db.query<Row>(
+      `SELECT name, logo_url FROM organizations WHERE id = $1`,
+      [organizationId]
+    )
+    const settings = await this.getSettings(organizationId)
+    return {
+      businessName: String(business.rows[0]?.name ?? ""),
+      logoUrl: text(business.rows[0]?.logo_url),
+      ticketNumber: ticket.ticketNumber,
+      customerName: ticket.customerName,
+      device: deviceTitle(ticket),
+      issue: ticket.issue,
+      diagnosis: ticket.diagnosis,
+      parts: ticket.parts.map((part) => ({
+        name: part.name,
+        quantity: part.quantity,
+        unitPrice: part.unitPrice,
+        lineTotal: part.lineTotal,
+      })),
+      laborAmount: ticket.laborAmount,
+      total: ticket.total,
+      depositAmount: ticket.depositAmount,
+      due: ticket.due,
+      warrantyDays: settings.warrantyDays,
+      status: ticket.status,
+      approvalStatus: ticket.approvalStatus,
+      approvalVia: ticket.approvalVia,
+      canRespond: ticket.status === "awaiting_approval" && ticket.approvalStatus === "pending",
+    }
+  }
+
+  // The customer's answer from their link. Approving starts the repair, as when the staff record
+  // it. Declining only marks it: the staff then hand the device back unrepaired (with a check fee
+  // if they charge one), which is their decision.
+  async respondPublic(
+    token: string,
+    action: "approve" | "decline",
+    reason: string | null
+  ): Promise<RepairPublicView> {
+    const view = await this.getPublic(token)
+    if (!view.canRespond) {
+      throw refuse("REPAIR_CANNOT_RESPOND", "This price can no longer be answered.")
+    }
+    const row = await this.rowByToken(token)
+    const organizationId = String(row.organization_id)
+    const id = String(row.id)
+    if (action === "approve") {
+      await this.approve(organizationId, id, "link", null)
+    } else {
+      await this.db.query(
+        `UPDATE repair_tickets SET approval_status = 'declined', approval_via = 'link',
+                updated_at = now()
+          WHERE id = $1 AND approval_status = 'pending'`,
+        [id]
+      )
+      await this.event(id, "declined", { via: "link", reason: reason?.trim() || null }, null)
+    }
+    return this.getPublic(token)
   }
 
   async updateTicket(
@@ -1375,7 +1497,11 @@ export class RepairService {
 }
 
 // The customer messages, as the staff send them from their own WhatsApp.
-export function repairMessages(ticket: RepairTicketSummary, businessName: string) {
+export function repairMessages(
+  ticket: RepairTicketSummary,
+  businessName: string,
+  approvalUrl?: string
+) {
   const name = ticket.customerName ?? ""
   const device = deviceTitle(ticket)
   const money2 = (value: number) => `${value.toFixed(2)} ر.س`
@@ -1385,7 +1511,9 @@ export function repairMessages(ticket: RepairTicketSummary, businessName: string
     : 1
   return {
     received: `مرحباً ${name}،\nاستلمنا جهازك (${device}) لدى ${businessName}، رقم الطلب ${ticket.ticketNumber}.\nسنبلغك بعد الفحص.`,
-    approval: `مرحباً ${name}،\nفحصنا جهازك (${device})، وتكلفة الإصلاح ${money2(ticket.total)}.\nرقم الطلب ${ticket.ticketNumber} لدى ${businessName}.\nهل توافق على الإصلاح؟`,
+    approval: approvalUrl
+      ? `مرحباً ${name}،\nفحصنا جهازك (${device})، وتكلفة الإصلاح ${money2(ticket.total)}.\nرقم الطلب ${ticket.ticketNumber} لدى ${businessName}.\nاطّلع على التفاصيل ووافق أو ارفض من هنا:\n${approvalUrl}`
+      : `مرحباً ${name}،\nفحصنا جهازك (${device})، وتكلفة الإصلاح ${money2(ticket.total)}.\nرقم الطلب ${ticket.ticketNumber} لدى ${businessName}.\nهل توافق على الإصلاح؟`,
     ready: ticket.unrepaired
       ? `مرحباً ${name}،\nجهازك (${device}) جاهز للاستلام لدى ${businessName} دون إصلاح، رقم الطلب ${ticket.ticketNumber}.${dueLine}`
       : `مرحباً ${name}،\nجهازك (${device}) جاهز للاستلام لدى ${businessName}، رقم الطلب ${ticket.ticketNumber}.${dueLine}\nبانتظارك.`,

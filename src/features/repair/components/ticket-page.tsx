@@ -8,6 +8,7 @@ import {
   BadgeCheck,
   Ban,
   CheckCircle2,
+  Copy,
   Eye,
   EyeOff,
   Loader2,
@@ -74,6 +75,7 @@ const EVENT_LABEL: Record<string, [string, string]> = {
   status: ["تغيّرت المرحلة", "Stage changed"],
   quote: ["حُدد سعر الإصلاح", "Repair price set"],
   approved: ["وافق العميل", "Customer approved"],
+  declined: ["رفض العميل السعر", "Customer declined the price"],
   unrepaired: ["يُعاد دون إصلاح", "Returned unrepaired"],
   part_added: ["أُضيفت قطعة", "Part added"],
   part_removed: ["حُذفت قطعة", "Part removed"],
@@ -92,6 +94,14 @@ const CHANNELS: Array<{ id: ApprovalChannel; ar: string; en: string; icon: typeo
   { id: "phone", ar: "اتصال", en: "Phone call", icon: Phone },
   { id: "in_person", ar: "في المحل", en: "In the shop", icon: Store },
 ]
+
+// How an approval came, for showing it (the customer's own link included).
+const VIA_LABEL: Record<ApprovalChannel, [string, string]> = {
+  whatsapp: ["واتساب", "WhatsApp"],
+  phone: ["اتصال", "Phone call"],
+  in_person: ["في المحل", "In the shop"],
+  link: ["رابط الموافقة", "Approval link"],
+}
 
 // One repair ticket: the device and its problem, the stage and the next step, the price and
 // the customer's approval, the parts, the messages, handing it over and the history.
@@ -237,6 +247,11 @@ export function RepairTicketPage() {
   }
 
   const open = ticket.status !== "delivered" && ticket.status !== "cancelled"
+  // Why the customer declined from their link, when they said.
+  const declineReason = (() => {
+    const declined = [...ticket.events].reverse().find((event) => event.kind === "declined")
+    return typeof declined?.detail.reason === "string" ? declined.detail.reason : null
+  })()
   const editable = canManage && open && !ticket.invoiceId
   const canQuote =
     editable && ["received", "diagnosing", "repairing", "awaiting_approval"].includes(ticket.status)
@@ -473,11 +488,32 @@ export function RepairTicketPage() {
                 </h2>
                 <p className="mt-0.5 text-[12.5px] text-[#92400e]">
                   {tx(
-                    "أرسل له السعر، ثم سجّل رده هنا.",
-                    "Send them the price, then record their answer here."
+                    "أرسل له السعر مع رابط يوافق منه أو يرفض، ويظهر رده هنا تلقائيًا. أو سجّل رده بنفسك.",
+                    "Send them the price with a link to approve or decline; their answer shows here by itself. Or record it yourself."
                   )}
                 </p>
               </div>
+              {ticket.approvalStatus === "declined" ? (
+                <div className="rounded-[12px] border border-[#fecdca] bg-[#fef3f2] p-3 text-[13px] text-[#b42318]">
+                  <p className="font-bold">
+                    {tx(
+                      "رفض العميل السعر من رابط الموافقة.",
+                      "The customer declined the price from their link."
+                    )}
+                  </p>
+                  {declineReason ? (
+                    <p className="mt-0.5">
+                      {tx("السبب", "Reason")}: {declineReason}
+                    </p>
+                  ) : null}
+                  <p className="mt-0.5 text-[12px]">
+                    {tx(
+                      "عدّل السعر وأرسله من جديد، أو أعد الجهاز دون إصلاح.",
+                      "Change the price and send it again, or hand the device back unrepaired."
+                    )}
+                  </p>
+                </div>
+              ) : null}
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -487,6 +523,19 @@ export function RepairTicketPage() {
                 >
                   <MessageCircle className="size-4" />
                   {tx("أرسل السعر على واتساب", "Send the price on WhatsApp")}
+                </button>
+                <button
+                  type="button"
+                  className={SECONDARY}
+                  onClick={() => {
+                    void navigator.clipboard
+                      .writeText(ticket.approvalUrl)
+                      .then(() => toast.success(tx("نُسخ رابط الموافقة.", "Approval link copied.")))
+                      .catch(() => toast.error(ticket.approvalUrl))
+                  }}
+                >
+                  <Copy className="size-4" />
+                  {tx("نسخ رابط الموافقة", "Copy the approval link")}
                 </button>
               </div>
               <p className="text-[12.5px] font-bold text-[#92400e]">
@@ -629,7 +678,7 @@ export function RepairTicketPage() {
                 <span className="rounded-full bg-[#ecfdf5] px-2.5 py-0.5 text-[11.5px] font-bold text-[#047857]">
                   {tx("وافق العميل", "Approved")}
                   {ticket.approvalVia
-                    ? ` · ${ar ? CHANNELS.find((entry) => entry.id === ticket.approvalVia)?.ar : CHANNELS.find((entry) => entry.id === ticket.approvalVia)?.en}`
+                    ? ` · ${VIA_LABEL[ticket.approvalVia]?.[ar ? 0 : 1] ?? ""}`
                     : ""}
                 </span>
               ) : ticket.approvalStatus === "declined" ? (

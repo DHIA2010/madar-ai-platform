@@ -2806,6 +2806,31 @@ export function createIdentityApiServer(
         if (handled) return
       }
 
+      // Public: a repair customer's link (app.madar.my/rp/<token>) -- the repair price to approve
+      // or decline, like a quotation's link (RepairService.getPublic / respondPublic).
+      const publicRepairMatch = url.pathname.match(/^\/v1\/public\/repair\/([^/]+)(\/respond)?$/)
+      if (publicRepairMatch) {
+        if (!repairService) {
+          return send(503, { code: "REPAIR_UNAVAILABLE", message: "Repair is unavailable." })
+        }
+        const token = decodeURIComponent(publicRepairMatch[1])
+        if (method === "GET" && !publicRepairMatch[2]) {
+          return send(200, await repairService.getPublic(token))
+        }
+        if (method === "POST" && publicRepairMatch[2]) {
+          const body = z
+            .object({
+              action: z.enum(["approve", "decline"]),
+              reason: z.string().trim().max(500).nullable().optional(),
+            })
+            .parse(await readJsonBody(request))
+          return send(
+            200,
+            await repairService.respondPublic(token, body.action, body.reason ?? null)
+          )
+        }
+      }
+
       // Public: the prices madar.my shows -- the same catalog the marketplace shows signed-in
       // customers, limited to what's on sale.
       // Public: a POS invoice's PDF behind the signed link shared on WhatsApp
