@@ -13,6 +13,7 @@ import { ASSETS } from "@/constants/assets"
 import { callDays, CallPicker } from "./call-picker"
 import { InterestPicker } from "./interest-picker"
 import type { BookedMeeting } from "./meeting-booker"
+import { UnifiedStockHero } from "./unified-stock-hero"
 
 import { getClientEnvironment } from "@/infrastructure/environment/app-environment"
 
@@ -94,15 +95,26 @@ const HEADLINES: Record<string, string> = {
   booking: "حجوزاتك مرتّبة بدون دفاتر ولا تعارض مواعيد",
   "whatsapp-invoices": "أرسل فواتير عملائك عبر واتساب",
   campaigns: "أدر حملاتك الإعلانية كلها في مدار واحد",
+  "unified-stock": "مخزون واحد لمحلك ومتجرك الإلكتروني",
 }
 
 // A topic about another app than the cashier also carries its own line and points beneath the
 // headline (the default ones speak of the cashier).
 // noBusinessType: the "type of business" question is left off (it doesn't fit that audience).
+// design "unified-stock": a second look to test against the plain page -- dark like its ad, with
+// the animated shop-and-store scene above the same form (unified-stock-hero.tsx).
 const TOPIC_PAGES: Record<
   string,
-  Pick<typeof PAGE, "subtitle" | "points"> & { noBusinessType?: boolean }
+  Pick<typeof PAGE, "subtitle" | "points"> & {
+    noBusinessType?: boolean
+    design?: "unified-stock"
+  }
 > = {
+  "unified-stock": {
+    subtitle: "كل بيع في المحل يحدّث مخزون متجرك على سلة وزد تلقائياً.",
+    points: ["تحديث تلقائي بعد كل بيع", "سلة وزد وشوبيفاي", "كاشير متوافق مع الهيئة"],
+    design: "unified-stock",
+  },
   campaigns: {
     subtitle: "سناب شات وتيك توك وجوجل وميتا في لوحة واحدة، وأنشئ حملات سناب شات من داخل مدار.",
     points: ["كل المنصات في لوحة واحدة", "العائد على الإنفاق (ROAS)", "أي إعلان جاب مبيعات"],
@@ -127,6 +139,7 @@ export function ContactSalesPage({ topic }: { topic?: string | null }) {
   const topicPage = topic ? TOPIC_PAGES[topic] : undefined
   const { subtitle, points } = topicPage ?? PAGE
   const askBusinessType = !topicPage?.noBusinessType
+  const unifiedStock = topicPage?.design === "unified-stock"
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({})
   // After the form: choose (meeting or call) → booking (calendar) or calling (day and time).
   const [status, setStatus] = useState<
@@ -279,12 +292,19 @@ export function ContactSalesPage({ topic }: { topic?: string | null }) {
       lang="ar"
       dir="rtl"
       className={cn(
-        "relative flex min-h-screen items-center justify-center overflow-hidden bg-[#f5f8fd] px-4",
+        "relative flex min-h-screen items-center justify-center overflow-hidden px-4",
+        unifiedStock
+          ? "bg-gradient-to-b from-[#0b1a4a] via-[#10267a] to-[#0b1a4a]"
+          : "bg-[#f5f8fd]",
         status === "booking" ? "py-4" : "py-5"
       )}
     >
       <div aria-hidden className="pointer-events-none absolute inset-0">
-        <div className="absolute -top-40 left-1/2 h-[480px] w-[820px] -translate-x-1/2 rounded-full bg-gradient-to-b from-[#dff7f3] via-[#e6efff] to-transparent opacity-90 blur-3xl" />
+        {unifiedStock ? (
+          <div className="absolute top-40 left-1/2 size-[640px] -translate-x-1/2 rounded-full border border-dashed border-white/10" />
+        ) : (
+          <div className="absolute -top-40 left-1/2 h-[480px] w-[820px] -translate-x-1/2 rounded-full bg-gradient-to-b from-[#dff7f3] via-[#e6efff] to-transparent opacity-90 blur-3xl" />
+        )}
       </div>
 
       <main
@@ -294,15 +314,21 @@ export function ContactSalesPage({ topic }: { topic?: string | null }) {
         )}
       >
         <div className={cn("flex justify-center", status === "booking" && "hidden")}>
-          <Image
-            src={ASSETS.logo}
-            alt="مدار"
-            width={778}
-            height={325}
-            priority
-            className="h-10 w-auto"
-          />
+          <span className={cn(unifiedStock && "rounded-2xl bg-white px-4 py-2 shadow-lg")}>
+            <Image
+              src={ASSETS.logo}
+              alt="مدار"
+              width={778}
+              height={325}
+              priority
+              className="h-10 w-auto"
+            />
+          </span>
         </div>
+
+        {unifiedStock && (status === "idle" || status === "sending" || status === "failed") ? (
+          <UnifiedStockHero />
+        ) : null}
 
         <div
           className={cn(
@@ -485,23 +511,36 @@ export function ContactSalesPage({ topic }: { topic?: string | null }) {
             </div>
           ) : (
             <>
-              <h1 className="text-center text-[24px] leading-tight font-black text-[#0b1738]">
-                {title}
-              </h1>
-              <p className="mt-2 text-center text-[15px] leading-7 text-slate-600">{subtitle}</p>
-              <ul className="mt-3 flex flex-wrap justify-center gap-2">
-                {points.map((point) => (
-                  <li
-                    key={point}
-                    className="flex items-center gap-1.5 rounded-full bg-[#f3f7ff] px-3 py-1.5 text-[13px] font-bold text-[#0b1738]"
-                  >
-                    <CheckCircle2 className="size-4 shrink-0 text-[#2878ff]" />
-                    {point}
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-4 text-center text-[16px] font-extrabold text-[#0b1738]">
-                اترك بياناتك ونتواصل معك لعرض مجاني
+              {unifiedStock ? null : (
+                <>
+                  <h1 className="text-center text-[24px] leading-tight font-black text-[#0b1738]">
+                    {title}
+                  </h1>
+                  <p className="mt-2 text-center text-[15px] leading-7 text-slate-600">
+                    {subtitle}
+                  </p>
+                  <ul className="mt-3 flex flex-wrap justify-center gap-2">
+                    {points.map((point) => (
+                      <li
+                        key={point}
+                        className="flex items-center gap-1.5 rounded-full bg-[#f3f7ff] px-3 py-1.5 text-[13px] font-bold text-[#0b1738]"
+                      >
+                        <CheckCircle2 className="size-4 shrink-0 text-[#2878ff]" />
+                        {point}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              <p
+                className={cn(
+                  "text-center font-extrabold text-[#0b1738]",
+                  unifiedStock ? "text-[19px]" : "mt-4 text-[16px]"
+                )}
+              >
+                {unifiedStock
+                  ? "اربط محلك بمتجرك: اترك بياناتك ونتواصل معك لعرض مجاني"
+                  : "اترك بياناتك ونتواصل معك لعرض مجاني"}
               </p>
 
               <form onSubmit={submit} noValidate className="mt-3 space-y-3">
