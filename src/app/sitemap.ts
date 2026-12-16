@@ -34,6 +34,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.9,
     })),
     {
+      url: "https://www.madar.my/unified-inventory",
+      lastModified,
+      changeFrequency: "monthly",
+      priority: 0.8,
+    },
+    {
       url: "https://www.madar.my/blog",
       lastModified,
       changeFrequency: "weekly",
