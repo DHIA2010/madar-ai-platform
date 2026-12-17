@@ -114,6 +114,7 @@ const platformOptions: ExplorerPlatformFilter[] = [
   "Meta",
   "TikTok",
   "Snapchat",
+  "ChatGPT",
 ]
 
 // Ad platforms don't have a meaningful "Completed"/"Draft" campaign status the way orders do --

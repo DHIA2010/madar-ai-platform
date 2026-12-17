@@ -15,6 +15,7 @@ export type ExplorerPlatformFilter =
   | "Meta"
   | "TikTok"
   | "Snapchat"
+  | "ChatGPT"
 
 export type CampaignTypeFilter =
   | "All Objectives"
@@ -28,7 +29,7 @@ export type CampaignTypeFilter =
 // OAuth, no sync), so it was always a dead, permanently-empty filter option.
 export type CampaignPlatform = Exclude<ExplorerPlatformFilter, "All Platforms">
 
-export type PlatformNodeKey = "Google" | "Meta" | "TikTok" | "YouTube" | "Snapchat"
+export type PlatformNodeKey = "Google" | "Meta" | "TikTok" | "YouTube" | "Snapchat" | "ChatGPT"
 
 export type MetricColumnKind = "number" | "percent" | "currency" | "ratio" | "duration" | "text"
 
@@ -93,6 +94,7 @@ export const PLATFORM_NODE_CONFIG: Record<
   TikTok: { campaignPlatforms: ["TikTok"] },
   YouTube: { campaignPlatforms: ["YouTube"] },
   Snapchat: { campaignPlatforms: ["Snapchat"] },
+  ChatGPT: { campaignPlatforms: ["ChatGPT"] },
 }
 
 export const CAMPAIGN_PLATFORM_HIERARCHY: Record<CampaignPlatform, PlatformHierarchySpec> = {
@@ -125,6 +127,11 @@ export const CAMPAIGN_PLATFORM_HIERARCHY: Record<CampaignPlatform, PlatformHiera
     path: ["platforms", "campaigns", "adGroups", "ads"],
     tabs: ["campaigns", "adGroups", "ads"],
     adGroupLabel: "Ad Squads",
+  },
+  ChatGPT: {
+    path: ["platforms", "campaigns", "adGroups", "ads"],
+    tabs: ["campaigns", "adGroups", "ads"],
+    adGroupLabel: "Ad Groups",
   },
 }
 
@@ -347,6 +354,10 @@ export function getMetricsColumns({
 
   if (campaignPlatform === "Snapchat") {
     return [...leadingColumns, ...snapchatColumns]
+  }
+
+  if (campaignPlatform === "ChatGPT") {
+    return [...leadingColumns, ...commonComparableColumns]
   }
 
   return [...leadingColumns, ...tiktokColumns]

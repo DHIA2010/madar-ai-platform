@@ -107,6 +107,17 @@ export const CONNECTOR_CATALOG: ConnectorCatalogEntry[] = [
     workspaceLabel: "Madar Advertising",
     capabilities: ["campaigns", "ads", "traffic", "events", "conversions"],
   },
+  {
+    connectorDefinitionId: "connector_def_chatgpt_ads",
+    connectorId: "chatgpt_ads",
+    key: "ads.chatgpt",
+    displayName: "ChatGPT Ads",
+    logo: "AI",
+    version: "1.0.0",
+    connectedAccountLabel: "ChatGPT Ads Account",
+    workspaceLabel: "Madar Advertising",
+    capabilities: ["campaigns", "ads", "conversions"],
+  },
 ]
 
 export const CONNECTION_CENTER_STORAGE_KEY = "connections-center:v1"

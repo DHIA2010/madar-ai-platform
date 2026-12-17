@@ -231,6 +231,7 @@ const AD_PROVIDER_TABLES: Record<string, string> = {
   "tiktok-ads": "tiktok_ads_oauth_connections",
   "snapchat-ads": "snapchat_oauth_connections",
   "google-ads": "integration_connections",
+  "chatgpt-ads": "chatgpt_ads_connections",
 }
 const STORE_PROVIDER_TABLES: Record<string, string> = {
   salla: "salla_oauth_connections",

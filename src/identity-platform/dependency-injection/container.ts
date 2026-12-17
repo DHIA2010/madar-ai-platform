@@ -48,6 +48,7 @@ import { ShopifyIntegrationProvider } from "../integrations/shopify/provider"
 import { GoogleAnalyticsIntegrationProvider } from "../integrations/google-analytics/provider"
 import { ZidIntegrationProvider } from "../integrations/zid/provider"
 import type { ZidAutoProvisionDeps } from "../zid-oauth/auto-provision-service"
+import { ChatGptAdsIntegrationProvider } from "../integrations/chatgpt-ads/provider"
 import { TikTokAdsIntegrationProvider } from "../integrations/tiktok-ads/provider"
 import { IntegrationProviderRegistry } from "../integrations/provider-registry"
 
@@ -121,6 +122,7 @@ export function createIdentityPlatformContainer(
     integrations.register(new GoogleAnalyticsIntegrationProvider())
     integrations.register(new ZidIntegrationProvider())
     integrations.register(new TikTokAdsIntegrationProvider())
+    integrations.register(new ChatGptAdsIntegrationProvider())
     const repositories = createInMemoryRepositories(options.store)
     const rateLimiter = new InMemoryRateLimiter()
     const memoryHasher = new ScryptPasswordHasher()
@@ -223,6 +225,7 @@ export function createIdentityPlatformContainer(
     })
   )
   integrations.register(new TikTokAdsIntegrationProvider(database))
+  integrations.register(new ChatGptAdsIntegrationProvider(database))
   const googleOAuthController = new GoogleOAuthController(
     new GoogleOAuthService(
       new GoogleOAuthRepository(database),

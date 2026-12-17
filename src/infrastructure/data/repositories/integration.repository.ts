@@ -419,7 +419,41 @@ const TIKTOK_ADS_PROVIDER_PROFILE: RuntimeProviderProfile = {
   },
 }
 
+// ChatGPT Ads (OpenAI's Ads API): connected with a pasted API key (connectProviderDirect), so
+// there is no OAuth start; activeConnectionPath is still used to recover the saved connection.
+const CHATGPT_ADS_PROVIDER_PROFILE: RuntimeProviderProfile = {
+  providerId: "chatgpt-ads",
+  connectorId: "chatgpt_ads",
+  connectorDefinitionId: "connector_def_chatgpt_ads",
+  displayName: "ChatGPT Ads",
+  oauth: {
+    startPath: "/v1/integrations/chatgpt-ads/oauth/start",
+    activeConnectionPath: "/v1/integrations/chatgpt-ads/connection",
+    callbackStatusParam: "chatgpt_ads_oauth",
+    callbackConnectionIdParam: "chatgpt_ads_connection_id",
+    callbackAccountNameParam: "chatgpt_ads_account_name",
+    callbackAccountEmailParam: "chatgpt_ads_account_email",
+    callbackReasonParam: "reason",
+  },
+  endpoints: {
+    sync: "/v1/integrations/chatgpt-ads/sync",
+    records: "/v1/integrations/chatgpt-ads/records",
+    accounts: "/v1/integrations/chatgpt-ads/accounts",
+    events: (connectionId: string) => `/v1/integrations/${connectionId}/events`,
+    retry: (connectionId: string) => `/v1/integrations/${connectionId}/retry`,
+    retryStatus: (connectionId: string) => `/v1/integrations/${connectionId}/retry-status`,
+    pause: (connectionId: string) => `/v1/integrations/${connectionId}/pause`,
+    resume: (connectionId: string) => `/v1/integrations/${connectionId}/resume`,
+    disconnect: (connectionId: string) => `/v1/integrations/${connectionId}/disconnect`,
+    reconnect: (connectionId: string) => `/v1/integrations/${connectionId}/reconnect`,
+  },
+  metadata: {
+    availableAccountsKey: "availableChatGptAdsCustomerAccounts",
+  },
+}
+
 const PROVIDER_PROFILES_BY_DEFINITION: Record<string, RuntimeProviderProfile> = {
+  [CHATGPT_ADS_PROVIDER_PROFILE.connectorDefinitionId]: CHATGPT_ADS_PROVIDER_PROFILE,
   [GOOGLE_ADS_PROVIDER_PROFILE.connectorDefinitionId]: GOOGLE_ADS_PROVIDER_PROFILE,
   [SNAPCHAT_ADS_PROVIDER_PROFILE.connectorDefinitionId]: SNAPCHAT_ADS_PROVIDER_PROFILE,
   [SALLA_PROVIDER_PROFILE.connectorDefinitionId]: SALLA_PROVIDER_PROFILE,

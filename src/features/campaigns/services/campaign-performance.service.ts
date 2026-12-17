@@ -40,6 +40,7 @@ export type CampaignPerformancePlatform =
   | "Meta"
   | "TikTok"
   | "Snapchat"
+  | "ChatGPT"
 export type CampaignPerformanceLevel = "campaign" | "adGroup" | "ad" | "keyword"
 
 export interface CampaignPerformanceRow {
@@ -467,6 +468,7 @@ export type CampaignControlLevel = "campaign" | "adGroup" | "ad"
 const CONTROLLABLE_PLATFORMS = new Set<string>([
   "Snapchat",
   "TikTok",
+  "ChatGPT",
   "Google Search",
   "Google Display",
   "YouTube",

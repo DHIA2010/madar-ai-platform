@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 
 import type { AuthenticatedActor } from "../application/dto/identity-dtos"
 import { IdentityError } from "../application/errors/IdentityError"
+import { ChatGptAdsApiError } from "../chatgpt-ads/api"
 import { GoogleAdsMutateError } from "../google-ads/client"
 import type { PostgresDatabase } from "../infrastructure/postgres/database"
 import {
@@ -316,7 +317,16 @@ interface TokenAccess {
   resolveAccessToken(connectionId: string): Promise<string>
 }
 
+// ChatGPT Ads (chatgpt-ads/api.ts): switching a campaign, ad group or ad on or off.
+export interface ChatGptControl {
+  setStatus(
+    apiKey: string,
+    input: { level: "campaign" | "ad_group" | "ad"; id: string; active: boolean }
+  ): Promise<void>
+}
+
 export interface CampaignControlPlatforms {
+  chatgpt?: { access: TokenAccess; api: ChatGptControl }
   snapchat?: { access: TokenAccess; api: SnapchatControl }
   tiktok?: { access: TokenAccess; api: TikTokControl; adder?: TikTokAdder }
   google?: { api: GoogleControl; adder?: GoogleAdder }
@@ -343,6 +353,16 @@ const SNAPCHAT_RECORD: Record<ControlLevel, string> = {
   campaign: "campaigns",
   adGroup: "ad_squads",
   ad: "ads",
+}
+const CHATGPT_RECORD: Record<ControlLevel, string> = {
+  campaign: "campaigns",
+  adGroup: "ad_groups",
+  ad: "ads",
+}
+const CHATGPT_LEVEL: Record<ControlLevel, "campaign" | "ad_group" | "ad"> = {
+  campaign: "campaign",
+  adGroup: "ad_group",
+  ad: "ad",
 }
 const TIKTOK_RECORD: Record<ControlLevel, string> = {
   campaign: "campaigns",
@@ -416,6 +436,17 @@ async function onPlatform<T>(work: () => Promise<T>): Promise<T> {
         { platform: caught.platform }
       )
     }
+    if (caught instanceof ChatGptAdsApiError) {
+      throw new IdentityError(
+        caught.status === 401 || caught.status === 403
+          ? "PLATFORM_ACCESS_DENIED"
+          : "PLATFORM_REFUSED",
+        422,
+        "external",
+        caught.message,
+        { platform: "chatgpt" }
+      )
+    }
     if (caught instanceof GoogleAdsMutateError) {
       const denied = caught.status === 401 || caught.status === 403
       throw new IdentityError(
@@ -455,6 +486,7 @@ export class CampaignControlService {
     if (target.source === "tiktok_ads") return this.tiktokSetActive(actor, target, active)
     if (target.source === "google_ads") return this.googleSetActive(actor, target, active)
     if (target.source === "meta_ads") return this.metaSetActive(actor, target, active)
+    if (target.source === "chatgpt_ads") return this.chatGptSetActive(actor, target, active)
     throw notSupported()
   }
 
@@ -654,6 +686,27 @@ export class CampaignControlService {
       campaignKey: "campaign_id",
       adGroupKey: "adgroup_id",
     })
+  }
+
+  // ---- ChatGPT Ads ----
+
+  // On or off on OpenAI (activate / pause). Deleting is not offered: OpenAI's archive cannot be
+  // undone.
+  private async chatGptSetActive(actor: AuthenticatedActor, target: Target, active: boolean) {
+    const platform = this.platforms.chatgpt
+    if (!platform) throw notSupported()
+    await this.ownConnection(actor, "chatgpt_ads_connections", target.connectionId)
+    const own = await this.record("chatgpt_ads_records", target, CHATGPT_RECORD[target.level])
+    await onPlatform(async () =>
+      platform.api.setStatus(await platform.access.resolveAccessToken(target.connectionId), {
+        level: CHATGPT_LEVEL[target.level],
+        id: target.externalId,
+        active,
+      })
+    )
+    const status = active ? "active" : "paused"
+    await this.savePayload("chatgpt_ads_records", own.id, { ...parse(own.payload), status })
+    return { id: target.rowId, status: status.toUpperCase() }
   }
 
   // ---- Meta ----

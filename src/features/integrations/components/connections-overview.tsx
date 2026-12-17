@@ -61,6 +61,7 @@ const CATEGORY_PLATFORM_MAP: Record<string, string[]> = {
     "Meta Ads",
     "TikTok Ads",
     "Snapchat Ads",
+    "ChatGPT Ads",
     "Google Analytics 4",
   ],
   Ecommerce: ["Salla", "Zid", "Shopify", "WooCommerce"],

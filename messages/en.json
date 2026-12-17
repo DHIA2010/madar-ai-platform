@@ -9907,7 +9907,8 @@
         "metaAds": "Pull Facebook and Instagram campaigns and spend performance.",
         "googleAds": "Pull campaigns, keywords, and conversion data.",
         "tiktokAds": "Sync TikTok campaigns and performance metrics.",
-        "snapchatAds": "Sync Snapchat campaigns, spend, and conversions."
+        "snapchatAds": "Sync Snapchat campaigns, spend, and conversions.",
+        "chatgptAds": "Sync ChatGPT Ads campaigns, spend and daily results."
       },
       "errors": {
         "authorizationCancelled": {
@@ -9940,7 +9941,15 @@
         },
         "syncFailedGeneric": "Couldn't complete the sync.",
         "oauthCallbackErrorWithReason": "Couldn't complete the connection: {reason}",
-        "oauthCallbackErrorGeneric": "Couldn't complete the connection. Try again."
+        "oauthCallbackErrorGeneric": "Couldn't complete the connection. Try again.",
+        "chatgptKeyMissing": {
+          "title": "Key missing",
+          "description": "Paste the API key from ChatGPT Ads Manager before continuing."
+        },
+        "chatgptKeyInvalid": {
+          "title": "Key not accepted",
+          "description": "OpenAI rejected this key. Copy it again in full from ChatGPT Ads Manager → Settings and try again."
+        }
       },
       "loadingStages": {
         "connecting": "Connecting...",
@@ -10008,7 +10017,15 @@
         "clientSecretLabel": "Client Secret",
         "manualCredentialsLabel": "Manual Credentials",
         "switchToManual": "Switch to Manual Setup",
-        "useOauthOnly": "Use OAuth Only"
+        "useOauthOnly": "Use OAuth Only",
+        "chatgptKeyTitle": "Connect your ChatGPT Ads account with an API key",
+        "chatgptKeyStep1": "Open ChatGPT Ads Manager and go to Settings.",
+        "chatgptKeyStep2": "Create a new API key and copy it.",
+        "chatgptKeyStep3": "Paste it here and press «Connect to ChatGPT Ads».",
+        "chatgptKeyLabel": "API key",
+        "chatgptKeyPlaceholder": "Paste the key here",
+        "chatgptKeyNote": "Madar checks the key with OpenAI, then stores it encrypted. Nobody sees it again.",
+        "chatgptKeyChecking": "Checking the key..."
       },
       "importStep": {
         "connectedBadge": "Connected",

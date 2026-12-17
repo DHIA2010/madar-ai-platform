@@ -15,6 +15,7 @@ const OWN_TABLE_PROVIDERS = [
   "shopify_oauth_connections",
   "zid_oauth_connections",
   "google_analytics_oauth_connections",
+  "chatgpt_ads_connections",
 ] as const
 
 export const TOTAL_CONNECTABLE_PLATFORMS = OWN_TABLE_PROVIDERS.length + 1

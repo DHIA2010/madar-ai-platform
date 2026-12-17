@@ -50,6 +50,8 @@ import { handlePluginRoute } from "./plugin-routes"
 import { PluginsService } from "../../plugins/service"
 import { LaundryService } from "../../laundry/service"
 import { LaundryMessenger } from "../../laundry/messenger"
+import { ChatGptAdsService } from "../../chatgpt-ads/service"
+import { IntegrationProviderError } from "../../integrations/provider-error"
 import { RepairService } from "../../repair/service"
 import { RepairMessenger } from "../../repair/messenger"
 import { HomeTargets } from "../../home-targets/service"
@@ -336,6 +338,7 @@ import {
   integrationAccountSelectionSchema,
   integrationAccountsQuerySchema,
   integrationDirectConnectSchema,
+  chatGptAdsDirectConnectSchema,
   integrationDisconnectSchema,
   integrationEventsQuerySchema,
   integrationOAuthStartSchema,
@@ -463,6 +466,7 @@ const CAMPAIGN_PERFORMANCE_PLATFORMS = new Set<CampaignPerformancePlatform>([
   "Meta",
   "TikTok",
   "Snapchat",
+  "ChatGPT",
 ])
 
 function parsePerformanceQuery(url: URL): CampaignPerformanceQuery {
@@ -857,6 +861,10 @@ export function createIdentityApiServer(
     ? new TikTokAdsOAuthConnectionDeletionService(
         new TikTokAdsOAuthRepository(container.infrastructure.database)
       )
+    : null
+  // ChatGPT Ads (chatgpt-ads/): deleting a connection, and the key the campaign switches use.
+  const chatGptAdsService = container.infrastructure.database
+    ? new ChatGptAdsService(container.infrastructure.database)
     : null
   const productsAggregationService = container.infrastructure.database
     ? new ProductsAggregationService(container.infrastructure.database)
@@ -1751,6 +1759,10 @@ export function createIdentityApiServer(
     ? new CampaignControlService(
         container.infrastructure.database,
         {
+          // ChatGPT Ads: on/off with the connection's own API key.
+          ...(chatGptAdsService
+            ? { chatgpt: { access: chatGptAdsService, api: chatGptAdsService.api } }
+            : {}),
           snapchat: {
             access: new SnapchatOAuthService(
               new SnapchatOAuthRepository(container.infrastructure.database)
@@ -4231,7 +4243,12 @@ export function createIdentityApiServer(
           return send(404, { code: "PROVIDER_NOT_FOUND", message: "Provider not found." })
         }
 
-        const payload = integrationDirectConnectSchema.parse(await readJsonBody(request))
+        // ChatGPT Ads takes only an API key; every other direct connect also names its store.
+        const payload = (
+          providerDirectConnectMatch[1] === "chatgpt-ads"
+            ? chatGptAdsDirectConnectSchema
+            : integrationDirectConnectSchema
+        ).parse(await readJsonBody(request))
         await packageEntitlements?.requireRoomToConnect(
           actor.organizationId,
           providerDirectConnectMatch[1],
@@ -4909,7 +4926,8 @@ export function createIdentityApiServer(
           !shopifyOAuthDeletionService &&
           !googleAnalyticsOAuthDeletionService &&
           !zidOAuthDeletionService &&
-          !tiktokAdsOAuthDeletionService
+          !tiktokAdsOAuthDeletionService &&
+          !chatGptAdsService
         ) {
           return send(503, {
             code: "INTEGRATION_OAUTH_UNAVAILABLE",
@@ -5022,6 +5040,20 @@ export function createIdentityApiServer(
             const isNotFound =
               error instanceof IdentityError &&
               error.code === "TIKTOK_ADS_OAUTH_CONNECTION_NOT_FOUND"
+            if (!isNotFound) {
+              throw error
+            }
+          }
+        }
+
+        if (!deleted && chatGptAdsService) {
+          try {
+            await chatGptAdsService.deleteConnection(actor, deleteIntegrationMatch[1])
+            deleted = true
+          } catch (error) {
+            const isNotFound =
+              error instanceof IntegrationProviderError &&
+              error.code === "CHATGPT_ADS_CONNECTION_NOT_FOUND"
             if (!isNotFound) {
               throw error
             }

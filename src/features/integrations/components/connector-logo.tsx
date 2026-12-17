@@ -81,6 +81,19 @@ export function ConnectorLogo({
     )
   }
 
+  if (platformName === "ChatGPT Ads") {
+    return (
+      <div className={cn(frameClassName, "relative")} aria-label={logoAlt}>
+        <Image
+          src={ASSETS.platforms.chatgptAds}
+          alt="ChatGPT Ads"
+          fill
+          className="object-contain"
+        />
+      </div>
+    )
+  }
+
   if (platformName === "TikTok Ads") {
     return (
       <div className={frameClassName} aria-label={logoAlt}>

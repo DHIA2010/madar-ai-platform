@@ -9903,7 +9903,8 @@
         "metaAds": "اسحب حملات فيسبوك وإنستغرام وأداء الإنفاق.",
         "googleAds": "اسحب الحملات والكلمات المفتاحية وبيانات التحويل.",
         "tiktokAds": "زامن حملات تيك توك ومقاييس الأداء.",
-        "snapchatAds": "زامن حملات سناب شات والإنفاق والتحويلات."
+        "snapchatAds": "زامن حملات سناب شات والإنفاق والتحويلات.",
+        "chatgptAds": "زامن حملات إعلانات ChatGPT والإنفاق والنتائج اليومية."
       },
       "errors": {
         "authorizationCancelled": {
@@ -9936,7 +9937,15 @@
         },
         "syncFailedGeneric": "تعذّر إكمال المزامنة.",
         "oauthCallbackErrorWithReason": "تعذر إتمام الاتصال: {reason}",
-        "oauthCallbackErrorGeneric": "تعذر إتمام الاتصال. حاول مرة أخرى."
+        "oauthCallbackErrorGeneric": "تعذر إتمام الاتصال. حاول مرة أخرى.",
+        "chatgptKeyMissing": {
+          "title": "المفتاح ناقص",
+          "description": "الصق مفتاح API من مدير إعلانات ChatGPT قبل المتابعة."
+        },
+        "chatgptKeyInvalid": {
+          "title": "المفتاح غير صالح",
+          "description": "رفضت OpenAI هذا المفتاح. انسخه كاملاً من مدير إعلانات ChatGPT ← الإعدادات، ثم حاول مجدداً."
+        }
       },
       "loadingStages": {
         "connecting": "جارٍ الاتصال...",
@@ -10004,7 +10013,15 @@
         "clientSecretLabel": "المفتاح السري",
         "manualCredentialsLabel": "بيانات اعتماد يدوية",
         "switchToManual": "التبديل إلى الإعداد اليدوي",
-        "useOauthOnly": "استخدام OAuth فقط"
+        "useOauthOnly": "استخدام OAuth فقط",
+        "chatgptKeyTitle": "اربط حساب إعلانات ChatGPT بمفتاح API",
+        "chatgptKeyStep1": "افتح مدير إعلانات ChatGPT وادخل إلى الإعدادات.",
+        "chatgptKeyStep2": "أنشئ مفتاح API جديداً وانسخه.",
+        "chatgptKeyStep3": "الصقه هنا واضغط «الاتصال بـ ChatGPT Ads».",
+        "chatgptKeyLabel": "مفتاح API",
+        "chatgptKeyPlaceholder": "الصق المفتاح هنا",
+        "chatgptKeyNote": "يتحقق مدار من المفتاح مع OpenAI ثم يحفظه مشفّراً، ولا يظهر لأحد بعد ذلك.",
+        "chatgptKeyChecking": "جارٍ التحقق من المفتاح..."
       },
       "importStep": {
         "connectedBadge": "متصل",

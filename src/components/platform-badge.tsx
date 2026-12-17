@@ -44,6 +44,12 @@ const SHOPIFY: PlatformLogoEntry = {
   hex: "#7AB55C",
 }
 const ZID: PlatformLogoEntry = { src: "/images/platforms/zid.png", alt: "Zid", hex: "#7c3aed" }
+// OpenAI's ChatGPT mark (Simple Icons "openai" path).
+const CHATGPT: PlatformLogoEntry = {
+  src: "/images/platforms/chatgpt-ads.svg",
+  alt: "ChatGPT Ads",
+  hex: "#000000",
+}
 
 export const PLATFORM_ICON: Record<string, PlatformLogoEntry> = {
   "Google Ads": GOOGLE_ADS,
@@ -56,6 +62,8 @@ export const PLATFORM_ICON: Record<string, PlatformLogoEntry> = {
   Meta: META,
   "TikTok Ads": TIKTOK,
   TikTok: TIKTOK,
+  "ChatGPT Ads": CHATGPT,
+  ChatGPT: CHATGPT,
   Salla: SALLA,
   Shopify: SHOPIFY,
   Zid: ZID,

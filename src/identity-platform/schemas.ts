@@ -347,6 +347,15 @@ export const integrationDirectConnectSchema = z.object({
   accessToken: z.string().min(10).max(4000),
 })
 
+// ChatGPT Ads: an API key from ChatGPT Ads Manager, with no store id (one key = one ad account).
+export const chatGptAdsDirectConnectSchema = z.object({
+  workspaceId: z.string().uuid().nullable().optional(),
+  projectId: z.string().uuid().nullable().optional(),
+  connectionName: z.string().min(1).max(200).nullable().optional(),
+  storeId: z.string().max(100).optional().default(""),
+  accessToken: z.string().min(10).max(4000),
+})
+
 export const googleAdsSyncSchema = z.object({
   connectionId: z.string().uuid(),
   customerId: z.string().min(1).max(64),

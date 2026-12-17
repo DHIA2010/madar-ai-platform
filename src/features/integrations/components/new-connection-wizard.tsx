@@ -370,6 +370,7 @@ const PLATFORM_DESCRIPTION_KEY: Record<string, string> = {
   "Google Ads": "googleAds",
   "TikTok Ads": "tiktokAds",
   "Snapchat Ads": "snapchatAds",
+  "ChatGPT Ads": "chatgptAds",
 }
 
 function platformDescription(
@@ -531,6 +532,21 @@ const PLATFORM_DETAILS: Record<string, PlatformDetails> = {
       { id: "snapchat-account-a", label: "Account A", description: "Primary account" },
       { id: "snapchat-account-b", label: "Account B", description: "Campaign account" },
     ],
+  },
+  "ChatGPT Ads": {
+    category: "Marketing",
+    description: "Sync campaigns, ads and daily results from ChatGPT Ads.",
+    authMethod: "API key",
+    permissions: ["Campaigns", "Ads", "Conversions"],
+    capabilities: ["Campaigns", "Ads", "Conversions"],
+    accountLabel: "Account",
+    accountDescription: "The ChatGPT Ads account that owns the key.",
+    resourceTypeLabel: "Account",
+    syncFrequency: "every15Min",
+    estimatedDuration: "under90Seconds",
+    recommendedObjects: ["Campaigns", "Ads", "Conversions"],
+    allObjects: ["Campaigns", "Ads", "Conversions"],
+    accounts: [{ id: "chatgpt-account", label: "Account", description: "ChatGPT Ads account" }],
   },
 }
 
@@ -1283,6 +1299,61 @@ export function NewConnectionWizard() {
     // public OAuth installs. This never goes through createConnection/connect (there's no draft
     // or provider redirect step); the backend validates the token against Zid's own API and
     // returns an already-connected connection in one call.
+    // ChatGPT Ads: the merchant pastes an API key from ChatGPT Ads Manager → Settings. The
+    // backend checks it against OpenAI and answers with a connected connection in one call.
+    if (selectedConnector.connectorId === "chatgpt_ads") {
+      if (apiKey.trim().length === 0) {
+        setErrorState({
+          kind: "generic",
+          title: t("errors.chatgptKeyMissing.title"),
+          description: t("errors.chatgptKeyMissing.description"),
+        })
+        setFlowStatus("idle")
+        return
+      }
+
+      try {
+        const references = loadStoredConnectionReferences()
+        const connected = await connectionManager.connectProviderDirect({
+          workspaceId,
+          connectorDefinitionId: selectedConnector.connectorDefinitionId,
+          storeId: "",
+          accessToken: apiKey.trim(),
+          connectionName,
+        })
+
+        storeConnectionReferences([
+          ...references.filter(
+            (entry) => entry.connectorDefinitionId !== selectedConnector.connectorDefinitionId
+          ),
+          {
+            connectorDefinitionId: selectedConnector.connectorDefinitionId,
+            connectionId: connected.connectionId,
+          },
+        ])
+
+        setApiKey("")
+        setDraftConnectionId(connected.connectionId)
+        appendConnectorAccount(selectedConnector.connectorDefinitionId, selectedAccount.label)
+        setStepIndex(2)
+        setFlowStatus("idle")
+      } catch (error) {
+        const code = (error as { code?: string } | null)?.code
+        if (code === "CHATGPT_ADS_KEY_INVALID") {
+          setErrorState({
+            kind: "generic",
+            title: t("errors.chatgptKeyInvalid.title"),
+            description: t("errors.chatgptKeyInvalid.description"),
+          })
+        } else {
+          const message = error instanceof Error ? error.message : String(error)
+          setErrorState(errorMeta(inferErrorKind(message), t))
+        }
+        setFlowStatus("idle")
+      }
+      return
+    }
+
     if (selectedConnector.connectorId === "zid" && setupMode === "manual") {
       if (apiKey.trim().length === 0 || clientSecret.trim().length === 0) {
         setErrorState({
@@ -2130,6 +2201,77 @@ export function NewConnectionWizard() {
     }
 
     const category = getCategoryForConnector(selectedConnector.displayName)
+
+    // ChatGPT Ads has no sign-in page: the merchant pastes the API key from ChatGPT Ads
+    // Manager → Settings, and Madar checks it with OpenAI before keeping it (encrypted).
+    if (selectedConnector.connectorId === "chatgpt_ads") {
+      return (
+        <div className={cn(PANEL_CLASS, "space-y-5 p-5 md:p-6")}>
+          {renderPlatformHeader({
+            sub: (
+              <span
+                className={cn(
+                  "inline-flex rounded-full px-2.5 py-1 text-[10.5px] font-semibold",
+                  CATEGORY_TAG_CLASS[category]
+                )}
+              >
+                {categorySingularMap[category]}
+              </span>
+            ),
+          })}
+
+          <div className="space-y-3">
+            <h3 className={cn("text-[15px] font-extrabold", PAGE_TEXT)}>
+              {t("connectStep.chatgptKeyTitle")}
+            </h3>
+            <ol className={cn("list-decimal space-y-1 ps-5 text-[12px] leading-6", MUTED_TEXT)}>
+              <li>{t("connectStep.chatgptKeyStep1")}</li>
+              <li>{t("connectStep.chatgptKeyStep2")}</li>
+              <li>{t("connectStep.chatgptKeyStep3")}</li>
+            </ol>
+            <AppInput
+              label={t("connectStep.chatgptKeyLabel")}
+              placeholder={t("connectStep.chatgptKeyPlaceholder")}
+              type="password"
+              autoComplete="off"
+              value={apiKey}
+              onChange={(event) => {
+                setApiKey(event.target.value)
+                if (errorState) resetError()
+              }}
+              className="h-10 rounded-[10px] border-[#e1e7f0] bg-white text-[12.5px]"
+              dir="ltr"
+            />
+            {errorState ? (
+              <div
+                role="alert"
+                className="rounded-[10px] border border-rose-200 bg-rose-50 px-3.5 py-3 text-rose-800"
+              >
+                <p className="text-[12.5px] font-bold">{errorState.title}</p>
+                <p className="mt-1 text-[12px] leading-5">{errorState.description}</p>
+              </div>
+            ) : null}
+            <div className="flex items-center gap-2 rounded-[10px] bg-[#f2f6fd] px-3.5 py-3">
+              <Lock className="size-3.5 shrink-0 text-[#6b7b96]" />
+              <p className={cn("text-[11.5px]", MUTED_TEXT)}>{t("connectStep.chatgptKeyNote")}</p>
+            </div>
+          </div>
+
+          <AppButton
+            className={cn(
+              "h-12 w-full rounded-[12px] bg-[#2878ff] text-[14px] font-extrabold text-white hover:bg-[#1f66e0]",
+              WIZARD_INTERACTION_CLASS
+            )}
+            disabled={flowStatus !== "idle"}
+            onClick={() => void beginOAuthFlow()}
+          >
+            {flowStatus === "connecting"
+              ? t("connectStep.chatgptKeyChecking")
+              : t("connectStep.connectButton", { platform: selectedConnector.displayName })}
+          </AppButton>
+        </div>
+      )
+    }
 
     return (
       <div className={cn(PANEL_CLASS, "space-y-5 p-5 md:p-6")}>
@@ -3086,6 +3228,10 @@ export function NewConnectionWizard() {
   }
 
   const renderStepContent = () => {
+    // ChatGPT Ads shows its key problems next to the key box, so the key can be fixed in place.
+    if (errorState && stepIndex === 1 && selectedConnector?.connectorId === "chatgpt_ads") {
+      return renderConnectStep()
+    }
     if (errorState) {
       return renderErrorCard()
     }

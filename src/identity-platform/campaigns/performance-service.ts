@@ -19,6 +19,7 @@ export type CampaignPerformancePlatform =
   | "Meta"
   | "TikTok"
   | "Snapchat"
+  | "ChatGPT"
 export type CampaignPerformanceLevel = "campaign" | "adGroup" | "ad" | "keyword"
 
 export interface CampaignPerformanceRow {
@@ -1215,6 +1216,182 @@ async function fetchTikTokAdRows(
     })
 }
 
+// -- ChatGPT Ads -----------------------------------------------------------------------------
+// chatgpt_ads_records (chatgpt-ads/service.ts): campaigns / ad_groups / ads hold OpenAI's own
+// objects; campaign_insights / ad_group_insights / ad_insights one row per entity per day, flat
+// metrics with spend in major currency units. Status is OpenAI's active / paused / archived.
+
+interface ChatGptRawRecordRow {
+  connection_id: string
+  customer_id: string
+  entity_type: string
+  entity_id: string
+  record_date: string | null
+  payload: Record<string, unknown>
+  currency_code?: string | null
+  [key: string]: unknown
+}
+
+async function fetchChatGptRawRecords(
+  db: PostgresDatabase,
+  actor: AuthenticatedActor,
+  entityTypes: string[],
+  range: DateRange | null,
+  connectionId?: string
+): Promise<ChatGptRawRecordRow[]> {
+  const conditions = [
+    "r.entity_type = ANY($1::text[])",
+    "conn.organization_id = $2",
+    "conn.deleted_at IS NULL",
+    "conn.status = 'connected'",
+  ]
+  const values: unknown[] = [entityTypes, actor.organizationId]
+  const next = () => `$${values.length}`
+  if (actor.workspaceId) {
+    values.push(actor.workspaceId)
+    conditions.push(`conn.workspace_id = ${next()}`)
+  }
+  if (connectionId) {
+    values.push(connectionId)
+    conditions.push(`r.connection_id = ${next()}`)
+  }
+  if (range) {
+    values.push(range.startDateSql)
+    conditions.push(`r.record_date >= ${next()}::date`)
+    values.push(range.endDateSql)
+    conditions.push(`r.record_date <= ${next()}::date`)
+  }
+  values.push(MAX_ROWS_PER_LEVEL)
+  const result = await db.query<ChatGptRawRecordRow>(
+    `
+    SELECT r.connection_id, r.customer_id, r.entity_type, r.entity_id, r.record_date, r.payload,
+           conn.currency_code
+    FROM chatgpt_ads_records r
+    JOIN chatgpt_ads_connections conn ON conn.id = r.connection_id
+    WHERE ${conditions.join(" AND ")}
+    LIMIT ${next()}
+    `,
+    values
+  )
+  return result.rows
+}
+
+function chatGptStatus(payload: Record<string, unknown>): string {
+  const status = String(payload.status ?? "").toUpperCase()
+  return status || "UNKNOWN"
+}
+
+function reduceChatGptInsights(rows: ChatGptRawRecordRow[]) {
+  let spend = 0
+  let impressions = 0
+  let clicks = 0
+  let conversions = 0
+  let latestDate: string | null = null
+  for (const row of rows) {
+    spend += Number(row.payload.spend) || 0
+    impressions += Number(row.payload.impressions) || 0
+    clicks += Number(row.payload.clicks) || 0
+    conversions += Number(row.payload.conversions) || 0
+    const day = row.record_date ? String(row.record_date).slice(0, 10) : null
+    if (day && (!latestDate || day > latestDate)) latestDate = day
+  }
+  return { spend, impressions, clicks, conversions, latestDate }
+}
+
+// Insights rows by the entity they are for (entity_id is "<id>:<day>").
+function chatGptInsightsByEntity(rows: ChatGptRawRecordRow[]) {
+  const byEntity = new Map<string, ChatGptRawRecordRow[]>()
+  for (const row of rows) {
+    const id = row.entity_id.slice(0, row.entity_id.lastIndexOf(":"))
+    const key = [row.connection_id, id].join(":")
+    const existing = byEntity.get(key)
+    if (existing) existing.push(row)
+    else byEntity.set(key, [row])
+  }
+  return byEntity
+}
+
+function chatGptRow(
+  meta: ChatGptRawRecordRow,
+  insights: Map<string, ChatGptRawRecordRow[]>,
+  level: "campaign" | "adGroup" | "ad",
+  parentId: string | null
+): CampaignPerformanceRow {
+  const reduced = reduceChatGptInsights(
+    insights.get([meta.connection_id, meta.entity_id].join(":")) ?? []
+  )
+  return finalizeRow({
+    ...zeroRow({
+      id: ["chatgpt_ads", meta.connection_id, meta.customer_id, meta.entity_id].join(":"),
+      parentId,
+      platform: "ChatGPT",
+      level,
+      name: String(meta.payload.name ?? meta.entity_id),
+      status: chatGptStatus(meta.payload),
+      objective:
+        level === "campaign" ? ((meta.payload.objective as string | undefined) ?? null) : null,
+      activityDate: reduced.latestDate,
+      currency: meta.currency_code ?? null,
+    }),
+    spend: reduced.spend,
+    clicks: reduced.clicks,
+    conversions: reduced.conversions,
+    impressions: reduced.impressions,
+    cpm:
+      reduced.impressions > 0
+        ? Number(((reduced.spend / reduced.impressions) * 1000).toFixed(2))
+        : 0,
+  })
+}
+
+async function fetchChatGptCampaignRows(
+  db: PostgresDatabase,
+  actor: AuthenticatedActor,
+  range: DateRange
+): Promise<CampaignPerformanceRow[]> {
+  const [insightRows, campaignRows] = await Promise.all([
+    fetchChatGptRawRecords(db, actor, ["campaign_insights"], range),
+    // No date filter: a quiet campaign still shows, with zeros.
+    fetchChatGptRawRecords(db, actor, ["campaigns"], null),
+  ])
+  const insights = chatGptInsightsByEntity(insightRows)
+  return campaignRows.map((meta) => chatGptRow(meta, insights, "campaign", null))
+}
+
+async function fetchChatGptAdGroupRows(
+  db: PostgresDatabase,
+  actor: AuthenticatedActor,
+  range: DateRange,
+  campaignId: string
+): Promise<CampaignPerformanceRow[]> {
+  const [, connectionId, , externalCampaignId] = campaignId.split(":")
+  const [insightRows, groupRows] = await Promise.all([
+    fetchChatGptRawRecords(db, actor, ["ad_group_insights"], range, connectionId),
+    fetchChatGptRawRecords(db, actor, ["ad_groups"], null, connectionId),
+  ])
+  const insights = chatGptInsightsByEntity(insightRows)
+  return groupRows
+    .filter((row) => String(row.payload.campaign_id ?? "") === externalCampaignId)
+    .map((meta) => chatGptRow(meta, insights, "adGroup", campaignId))
+}
+
+async function fetchChatGptAdRows(
+  db: PostgresDatabase,
+  actor: AuthenticatedActor,
+  range: DateRange,
+  adGroupId: string
+): Promise<CampaignPerformanceRow[]> {
+  const [, connectionId, , externalGroupId] = adGroupId.split(":")
+  const [insightRows, adRows] = await Promise.all([
+    fetchChatGptRawRecords(db, actor, ["ad_insights"], range, connectionId),
+    fetchChatGptRawRecords(db, actor, ["ads"], null, connectionId),
+  ])
+  const insights = chatGptInsightsByEntity(insightRows)
+  return adRows
+    .filter((row) => String(row.payload.ad_group_id ?? "") === externalGroupId)
+    .map((meta) => chatGptRow(meta, insights, "ad", adGroupId))
+}
+
 // -- Snapchat Ads ----------------------------------------------------------------------------
 // snapchat_records already unifies all 3 granularities under one 'stats' entity_type, with a
 // `level` field in the payload distinguishing campaign/ad_squad/ad -- unlike Meta/TikTok, no
@@ -1575,13 +1752,14 @@ export class CampaignsPerformanceAggregationService {
     actor: AuthenticatedActor,
     range: DateRange
   ): Promise<CampaignPerformanceRow[]> {
-    const [google, meta, tiktok, snapchat] = await Promise.all([
+    const [google, meta, tiktok, snapchat, chatGpt] = await Promise.all([
       fetchGoogleCampaignRows(this.db, actor, range),
       fetchMetaCampaignRows(this.db, actor, range),
       fetchTikTokCampaignRows(this.db, actor, range),
       fetchSnapchatCampaignRows(this.db, actor, range),
+      fetchChatGptCampaignRows(this.db, actor, range),
     ])
-    return [...google, ...meta, ...tiktok, ...snapchat]
+    return [...google, ...meta, ...tiktok, ...snapchat, ...chatGpt]
   }
 
   // Unpaginated sibling of listCampaigns, for callers (e.g. CampaignJourneyService) that need
@@ -1619,6 +1797,7 @@ export class CampaignsPerformanceAggregationService {
       "meta_sync_runs",
       "tiktok_ads_sync_runs",
       "snapchat_sync_runs",
+      "chatgpt_ads_sync_runs",
     ]
     const results = await Promise.all(
       tables.map((table) =>
@@ -1775,6 +1954,7 @@ export class CampaignsPerformanceAggregationService {
       "Meta",
       "TikTok",
       "Snapchat",
+      "ChatGPT",
     ]
 
     return (
@@ -1869,6 +2049,9 @@ export class CampaignsPerformanceAggregationService {
     if (platform === "snapchat_ads") {
       return { items: await fetchSnapchatAdGroupRows(this.db, actor, current, campaignId) }
     }
+    if (platform === "chatgpt_ads") {
+      return { items: await fetchChatGptAdGroupRows(this.db, actor, current, campaignId) }
+    }
     return { items: [] }
   }
 
@@ -1892,6 +2075,9 @@ export class CampaignsPerformanceAggregationService {
     }
     if (platform === "snapchat_ads") {
       return { items: await fetchSnapchatAdRows(this.db, actor, current, adGroupId) }
+    }
+    if (platform === "chatgpt_ads") {
+      return { items: await fetchChatGptAdRows(this.db, actor, current, adGroupId) }
     }
     return { items: [] }
   }

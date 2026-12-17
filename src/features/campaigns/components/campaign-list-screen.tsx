@@ -609,15 +609,18 @@ export function CampaignListScreen() {
                         aria-label={t("listScreen.controls.switchLabel", { name: row.name })}
                       />
                     )}
-                    <button
-                      type="button"
-                      onClick={() => setDeleting(row)}
-                      aria-label={t("listScreen.controls.deleteLabel", { name: row.name })}
-                      title={t("listScreen.controls.delete")}
-                      className="flex size-10 items-center justify-center rounded-[10px] text-[#b42318] transition-colors hover:bg-[#fef3f2]"
-                    >
-                      <Trash2 className="size-4" />
-                    </button>
+                    {/* ChatGPT Ads: switching on/off only for now -- no delete or settings. */}
+                    {row.platform === "ChatGPT" ? null : (
+                      <button
+                        type="button"
+                        onClick={() => setDeleting(row)}
+                        aria-label={t("listScreen.controls.deleteLabel", { name: row.name })}
+                        title={t("listScreen.controls.delete")}
+                        className="flex size-10 items-center justify-center rounded-[10px] text-[#b42318] transition-colors hover:bg-[#fef3f2]"
+                      >
+                        <Trash2 className="size-4" />
+                      </button>
+                    )}
                   </div>
                 </Can>
               ) : (
@@ -628,7 +631,7 @@ export function CampaignListScreen() {
                   {t("listScreen.controls.notSupported")}
                 </span>
               )}
-              {row.level === "keyword" ? null : rowMenu(row)}
+              {row.level === "keyword" || row.platform === "ChatGPT" ? null : rowMenu(row)}
             </div>
           </td>
         </tr>

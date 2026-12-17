@@ -299,6 +299,7 @@ const PLATFORM_OF_PREFIX: Record<string, CampaignPerformancePlatform> = {
   tiktok_ads: "TikTok",
   meta_ads: "Meta",
   google_ads: "Google Search",
+  chatgpt_ads: "ChatGPT",
 }
 
 const DAY_MS = 86_400_000
