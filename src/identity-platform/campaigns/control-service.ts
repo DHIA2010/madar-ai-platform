@@ -137,6 +137,7 @@ export interface SnapchatControl {
     campaignId?: string
     status?: "ACTIVE" | "PAUSED"
     change?: (copy: Record<string, unknown>) => Record<string, unknown>
+    withAds?: boolean
   }): Promise<{ adSquad: Record<string, unknown>; ads: Array<Record<string, unknown>> }>
   cloneCampaign?(input: { accessToken: string; campaignId: string; name: string }): Promise<{
     campaign: Record<string, unknown>
@@ -222,6 +223,8 @@ export interface EditInput {
 // A copy: its own name, and whatever of the original's settings the copy should have differently.
 export interface CloneInput extends Omit<EditInput, "endDate"> {
   name: string
+  // An ad group copied without its ads: a new ad group in the same campaign.
+  withoutAds?: boolean
 }
 
 // What adds an ad or changes a budget on TikTok, Meta and Google (their publishers).
@@ -1353,6 +1356,8 @@ export class CampaignControlService {
           accessToken: await access.resolveAccessToken(target.connectionId),
           source: target.externalId,
           status: "PAUSED",
+          // "New ad group": the same campaign settings, without the ads (they are added after).
+          withAds: !input.withoutAds,
           change: (copy) => {
             const next: Record<string, unknown> = { ...copy, name }
             snapchatBudget(next, input)

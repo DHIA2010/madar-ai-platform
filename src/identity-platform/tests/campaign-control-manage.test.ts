@@ -632,6 +632,29 @@ describe("viewing, editing and copying from the campaigns list", () => {
     expect(ads.map((row) => row.status).sort()).toEqual(["ACTIVE", "PAUSED"])
   })
 
+  it("makes a new ad group in the same campaign from an ad group's settings, without its ads", async () => {
+    const { service, account } = control()
+    const before = account.store.ads.size
+    const made = await service.clone(actor, rowId("squad-1"), "adGroup", {
+      name: "مجموعة جديدة",
+      dailyBudget: 80,
+      withoutAds: true,
+    })
+    const squad = (account.writes()[0].body?.adsquads as Json[])[0]
+    expect(squad).toMatchObject({
+      name: "مجموعة جديدة",
+      status: "PAUSED",
+      campaign_id: "camp-1",
+      daily_budget_micro: 80_000_000,
+      // The campaign's goal comes with it, so its ads count the same results.
+      optimization_goal: "PIXEL_SIGNUP",
+      placement_v2: { config: "AUTOMATIC" },
+    })
+    // No ads were copied: ads are added to it afterwards.
+    expect(account.store.ads.size).toBe(before)
+    expect((await copies("ad_squads")).map((row) => rowId(row.id))).toContain(made.id)
+  })
+
   it("copies a whole campaign switched off, without its past end", async () => {
     const { service, account } = control()
     const made = await service.clone(actor, rowId("camp-1"), "campaign", { name: "حملة - نسخة" })

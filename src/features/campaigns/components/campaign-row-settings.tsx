@@ -52,7 +52,8 @@ import { type Locale, localeDirection } from "@/i18n/locales"
 // should differ). Changes and copies are sent to the ad platform at once (backend: campaigns/
 // control-service.ts) -- today Snapchat; the other platforms can be looked at.
 
-export type RowSettingsMode = "view" | "edit" | "clone"
+// "new": a new ad group in the same campaign -- an ad group's settings to start from, no ads.
+export type RowSettingsMode = "view" | "edit" | "clone" | "new"
 
 const FIELD =
   "h-12 rounded-xl border-[#d5dce8] bg-white px-4 text-[14px] font-medium text-[#0b1738] placeholder:text-[#98a2b3]"
@@ -182,6 +183,7 @@ function changesOf(
 export function CampaignRowSettingsDialog({
   row,
   mode,
+  campaignName,
   onModeChange,
   onClose,
   onEdited,
@@ -189,6 +191,8 @@ export function CampaignRowSettingsDialog({
 }: {
   row: CampaignPerformanceRow | null
   mode: RowSettingsMode
+  // For a new ad group: the campaign it goes into (for the title).
+  campaignName?: string
   onModeChange: (mode: RowSettingsMode) => void
   onClose: () => void
   onEdited: (row: CampaignPerformanceRow, settings: CampaignControlSettings) => void
@@ -202,7 +206,13 @@ export function CampaignRowSettingsDialog({
       onOpenChange={(open) => {
         if (!open) onClose()
       }}
-      title={row ? t(`titles.${mode}.${level}`, { name: row.name }) : undefined}
+      title={
+        row
+          ? mode === "new"
+            ? t("titles.new", { name: campaignName ?? "" })
+            : t(`titles.${mode}.${level}`, { name: row.name })
+          : undefined
+      }
       contentClassName="max-w-[36rem]"
     >
       {row ? (
@@ -270,7 +280,14 @@ function SettingsBody({
     if (!settings || settings === "error") return
     setError(null)
     setDraft(
-      draftOf(settings, mode === "clone" ? t("copyName", { name: settings.name }) : settings.name)
+      draftOf(
+        settings,
+        mode === "clone"
+          ? t("copyName", { name: settings.name })
+          : mode === "new"
+            ? t("newName")
+            : settings.name
+      )
     )
   }, [settings, mode, t])
 
@@ -466,6 +483,8 @@ function SettingsBody({
 
   if (!draft) return null
   const allowed = mode === "edit" ? settings.canEdit : settings.canClone
+  // A new ad group is made like a copy (the ad group's settings), only without its ads.
+  const making = mode === "new" ? "clone" : mode
   if (!allowed) {
     return (
       <div className="space-y-4" dir={dir}>
@@ -481,7 +500,7 @@ function SettingsBody({
 
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) =>
     setDraft((current) => (current ? { ...current, [key]: value } : current))
-  const changes = changesOf(level, mode, settings, draft)
+  const changes = changesOf(level, making === "edit" ? "edit" : "clone", settings, draft)
   // An ad group whose budget is for its whole run rather than for a day.
   const wholeRun = settings.lifetimeBudget != null && settings.dailyBudget == null
 
@@ -539,13 +558,16 @@ function SettingsBody({
         await campaignPerformanceService.clone(row.id, level, {
           ...changes,
           name: draft.name.trim(),
+          ...(mode === "new" ? { withoutAds: true } : {}),
         })
-        toast.success(t("cloned"))
+        toast.success(t(mode === "new" ? "created" : "cloned"))
         onCloned(row)
       }
       onClose()
     } catch (caught) {
-      const fallback = t(mode === "edit" ? "saveFailed" : "cloneFailed")
+      const fallback = t(
+        mode === "edit" ? "saveFailed" : mode === "new" ? "createFailed" : "cloneFailed"
+      )
       setError(
         caught instanceof AppError && caught.status === 422 && caught.message
           ? `${fallback} ${caught.message}`
@@ -575,6 +597,7 @@ function SettingsBody({
   return (
     <div className="space-y-5" dir={dir}>
       {mode === "clone" ? <p className={HINT}>{t(`cloneHints.${level}`)}</p> : null}
+      {mode === "new" ? <p className={HINT}>{t("newHint")}</p> : null}
 
       <div>
         <label className={LABEL}>{t("fields.name")}</label>
@@ -828,8 +851,8 @@ function SettingsBody({
         <button type="button" disabled={busy} onClick={() => void submit()} className={PRIMARY}>
           {busy ? <Loader2 className="size-4 animate-spin" /> : null}
           {busy
-            ? t(mode === "edit" ? "saving" : "cloning")
-            : t(mode === "edit" ? "save" : "makeCopy")}
+            ? t(mode === "edit" ? "saving" : mode === "new" ? "creating" : "cloning")
+            : t(mode === "edit" ? "save" : mode === "new" ? "create" : "makeCopy")}
         </button>
       </div>
     </div>

@@ -599,7 +599,8 @@ export const campaignPerformanceService = {
   async clone(
     id: string,
     level: CampaignControlLevel,
-    copy: CampaignControlChanges & { name: string }
+    // withoutAds: a new ad group in the same campaign (the ad group's settings, no ads).
+    copy: CampaignControlChanges & { name: string; withoutAds?: boolean }
   ): Promise<{ id: string; level: CampaignControlLevel }> {
     return client.post<
       CampaignControlChanges & { id: string; level: CampaignControlLevel },

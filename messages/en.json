@@ -8209,7 +8209,8 @@
               "campaign": "Copy campaign “{name}”",
               "adGroup": "Copy ad group “{name}”",
               "ad": "Copy ad “{name}”"
-            }
+            },
+            "new": "New ad group in “{name}”"
           },
           "fields": {
             "name": "Name",
@@ -8275,7 +8276,19 @@
           "saved": "Changed on the platform",
           "cloned": "Copied. The copy is switched off until you switch it on.",
           "saveFailed": "The change could not be made.",
-          "cloneFailed": "The copy could not be made."
+          "cloneFailed": "The copy could not be made.",
+          "newName": "New ad group",
+          "newHint": "A new ad group in the same campaign, with its goal and bid type. Choose its audience and budget; it starts switched off with no ads: add an ad with the “+” on its row, then switch it on.",
+          "create": "Create ad group",
+          "creating": "Creating…",
+          "created": "Ad group created. Add an ad with “+”, then switch it on.",
+          "createFailed": "The ad group could not be created."
+        },
+        "addAdGroup": {
+          "button": "New ad group",
+          "buttonLabel": "New ad group in “{name}”",
+          "none": "This campaign has no ad group to start from. Make one with “New campaign”.",
+          "failed": "The campaign's ad groups could not be loaded."
         }
       }
     },

@@ -1323,6 +1323,8 @@ export class SnapchatCampaignPublisher {
     campaignId?: string
     status?: "ACTIVE" | "PAUSED"
     change?: (copy: Json) => Json
+    // False: only the ad set, for a new ad group to add ads to afterwards.
+    withAds?: boolean
   }): Promise<{ adSquad: Json; ads: Json[] }> {
     const token = input.accessToken
     const source =
@@ -1355,6 +1357,7 @@ export class SnapchatCampaignPublisher {
       "adsquads",
       "adsquad"
     )
+    if (input.withAds === false) return { adSquad, ads: [] }
     try {
       const ads: Json[] = []
       const sources = await this.listUnder(token, "ad", `/adsquads/${source.id}/ads`, "ads", "ad")

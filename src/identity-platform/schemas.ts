@@ -797,6 +797,8 @@ export const campaignControlCloneSchema = z.object({
   ...campaignControlTarget,
   ...campaignControlChanges,
   name: z.string().trim().min(2).max(120),
+  // A new ad group in the same campaign: the ad group's settings, without its ads.
+  withoutAds: z.boolean().optional(),
 })
 
 export const importCampaignsSchema = z.object({

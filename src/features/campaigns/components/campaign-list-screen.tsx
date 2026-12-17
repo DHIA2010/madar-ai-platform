@@ -140,10 +140,14 @@ export function CampaignListScreen() {
   const [addingAdTo, setAddingAdTo] = useState<CampaignPerformanceRow | null>(null)
   const [budgetOf, setBudgetOf] = useState<CampaignPerformanceRow | null>(null)
   // The row whose settings are open, and what is being done with them: view, edit or copy.
+  // For a new ad group, `row` is the campaign's ad group it starts from, and `campaign` the
+  // campaign it goes into.
   const [managing, setManaging] = useState<{
     row: CampaignPerformanceRow
     mode: RowSettingsMode
+    campaign?: CampaignPerformanceRow
   } | null>(null)
+  const [startingGroupIn, setStartingGroupIn] = useState<string | null>(null)
   // The image or video each ad shows, by the ad's row id; the one opened full-size; and the ad
   // whose creative is being fetched because Madar had not seen it yet.
   const [adCreatives, setAdCreatives] = useState<Map<string, Creative>>(new Map())
@@ -200,6 +204,32 @@ export function CampaignListScreen() {
   }, [loadAdCreatives])
   // The creatives of ads made outside Madar come in quietly while the list is open.
   useCreativeImport(loadAdCreatives)
+
+  // "+" on a campaign: a new ad group in it, starting from one of its ad groups' settings (the
+  // goal, pixel and bid type a new ad group needs), without its ads.
+  const startNewAdGroup = async (campaign: CampaignPerformanceRow) => {
+    const loaded = children[campaign.id]
+    let groups = Array.isArray(loaded) ? loaded : null
+    if (!groups) {
+      setStartingGroupIn(campaign.id)
+      try {
+        groups = (
+          await campaignPerformanceService.listAdGroups(campaign.id, { startDate, endDate })
+        ).items
+      } catch {
+        toast.error(t("listScreen.controls.addAdGroup.failed"))
+        return
+      } finally {
+        setStartingGroupIn(null)
+      }
+    }
+    const template = groups[0]
+    if (!template) {
+      toast.info(t("listScreen.controls.addAdGroup.none"))
+      return
+    }
+    setManaging({ row: template, mode: "new", campaign })
+  }
 
   const openCreative = async (row: CampaignPerformanceRow) => {
     const known = adCreatives.get(row.id)
@@ -517,6 +547,24 @@ export function CampaignListScreen() {
               {canControlCampaignRow(row) ? (
                 <Can permission="campaigns:create">
                   <div className="flex items-center justify-center gap-2">
+                    {row.level === "campaign" && campaignRowPublishPlatform(row) === "snapchat" ? (
+                      <button
+                        type="button"
+                        onClick={() => void startNewAdGroup(row)}
+                        disabled={startingGroupIn === row.id}
+                        aria-label={t("listScreen.controls.addAdGroup.buttonLabel", {
+                          name: row.name,
+                        })}
+                        title={t("listScreen.controls.addAdGroup.button")}
+                        className="flex size-10 items-center justify-center rounded-[10px] text-[#1d4fd8] transition-colors hover:bg-[#eef4ff]"
+                      >
+                        {startingGroupIn === row.id ? (
+                          <Loader2 className="size-4 animate-spin" />
+                        ) : (
+                          <Plus className="size-4" />
+                        )}
+                      </button>
+                    ) : null}
                     {row.level === "adGroup" && campaignRowPublishPlatform(row) ? (
                       <>
                         <button
@@ -823,6 +871,7 @@ export function CampaignListScreen() {
       <CampaignRowSettingsDialog
         row={managing?.row ?? null}
         mode={managing?.mode ?? "view"}
+        campaignName={managing?.campaign?.name}
         onModeChange={(mode) => setManaging((current) => (current ? { ...current, mode } : null))}
         onClose={() => setManaging(null)}
         onEdited={(row, settings) =>
@@ -837,11 +886,15 @@ export function CampaignListScreen() {
           // The copy sits beside what it was copied from: a campaign in the list, an ad group
           // under its campaign, an ad under its ad group.
           if (row.parentId === null) setReloads((count) => count + 1)
-          else
+          else {
+            const parentId = row.parentId
+            // Opened, so the new ad group (or ad) is in sight.
+            setExpanded((current) => new Set(current).add(parentId))
             void loadChildren({
-              id: row.parentId,
+              id: parentId,
               level: row.level === "ad" ? "adGroup" : "campaign",
             })
+          }
         }}
       />
       <AppConfirmDialog
