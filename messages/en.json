@@ -8289,7 +8289,8 @@
           "buttonLabel": "New ad group in “{name}”",
           "none": "This campaign has no ad group to start from. Make one with “New campaign”.",
           "failed": "The campaign's ad groups could not be loaded."
-        }
+        },
+        "noneWithStatus": "Nothing under it matches the chosen status. Choose “All” to see everything."
       }
     },
     "performanceChart": {

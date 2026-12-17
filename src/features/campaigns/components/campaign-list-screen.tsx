@@ -430,6 +430,13 @@ export function CampaignListScreen() {
     const pill = campaignStatusPill(row.status, t)
     const open = expanded.has(row.id)
     const under = children[row.id]
+    // The status filter reaches the ad groups and ads too: with «نشطة» chosen, only the active
+    // ones show under an opened campaign or ad group.
+    const shown = Array.isArray(under)
+      ? under.filter(
+          (child) => statusFilter === "all" || campaignStatusBucket(child.status) === statusFilter
+        )
+      : under
     const canOpen = row.level === "campaign" || row.level === "adGroup"
     const on = isCampaignRowSwitchedOn(row.status)
     return (
@@ -642,22 +649,24 @@ export function CampaignListScreen() {
             </td>
           </tr>
         ) : null}
-        {open && Array.isArray(under) && under.length === 0 ? (
+        {open && Array.isArray(under) && Array.isArray(shown) && shown.length === 0 ? (
           <tr className="border-b border-[#f4f7fb] bg-[#fafbfe]">
             <td
               colSpan={columns.length}
               className={cn("px-4 py-4 text-center text-[12.5px]", MUTED)}
             >
-              {t(
-                row.level === "campaign"
-                  ? "listScreen.controls.noAdGroups"
-                  : "listScreen.controls.noAds"
-              )}
+              {under.length > 0
+                ? t("listScreen.controls.noneWithStatus")
+                : t(
+                    row.level === "campaign"
+                      ? "listScreen.controls.noAdGroups"
+                      : "listScreen.controls.noAds"
+                  )}
             </td>
           </tr>
         ) : null}
-        {open && Array.isArray(under)
-          ? sortRows(under, tableSort.sort, listValue).map((child) => renderRow(child, depth + 1))
+        {open && Array.isArray(shown)
+          ? sortRows(shown, tableSort.sort, listValue).map((child) => renderRow(child, depth + 1))
           : null}
       </Fragment>
     )
