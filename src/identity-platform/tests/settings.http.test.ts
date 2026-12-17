@@ -275,7 +275,7 @@ describe("GET /v1/organizations/:id/connected-platforms", () => {
     expect(response.status).toBe(200)
     const body = (await response.json()) as { connected: number; total: number; userCount: number }
     expect(body.connected).toBe(2)
-    expect(body.total).toBe(8)
+    expect(body.total).toBe(9)
     expect(body.userCount).toBe(1)
   })
 
