@@ -1334,6 +1334,16 @@ export class SnapchatCampaignPublisher {
       throw new SnapchatPublishError("ad_set", "Snapchat did not say which campaign it is in.")
     }
     let copy = freshCopy(source, ENTITY_SHAPES.ad_set.readOnly)
+    // An ad set made before Snapchat's placement_v2 comes back with its placement empty, and
+    // Snapchat refuses a new one without it (E2006 "placement is required"): such a copy takes
+    // automatic placement, as every ad set Madar makes does. Empty values are left out too.
+    for (const [key, value] of Object.entries(copy)) {
+      if (value === null) delete copy[key]
+    }
+    if (!copy.placement_v2) {
+      delete copy.placement
+      copy.placement_v2 = { config: "AUTOMATIC" }
+    }
     copy.campaign_id = campaignId
     copy.status = input.status ?? (source.status === "ACTIVE" ? "ACTIVE" : "PAUSED")
     if (input.change) copy = input.change(copy)

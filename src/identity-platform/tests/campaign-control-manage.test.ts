@@ -69,6 +69,8 @@ function snapchatAccount(options: { refuseCreativeNumber?: number } = {}) {
     daily_budget_micro: 250_000_000,
     optimization_goal: "PIXEL_SIGNUP",
     start_time: "2026-01-01T00:00:00.000Z",
+    // Made before Snapchat's placement_v2: Snapchat returns its placement empty.
+    placement: null,
     targeting: {
       regulated_content: false,
       geos: [{ country_code: "sa", operation: "INCLUDE" }],
@@ -617,6 +619,9 @@ describe("viewing, editing and copying from the campaigns list", () => {
       targeting: { demographics: [{ min_age: "25", gender: "FEMALE", operation: "INCLUDE" }] },
     })
     expect(squad).not.toHaveProperty("id")
+    // An old ad group's empty placement goes out as automatic placement (Snapchat refuses none).
+    expect(squad.placement_v2).toEqual({ config: "AUTOMATIC" })
+    expect(squad).not.toHaveProperty("placement")
     // A start that has passed is not sent again as it was.
     expect(Date.parse(String(squad.start_time))).toBeGreaterThan(Date.parse("2026-01-01"))
     expect(account.store.ads.size).toBe(4)
