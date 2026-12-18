@@ -36,7 +36,7 @@ export const DANGER =
   "inline-flex h-11 items-center justify-center gap-2 rounded-[12px] border border-[#fecdca] bg-white px-4 text-[13px] font-semibold text-[#b42318] transition hover:bg-[#fef3f2] disabled:cursor-not-allowed disabled:opacity-60"
 export const CHIP = (active: boolean) =>
   cn(
-    "rounded-full border px-3.5 py-1.5 text-[12.5px] font-semibold transition-colors",
+    "inline-flex h-10 items-center rounded-full border px-4 text-[13px] font-semibold transition-colors",
     active ? "border-[#2563eb] bg-[#2563eb] text-white" : "border-[#e1e7f0] bg-white text-[#0b1738]"
   )
 
@@ -314,15 +314,15 @@ export function AddEntryChip({
         type="button"
         disabled={disabled}
         onClick={() => setOpen(true)}
-        className="inline-flex items-center gap-1 rounded-full border border-dashed border-[#2563eb] px-3.5 py-1.5 text-[12.5px] font-semibold text-[#2563eb] disabled:opacity-50"
+        className="inline-flex h-10 items-center gap-1.5 rounded-full border border-dashed border-[#2563eb] px-4 text-[13px] font-semibold text-[#2563eb] disabled:opacity-50"
       >
-        <Plus className="size-3.5" />
+        <Plus className="size-4" />
         {tx("إضافة", "Add")}
       </button>
     )
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded-full border border-[#2563eb] bg-white py-0.5 ps-3 pe-1">
+    <span className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[#2563eb] bg-white ps-4 pe-1.5">
       <input
         autoFocus
         value={name}
@@ -336,23 +336,23 @@ export function AddEntryChip({
           if (event.key === "Escape") setOpen(false)
         }}
         placeholder={tx("الاسم", "Name")}
-        className="w-32 bg-transparent text-[12.5px] outline-none"
+        className="h-full w-40 bg-transparent text-[13px] outline-none"
       />
       <button
         type="button"
         onClick={() => void submit()}
-        className="rounded-full bg-[#2563eb] p-1 text-white"
+        className="flex size-7 items-center justify-center rounded-full bg-[#2563eb] text-white"
         aria-label={tx("إضافة", "Add")}
       >
-        <Check className="size-3.5" />
+        <Check className="size-4" />
       </button>
       <button
         type="button"
         onClick={() => setOpen(false)}
-        className={cn("rounded-full p-1", MUTED)}
+        className={cn("flex size-7 items-center justify-center rounded-full", MUTED)}
         aria-label={tx("إلغاء", "Cancel")}
       >
-        <X className="size-3.5" />
+        <X className="size-4" />
       </button>
     </span>
   )

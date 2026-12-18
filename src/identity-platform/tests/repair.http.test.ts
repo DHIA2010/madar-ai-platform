@@ -179,6 +179,15 @@ describe("device repair", () => {
     expect(plugins.map((plugin: any) => plugin.id)).toEqual(["laundry", "repair"])
   })
 
+  it("takes in a device without a problem description", async () => {
+    const { token } = await signIn("repair-no-issue@example.com", "Repair No Issue")
+    const withoutIssue: Partial<typeof intake> = { ...intake }
+    delete withoutIssue.issue
+    const created = await call(token, "POST", "/v1/repair/tickets", withoutIssue)
+    expect(created.status).toBe(201)
+    expect(created.body.issue).toBe("")
+  })
+
   it("takes a device through checking, approval and repair, and invoices the parts at pickup", async () => {
     const { token, actor } = await signIn("repair-flow@example.com", "Repair Flow")
     const partId = await seedPart(actor.organizationId, actor.workspaceId ?? null)

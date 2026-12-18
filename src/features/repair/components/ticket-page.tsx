@@ -976,10 +976,12 @@ export function RepairTicketPage() {
                 </button>
               </div>
             ) : null}
-            <div className="mt-1 rounded-[12px] bg-[#f7f9fc] p-3">
-              <p className={cn("text-[11.5px] font-bold", MUTED)}>{tx("المشكلة", "Problem")}</p>
-              <p className="mt-0.5 leading-6 text-[#0b1738]">{ticket.issue}</p>
-            </div>
+            {ticket.issue ? (
+              <div className="mt-1 rounded-[12px] bg-[#f7f9fc] p-3">
+                <p className={cn("text-[11.5px] font-bold", MUTED)}>{tx("المشكلة", "Problem")}</p>
+                <p className="mt-0.5 leading-6 text-[#0b1738]">{ticket.issue}</p>
+              </div>
+            ) : null}
             {ticket.notes ? (
               <p className={cn("text-[12px]", MUTED)}>
                 {tx("ملاحظات", "Notes")}: {ticket.notes}

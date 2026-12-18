@@ -99,7 +99,7 @@ export function PublicRepairApprovalPage({ token }: { token: string }) {
           {view.customerName ? (
             <p className="text-[14px] text-[#344054]">مرحباً {view.customerName}،</p>
           ) : null}
-          <Block title="المشكلة">{view.issue}</Block>
+          {view.issue ? <Block title="المشكلة">{view.issue}</Block> : null}
           {view.diagnosis ? <Block title="ما وجده الفني">{view.diagnosis}</Block> : null}
 
           <div className="rounded-[14px] border border-[#eef2f7]">

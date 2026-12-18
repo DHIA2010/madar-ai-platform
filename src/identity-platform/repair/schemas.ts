@@ -50,7 +50,8 @@ const deviceFields = {
   passcode: optionalText(60),
   accessories: z.array(z.string().trim().max(60)).max(20).optional(),
   deviceCondition: optionalText(1000),
-  issue: z.string().trim().min(1).max(2000),
+  // Optional: the fault type chips often say enough.
+  issue: z.string().trim().max(2000).optional().default(""),
   faultType,
   estimate: amount.nullable().optional(),
   promisedAt: instant,

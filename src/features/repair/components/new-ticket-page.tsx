@@ -83,7 +83,6 @@ export function RepairNewTicketPage() {
   const [passcode, setPasscode] = useState("")
   const [showPasscode, setShowPasscode] = useState(false)
   const [accessories, setAccessories] = useState<string[]>([])
-  const [otherAccessory, setOtherAccessory] = useState("")
   const [condition, setCondition] = useState("")
   const [issue, setIssue] = useState("")
   const [fault, setFault] = useState("")
@@ -201,10 +200,6 @@ export function RepairNewTicketPage() {
   }
 
   async function save() {
-    if (!issue.trim()) {
-      toast.error(tx("اكتب مشكلة الجهاز.", "Describe the problem."))
-      return
-    }
     const depositAmount = Number(deposit) || 0
     if (depositAmount > 0 && !customer && !phone.trim()) {
       toast.error(tx("العربون يحتاج جوال العميل.", "A deposit needs the customer's mobile."))
@@ -216,7 +211,6 @@ export function RepairNewTicketPage() {
     }
     setSaving(true)
     try {
-      const extra = otherAccessory.trim()
       const ticket = await repairService.create({
         customerId: customer?.id ?? null,
         customerName: customer ? null : name.trim() || null,
@@ -228,7 +222,7 @@ export function RepairNewTicketPage() {
         serialNumber: serial.trim() || null,
         color: color.trim() || null,
         passcode: passcode.trim() || null,
-        accessories: extra ? [...accessories, extra] : accessories,
+        accessories,
         deviceCondition: condition.trim() || null,
         issue: issue.trim(),
         faultType: fault || null,
@@ -542,12 +536,6 @@ export function RepairNewTicketPage() {
                   />
                 ) : null}
               </div>
-              <input
-                value={otherAccessory}
-                onChange={(event) => setOtherAccessory(event.target.value)}
-                placeholder={tx("ملحق آخر", "Something else")}
-                className={FIELD}
-              />
               <label>
                 <span className={LABEL}>
                   {tx("حالة الجهاز عند الاستلام", "Condition as received")}

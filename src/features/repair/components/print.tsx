@@ -93,11 +93,17 @@ export function useRepairPrinter(terms: string | null) {
                     {tx("اللون", "Colour")}: {ticket.color}
                   </p>
                 ) : null}
-                <p>
-                  {tx("المشكلة", "Problem")}:{" "}
-                  {ticket.faultType ? `${entryLabel(FAULT_LABEL, ticket.faultType, ar)} - ` : ""}
-                  {ticket.issue}
-                </p>
+                {ticket.faultType || ticket.issue ? (
+                  <p>
+                    {tx("المشكلة", "Problem")}:{" "}
+                    {[
+                      ticket.faultType ? entryLabel(FAULT_LABEL, ticket.faultType, ar) : "",
+                      ticket.issue,
+                    ]
+                      .filter(Boolean)
+                      .join(" - ")}
+                  </p>
+                ) : null}
                 <p>
                   {tx("الملحقات", "Accessories")}:{" "}
                   {ticket.accessories.length
