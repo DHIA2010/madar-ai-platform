@@ -63,7 +63,7 @@ import {
 import { toast } from "sonner"
 
 import { AppError } from "@/lib/errors/app-error"
-import { printThermalReceipt } from "@/lib/print-thermal-receipt"
+import { printA4Invoice, printThermalReceipt } from "@/lib/print-thermal-receipt"
 import { createScanKeyBuffer, hasArabic } from "@/lib/scanner-keys"
 import { cn } from "@/lib/utils"
 import { localeDirection, type Locale } from "@/i18n/locales"
@@ -127,6 +127,7 @@ import { PendingSalesIndicator } from "@/features/pos/offline/PendingSalesIndica
 import { PosServiceWorkerRegistration } from "@/features/pos/offline/PosServiceWorkerRegistration"
 
 import { CreditNoteReceipt } from "./CreditNoteReceipt"
+import { A4InvoiceSheet } from "./A4InvoiceSheet"
 import { ThermalInvoiceReceipt } from "./ThermalInvoiceReceipt"
 import {
   type ExchangeDraft,
@@ -1538,9 +1539,27 @@ export default function CashierPage() {
   // "Both" in Settings -> طريقة تسليم الفاتورة: the cashier picks print or WhatsApp per sale.
   const [deliveryChoiceInvoice, setDeliveryChoiceInvoice] = useState<Invoice | null>(null)
 
+  // Settings -> الكاشير -> نوع الطباعة: a sale prints as a thermal receipt or an A4 page. Returns and
+  // exchanges always print thermal (their credit note has no A4 layout).
+  const printSaleOnA4 = posSettings.printFormat === "a4"
+
+  // Phones and tablets: the pinned cart bar steps aside while the cart itself is on screen, so it
+  // never covers the cart's own checkout and quick-action buttons.
+  const [cartInView, setCartInView] = useState(false)
+  // A callback ref, not a lookup on mount: the cart only renders once the page has loaded.
+  const [cartSection, setCartSection] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    if (!cartSection || typeof IntersectionObserver === "undefined") return
+    const observer = new IntersectionObserver(([entry]) => setCartInView(entry.isIntersecting), {
+      threshold: [0, 0.15],
+    })
+    observer.observe(cartSection)
+    return () => observer.disconnect()
+  }, [cartSection])
   const printReceipt = () => {
     window.setTimeout(() => {
-      printThermalReceipt("zatca-print-invoice")
+      if (printSaleOnA4) printA4Invoice()
+      else printThermalReceipt("zatca-print-invoice")
       // window.print() blocks until the print dialog closes, so this runs right as the cashier
       // lands back on the POS screen -- ready for the next barcode scan with no click needed.
       searchInputRef.current?.focus()
@@ -2817,7 +2836,10 @@ export default function CashierPage() {
     // actually wants on a small screen.
     <div
       dir={localeDirection(locale)}
-      className="flex flex-col gap-3 lg:h-[calc(100vh-10.5rem)] lg:overflow-hidden"
+      className={cn(
+        "flex flex-col gap-3 lg:h-[calc(100vh-10.5rem)] lg:overflow-hidden",
+        cart.length > 0 && !inLaundry && !inRepair && "pb-20 lg:pb-0"
+      )}
     >
       <PosServiceWorkerRegistration
         workspaceId={currentWorkspace?.id ?? null}
@@ -2828,7 +2850,7 @@ export default function CashierPage() {
       <div className="flex shrink-0 flex-wrap items-center gap-2.5 rounded-2xl border border-[#e8edf3] bg-white px-3 py-2.5">
         <span
           className={cn(
-            "flex items-center gap-1.5 rounded-full border border-[#e8edf3] px-3 py-1.5 text-[11.5px] font-semibold",
+            "hidden items-center gap-1.5 rounded-full border border-[#e8edf3] px-3 py-1.5 text-[11.5px] font-semibold sm:flex",
             HEADING
           )}
         >
@@ -2837,7 +2859,7 @@ export default function CashierPage() {
         </span>
         <span
           className={cn(
-            "flex items-center gap-1.5 rounded-full border border-[#e8edf3] px-3 py-1.5 text-[11.5px] font-semibold",
+            "hidden items-center gap-1.5 rounded-full border border-[#e8edf3] px-3 py-1.5 text-[11.5px] font-semibold sm:flex",
             HEADING
           )}
         >
@@ -2994,19 +3016,21 @@ export default function CashierPage() {
         )}
       >
         {posSettings.showCategoryPanel ? (
-          <section className="flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-[#e8edf3] bg-white p-3">
-            <div className="mb-2 flex shrink-0 items-center gap-1.5 px-1">
+          <section className="flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-[#e8edf3] bg-white p-2 lg:p-3">
+            <div className="mb-2 hidden shrink-0 items-center gap-1.5 px-1 lg:flex">
               <Grid2x2 className="size-4 text-[#8098b4]" />
               <span className={cn("text-[12.5px] font-bold", HEADING)}>
                 {t("categories.title")}
               </span>
             </div>
-            <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
+            {/* Below lg: one sideways-scrolling row of chips, so the categories don't push the
+                products a whole screen down on a phone. */}
+            <div className="flex min-h-0 flex-1 flex-row gap-1 overflow-x-auto lg:flex-col lg:overflow-x-visible lg:overflow-y-auto">
               <button
                 type="button"
                 onClick={() => selectCategory("all")}
                 className={cn(
-                  "flex items-center gap-2 rounded-[8px] px-2.5 py-2 text-start text-[12.5px] font-semibold",
+                  "flex shrink-0 items-center gap-2 whitespace-nowrap rounded-[8px] px-2.5 py-2 text-start text-[12.5px] font-semibold",
                   selectedCategory === "all"
                     ? "bg-[#eff6ff] text-[#2563eb]"
                     : "text-[#5b6b85] hover:bg-[#f7faff]"
@@ -3023,7 +3047,7 @@ export default function CashierPage() {
                   type="button"
                   onClick={() => selectCategory(category)}
                   className={cn(
-                    "flex items-center gap-2 rounded-[8px] px-2.5 py-2 text-start text-[12.5px] font-semibold",
+                    "flex shrink-0 items-center gap-2 whitespace-nowrap rounded-[8px] px-2.5 py-2 text-start text-[12.5px] font-semibold",
                     selectedCategory === category
                       ? "bg-[#eff6ff] text-[#2563eb]"
                       : "text-[#5b6b85] hover:bg-[#f7faff]"
@@ -3295,10 +3319,10 @@ export default function CashierPage() {
                         promotion
                           ? "border-[#fed7aa] hover:border-[#fb923c]"
                           : "border-[#e8edf3] hover:border-[#c7d9ff]",
-                        posSettings.useCompactMode ? "gap-1 p-1.5" : "gap-2 p-3"
+                        posSettings.useCompactMode ? "gap-1 p-1.5" : "gap-1.5 p-2 sm:gap-2 sm:p-3"
                       )}
                     >
-                      <div className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-[10px] bg-[#f4f7fc]">
+                      <div className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-[10px] bg-[#f4f7fc] sm:aspect-square">
                         {promotion ? (
                           <span
                             title={promotion.promotion.name}
@@ -3392,7 +3416,11 @@ export default function CashierPage() {
             the only flexible, scrolling part below -- keeps this panel's size constant, and its
             totals/checkout/quick-action controls always visible, regardless of how many lines are
             in the cart. */}
-        <section className="flex h-full min-h-0 flex-col gap-3 rounded-2xl border border-[#e8edf3] bg-white p-4">
+        <section
+          id="pos-cart"
+          ref={setCartSection}
+          className="flex h-full min-h-0 scroll-mt-4 flex-col gap-3 rounded-2xl border border-[#e8edf3] bg-white p-4"
+        >
           <div className="flex shrink-0 items-center justify-between gap-2">
             <h2 className={cn("text-[14px] font-extrabold", HEADING)}>{t("cart.currentOrder")}</h2>
             {cart.length > 0 ? (
@@ -5234,10 +5262,41 @@ export default function CashierPage() {
         />
       ) : null}
 
+      {/* Phones and tablets: the cart sits below every product, so a bar pinned to the bottom
+          keeps the item count and total in sight and jumps to the cart (and checkout) in a tap. */}
+      {cart.length > 0 && !inLaundry && !inRepair && !cartInView ? (
+        <button
+          type="button"
+          onClick={() =>
+            document
+              .getElementById("pos-cart")
+              ?.scrollIntoView({ behavior: "smooth", block: "start" })
+          }
+          className="fixed inset-x-3 bottom-3 z-40 flex h-14 items-center justify-between gap-3 rounded-2xl bg-[#2563eb] px-4 text-white shadow-[0_8px_24px_rgba(37,99,235,0.35)] lg:hidden"
+        >
+          <span className="flex items-center gap-2 text-[13px] font-bold">
+            <span className="relative">
+              <ShoppingCart className="size-5" />
+              <span className="absolute -end-2 -top-2 flex size-4.5 min-w-4.5 items-center justify-center rounded-full bg-white px-1 text-[10px] font-extrabold text-[#2563eb]">
+                {cart.length}
+              </span>
+            </span>
+            <span className="ms-1">{t("cart.viewCart")}</span>
+          </span>
+          <span className="text-[15px] font-extrabold">{formatAmount(total, locale)}</span>
+        </button>
+      ) : null}
+
       {(lastReturn || successInvoice || exchangePrint) &&
         typeof document !== "undefined" &&
         createPortal(
-          <div id="zatca-print-invoice" className="hidden print:block">
+          <div
+            id="zatca-print-invoice"
+            data-paper={
+              printSaleOnA4 && successInvoice && !exchangePrint && !lastReturn ? "a4" : "thermal"
+            }
+            className="hidden print:block"
+          >
             {exchangePrint ? (
               // An exchange prints both documents on one roll: the credit note for what came
               // back, then the new invoice.
@@ -5269,6 +5328,19 @@ export default function CashierPage() {
                 sellerLogoUrl={currentOrganization?.logoUrl ?? null}
                 paymentMethodNames={paymentMethodNameByCode}
               />
+            ) : successInvoice && printSaleOnA4 ? (
+              <A4InvoiceSheet
+                invoice={successInvoice}
+                paymentMethodNames={paymentMethodNameByCode}
+                qrDataUrl={successQrDataUrl}
+                sellerLogoUrl={currentOrganization?.logoUrl ?? null}
+                receiptTitleLines={
+                  posSettings.showReceiptTitle ? posSettings.receiptTitleLines : null
+                }
+                receiptDescriptionLines={
+                  posSettings.showReceiptTitle ? posSettings.receiptDescriptionLines : null
+                }
+              />
             ) : successInvoice ? (
               <ThermalInvoiceReceipt
                 invoice={successInvoice}
@@ -5289,6 +5361,7 @@ export default function CashierPage() {
       <style>{`
         @media print {
           body > *:not(#zatca-print-invoice):not(#laundry-print) { display: none !important; }
+          html, body { background: #ffffff !important; }
           /* 72mm, not the full 80mm roll width: a real thermal printer's actual printable area is
              narrower than the paper itself, and real browser print/PDF pipelines were still
              clipping the right edge of every RTL row even at 76mm -- flex "justify-between" rows
@@ -5297,7 +5370,8 @@ export default function CashierPage() {
              (centered header text has natural slack and never revealed it). This single width
              here is the ONLY place page width is set; ThermalInvoiceReceipt just fills whatever
              it's given (w-full, with its own inner padding as a second buffer). */
-          #zatca-print-invoice { width: 72mm; }
+          #zatca-print-invoice[data-paper="thermal"] { width: 72mm; }
+          #zatca-print-invoice[data-paper="a4"] { width: 100%; }
         }
         /* The @page height itself is set dynamically by printThermalReceipt() right before
            calling window.print() -- "auto" doesn't reliably stay one page in Chrome's real print

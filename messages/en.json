@@ -3035,6 +3035,7 @@
         "emptyTitle": "Cart is empty",
         "emptyHint": "Add products from the list to start an order",
         "currentOrder": "Current order",
+        "viewCart": "View cart & pay",
         "hold": "Hold",
         "holding": "Holding...",
         "clearAllAriaLabel": "Clear all",
@@ -4482,6 +4483,17 @@
             "print": "The receipt is printed as usual.",
             "whatsapp": "Nothing is printed -- the receipt is sent as a PDF to the customer's mobile on WhatsApp. If no mobile was entered, the cashier is asked for one.",
             "both": "The receipt is printed and also sent as a PDF to the customer's mobile on WhatsApp."
+          }
+        },
+        "printFormat": {
+          "label": "Cashier print type",
+          "options": {
+            "thermal": "Thermal",
+            "a4": "A4"
+          },
+          "hints": {
+            "thermal": "The cashier prints the invoice as a receipt on the thermal printer.",
+            "a4": "The cashier prints the invoice on a full A4 page. From the invoices page you can always pick thermal or A4."
           }
         }
       },
@@ -10268,6 +10280,8 @@
       "taxWithPercent": "Tax ({percent}%)",
       "total": "Total",
       "print": "Print",
+      "printThermal": "Thermal print (receipt)",
+      "printA4": "Print A4",
       "sendInvoice": "Send on WhatsApp",
       "salesPerson": "Seller"
     },

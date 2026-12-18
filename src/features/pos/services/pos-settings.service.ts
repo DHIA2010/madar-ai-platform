@@ -67,6 +67,8 @@ export interface PosSettings {
 
   // After a sale: print the receipt, send it to the customer on WhatsApp as a PDF, or both.
   receiptDelivery: "print" | "whatsapp" | "both"
+  // The paper the cashier prints a sale on. The invoices page offers both either way.
+  printFormat: "thermal" | "a4"
 
   updatedAt: string
 }
@@ -108,6 +110,7 @@ export const DEFAULT_POS_SETTINGS: PosSettings = {
   orderNumberResetMode: "daily",
   orderNumberMaxValue: null,
   receiptDelivery: "print",
+  printFormat: "thermal",
   updatedAt: new Date(0).toISOString(),
 }
 

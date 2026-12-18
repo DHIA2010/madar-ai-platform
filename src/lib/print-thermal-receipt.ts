@@ -40,3 +40,17 @@ export function printThermalReceipt(targetElementId: string) {
 
   window.print()
 }
+
+// The same print target as an A4 page (A4InvoiceSheet). Shares the page-size style with the
+// thermal print, so whichever was printed last never leaves its paper size behind.
+export function printA4Invoice() {
+  let pageSizeStyle = document.getElementById(PAGE_SIZE_STYLE_ID) as HTMLStyleElement | null
+  if (!pageSizeStyle) {
+    pageSizeStyle = document.createElement("style")
+    pageSizeStyle.id = PAGE_SIZE_STYLE_ID
+    document.head.appendChild(pageSizeStyle)
+  }
+  pageSizeStyle.textContent = "@page { size: A4; margin: 12mm; }"
+
+  window.print()
+}

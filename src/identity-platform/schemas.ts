@@ -489,6 +489,7 @@ export const posSettingsUpdateSchema = z
     orderNumberMaxValue: z.number().int().min(1).max(999999).nullable(),
     // After a sale: print, send on WhatsApp, or both. Defaults to printing for older clients.
     receiptDelivery: z.enum(["print", "whatsapp", "both"]).default("print"),
+    printFormat: z.enum(["thermal", "a4"]).default("thermal"),
   })
   .superRefine((value, ctx) => {
     if (

@@ -291,6 +291,33 @@ export function CashierSettingsPage() {
               </p>
             </div>
 
+            {/* The paper the cashier prints a sale on. The invoices page offers both either way. */}
+            <div>
+              <div className={cn("mb-1.5 text-[12px] font-semibold", MUTED)}>
+                {t("print.printFormat.label")}
+              </div>
+              <div className="flex gap-2">
+                {(["thermal", "a4"] as const).map((format) => (
+                  <button
+                    key={format}
+                    type="button"
+                    onClick={() => patch({ printFormat: format })}
+                    className={cn(
+                      "flex-1 rounded-[10px] border px-3 py-2 text-[12.5px] font-semibold transition-colors",
+                      (settings.printFormat ?? "thermal") === format
+                        ? "border-[#2878ff] bg-[#2878ff]/10 text-[#2878ff]"
+                        : "border-[#e1e7f0] bg-white text-[#5b6b85] hover:bg-[#f7f9fd]"
+                    )}
+                  >
+                    {t(`print.printFormat.options.${format}`)}
+                  </button>
+                ))}
+              </div>
+              <p className={cn("mt-1.5 text-[11px] leading-5", MUTED)}>
+                {t(`print.printFormat.hints.${settings.printFormat ?? "thermal"}`)}
+              </p>
+            </div>
+
             <ToggleRow
               title={t("print.autoPrintInvoice.title")}
               description={t("print.autoPrintInvoice.description")}

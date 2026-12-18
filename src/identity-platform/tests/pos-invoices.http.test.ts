@@ -1194,12 +1194,14 @@ describe("point-of-sale invoices", () => {
     expect(defaults.allowSplitPayment).toBe(true)
     expect(defaults.autoPrintInvoice).toBe(true)
     expect(defaults.receiptDelivery).toBe("print")
+    expect(defaults.printFormat).toBe("thermal")
 
     const saveResponse = await savePosSettings(token, {
       confirmSale: true,
       useCompactMode: true,
       copiesCount: 3,
       receiptDelivery: "both",
+      printFormat: "a4",
     })
     expect(saveResponse.status).toBe(200)
     const saved = (await saveResponse.json()) as Record<string, unknown>
@@ -1213,12 +1215,21 @@ describe("point-of-sale invoices", () => {
     expect(refetched.confirmSale).toBe(true)
     expect(refetched.copiesCount).toBe(3)
     expect(refetched.receiptDelivery).toBe("both")
+    expect(refetched.printFormat).toBe("a4")
 
     // An older client that doesn't send it gets printing back, never an error.
     expect((await savePosSettings(token, {})).status).toBe(200)
     expect(
       (
         (await (await savePosSettings(token, { receiptDelivery: "fax" })).json()) as {
+          code: string
+        }
+      ).code
+    ).toBe("VALIDATION_ERROR")
+    // Thermal or A4 only.
+    expect(
+      (
+        (await (await savePosSettings(token, { printFormat: "a5" })).json()) as {
           code: string
         }
       ).code

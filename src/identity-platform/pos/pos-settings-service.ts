@@ -52,10 +52,14 @@ export interface PosSettingsView {
   // After a sale: print the receipt, send it on WhatsApp (as a PDF), or both.
   receiptDelivery: ReceiptDelivery
 
+  // The paper the cashier prints a sale on: a thermal receipt or an A4 page (migration 219).
+  printFormat: PrintFormat
+
   updatedAt: string
 }
 
 export type ReceiptDelivery = "print" | "whatsapp" | "both"
+export type PrintFormat = "thermal" | "a4"
 
 export interface PosSettingsUpdateInput {
   allowBelowCostSale: boolean
@@ -88,6 +92,7 @@ export interface PosSettingsUpdateInput {
   orderNumberResetMode: "daily" | "max_value"
   orderNumberMaxValue: number | null
   receiptDelivery: ReceiptDelivery
+  printFormat: PrintFormat
 }
 
 // Every default here matches the platform's actual, already-shipped unconditional behavior --
@@ -124,6 +129,7 @@ export const DEFAULT_POS_SETTINGS: Omit<PosSettingsView, "updatedAt"> = {
   orderNumberResetMode: "daily",
   orderNumberMaxValue: null,
   receiptDelivery: "print",
+  printFormat: "thermal",
 }
 
 // Same null-vs-empty-array handling as invoices-service.ts's own toNotesLines -- a jsonb column
@@ -169,6 +175,7 @@ function mapRow(row: Record<string, unknown>): PosSettingsView {
         ? null
         : Number(row.order_number_max_value),
     receiptDelivery: (row.receipt_delivery as ReceiptDelivery | undefined) ?? "print",
+    printFormat: row.print_format === "a4" ? "a4" : "thermal",
     updatedAt: new Date(row.updated_at as string).toISOString(),
   }
 }
@@ -213,9 +220,10 @@ export class PosSettingsService {
         enable_barcode_scanner, play_scan_sound, offline_mode_enabled,
         show_receipt_title, receipt_title_lines, receipt_description_lines,
         show_order_number, order_number_reset_mode, order_number_max_value,
-        created_by_user_id, updated_by_user_id, created_at, updated_at, receipt_delivery
+        created_by_user_id, updated_by_user_id, created_at, updated_at, receipt_delivery,
+        print_format
       ) values (
-        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28::jsonb,$29::jsonb,$30,$31,$32,$33,$33,now(),now(),$34
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28::jsonb,$29::jsonb,$30,$31,$32,$33,$33,now(),now(),$34,$35
       )
       on conflict (organization_id, coalesce(workspace_id, '00000000-0000-0000-0000-000000000000'))
       do update set
@@ -249,6 +257,7 @@ export class PosSettingsService {
         order_number_reset_mode = excluded.order_number_reset_mode,
         order_number_max_value = excluded.order_number_max_value,
         receipt_delivery = excluded.receipt_delivery,
+        print_format = excluded.print_format,
         updated_by_user_id = excluded.updated_by_user_id,
         updated_at = now()
       returning *
@@ -288,6 +297,7 @@ export class PosSettingsService {
         input.orderNumberMaxValue,
         actorUserId,
         input.receiptDelivery,
+        input.printFormat,
       ]
     )
 

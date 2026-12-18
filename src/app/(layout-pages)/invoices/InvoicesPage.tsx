@@ -14,7 +14,7 @@
 // from here produces the same real 80mm receipt a customer would have gotten at the till.
 
 import { useEffect, useMemo, useRef, useState } from "react"
-import { createPortal } from "react-dom"
+import { createPortal, flushSync } from "react-dom"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import QRCode from "qrcode"
@@ -42,11 +42,12 @@ import {
 import { toast } from "sonner"
 
 import { AppError } from "@/lib/errors/app-error"
-import { printThermalReceipt } from "@/lib/print-thermal-receipt"
+import { printA4Invoice, printThermalReceipt } from "@/lib/print-thermal-receipt"
 import { cn } from "@/lib/utils"
 import { ROUTES } from "@/constants/routes"
 import { localeDirection, type Locale } from "@/i18n/locales"
 import { useWorkspace } from "@/features/workspace"
+import { A4InvoiceSheet } from "@/app/(layout-pages)/pos/A4InvoiceSheet"
 import { ThermalInvoiceReceipt } from "@/app/(layout-pages)/pos/ThermalInvoiceReceipt"
 import { CreditNoteReceipt } from "@/app/(layout-pages)/pos/CreditNoteReceipt"
 import {
@@ -84,6 +85,10 @@ import {
 
 import {
   AppDateRangeFilter,
+  AppDropdownMenu,
+  AppDropdownMenuContent,
+  AppDropdownMenuItem,
+  AppDropdownMenuTrigger,
   AppSearchableSelect,
   AppSelect,
   AppSelectContent,
@@ -360,6 +365,14 @@ export default function InvoicesPage() {
   // The just-created credit note is printed once right after, then cleared so the shared print
   // target (bottom of this file) reverts to the selected invoice.
   const [lastReturn, setLastReturn] = useState<InvoiceReturn | null>(null)
+  // The paper the selected invoice is printed on from here: a thermal receipt or an A4 page. Both
+  // layouts stay mounted in the print target (so each one's QR is ready); this picks the one shown.
+  const [printPaper, setPrintPaper] = useState<"thermal" | "a4">("thermal")
+  const printInvoice = (paper: "thermal" | "a4") => {
+    flushSync(() => setPrintPaper(paper))
+    if (paper === "a4") printA4Invoice()
+    else printThermalReceipt("invoice-print-target")
+  }
   const [lastReturnQrDataUrl, setLastReturnQrDataUrl] = useState<string | null>(null)
   const router = useRouter()
   const invoiceReturn = useInvoiceReturn({
@@ -800,6 +813,7 @@ export default function InvoicesPage() {
             workspaceName={workspaceName(selectedInvoice.workspaceId)}
             paymentMethodName={paymentMethodLabel(selectedInvoice)}
             onZatcaChange={(patch) => patchInvoice(selectedInvoice.id, patch)}
+            onPrint={printInvoice}
             onClose={() => setSelectedInvoice(null)}
           />
         ) : null}
@@ -835,7 +849,11 @@ export default function InvoicesPage() {
       {(lastReturn || selectedInvoice) &&
         typeof document !== "undefined" &&
         createPortal(
-          <div id="invoice-print-target" className="hidden print:block">
+          <div
+            id="invoice-print-target"
+            data-paper={lastReturn ? "thermal" : printPaper}
+            className="hidden print:block"
+          >
             {lastReturn ? (
               <CreditNoteReceipt
                 creditNote={lastReturn}
@@ -844,17 +862,34 @@ export default function InvoicesPage() {
                 paymentMethodNames={paymentMethodNameByCode}
               />
             ) : selectedInvoice ? (
-              <ThermalInvoiceReceipt
-                invoice={selectedInvoice}
-                paymentMethodNames={paymentMethodNameByCode}
-                sellerLogoUrl={currentOrganization?.logoUrl ?? null}
-                receiptTitleLines={
-                  posSettings.showReceiptTitle ? posSettings.receiptTitleLines : null
-                }
-                receiptDescriptionLines={
-                  posSettings.showReceiptTitle ? posSettings.receiptDescriptionLines : null
-                }
-              />
+              <>
+                <div className={printPaper === "thermal" ? undefined : "hidden"}>
+                  <ThermalInvoiceReceipt
+                    invoice={selectedInvoice}
+                    paymentMethodNames={paymentMethodNameByCode}
+                    sellerLogoUrl={currentOrganization?.logoUrl ?? null}
+                    receiptTitleLines={
+                      posSettings.showReceiptTitle ? posSettings.receiptTitleLines : null
+                    }
+                    receiptDescriptionLines={
+                      posSettings.showReceiptTitle ? posSettings.receiptDescriptionLines : null
+                    }
+                  />
+                </div>
+                <div className={printPaper === "a4" ? undefined : "hidden"}>
+                  <A4InvoiceSheet
+                    invoice={selectedInvoice}
+                    paymentMethodNames={paymentMethodNameByCode}
+                    sellerLogoUrl={currentOrganization?.logoUrl ?? null}
+                    receiptTitleLines={
+                      posSettings.showReceiptTitle ? posSettings.receiptTitleLines : null
+                    }
+                    receiptDescriptionLines={
+                      posSettings.showReceiptTitle ? posSettings.receiptDescriptionLines : null
+                    }
+                  />
+                </div>
+              </>
             ) : null}
           </div>,
           document.body
@@ -862,7 +897,9 @@ export default function InvoicesPage() {
       <style>{`
         @media print {
           body > *:not(#invoice-print-target) { display: none !important; }
-          #invoice-print-target { width: 72mm; }
+          html, body { background: #ffffff !important; }
+          #invoice-print-target[data-paper="thermal"] { width: 72mm; }
+          #invoice-print-target[data-paper="a4"] { width: 100%; }
         }
         /* The @page height is set dynamically by printThermalReceipt() right before printing --
            see src/lib/print-thermal-receipt.ts for why a fixed height doesn't work reliably. */
@@ -876,12 +913,14 @@ function InvoiceDetailPanel({
   workspaceName,
   paymentMethodName,
   onZatcaChange,
+  onPrint,
   onClose,
 }: {
   invoice: Invoice
   workspaceName: string
   paymentMethodName: string
   onZatcaChange: (patch: Partial<Invoice>) => void
+  onPrint: (paper: "thermal" | "a4") => void
   onClose: () => void
 }) {
   const t = useTranslations("invoices")
@@ -995,14 +1034,34 @@ function InvoiceDetailPanel({
       />
 
       <div className="flex items-center gap-2">
-        <Button
-          variant="outline"
-          className="h-10 flex-1 gap-2 rounded-[10px] border-[#e8edf3] text-[12.5px] font-semibold text-[#5b6b85] hover:border-[#c7d9ff] hover:text-[#0d1b3e]"
-          onClick={() => printThermalReceipt("invoice-print-target")}
-        >
-          <Printer className="size-4" />
-          {t("detail.print")}
-        </Button>
+        {/* Not modal: a modal menu that opens the print dialog can leave the page unclickable. */}
+        <AppDropdownMenu modal={false}>
+          <AppDropdownMenuTrigger asChild>
+            <Button
+              variant="outline"
+              className="h-10 flex-1 gap-2 rounded-[10px] border-[#e8edf3] text-[12.5px] font-semibold text-[#5b6b85] hover:border-[#c7d9ff] hover:text-[#0d1b3e]"
+            >
+              <Printer className="size-4" />
+              {t("detail.print")}
+            </Button>
+          </AppDropdownMenuTrigger>
+          <AppDropdownMenuContent align="end" className="min-w-[180px] rounded-[12px] p-1.5">
+            <AppDropdownMenuItem
+              className="flex h-11 cursor-pointer items-center gap-2.5 rounded-[8px] px-3 text-[13px] font-semibold text-[#0b1738]"
+              onSelect={() => window.setTimeout(() => onPrint("thermal"), 0)}
+            >
+              <Printer className="size-4 text-[#6b7b96]" />
+              {t("detail.printThermal")}
+            </AppDropdownMenuItem>
+            <AppDropdownMenuItem
+              className="flex h-11 cursor-pointer items-center gap-2.5 rounded-[8px] px-3 text-[13px] font-semibold text-[#0b1738]"
+              onSelect={() => window.setTimeout(() => onPrint("a4"), 0)}
+            >
+              <FileText className="size-4 text-[#6b7b96]" />
+              {t("detail.printA4")}
+            </AppDropdownMenuItem>
+          </AppDropdownMenuContent>
+        </AppDropdownMenu>
         <Button
           className="h-10 flex-1 gap-2 rounded-[10px] bg-[#eff6ff] text-[12.5px] font-semibold text-[#2563eb] hover:bg-[#dbeafe]"
           onClick={() => setWhatsAppOpen(true)}
