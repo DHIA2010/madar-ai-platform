@@ -97,12 +97,15 @@ export function ApplicationsMarketplace() {
 
   return (
     <div
-      className={cn(cairo.className, "flex h-full min-h-0 flex-col bg-[#f7f9fd] px-6 py-5")}
+      className={cn(
+        cairo.className,
+        "h-full overflow-y-auto bg-[#f7f9fd] px-4 py-4 lg:flex lg:min-h-0 lg:flex-col lg:overflow-visible lg:px-6 lg:py-5"
+      )}
       dir={localeDirection(locale as Locale)}
     >
       {/* Header */}
-      <div className="mb-3.5 shrink-0 overflow-hidden rounded-[14px] border border-[#e1e7f0] bg-gradient-to-l from-[#eef4ff] to-white px-6 py-6">
-        <div className="flex items-start justify-between gap-4">
+      <div className="mb-3.5 shrink-0 overflow-hidden rounded-[14px] border border-[#e1e7f0] bg-gradient-to-l from-[#eef4ff] to-white px-4 py-5 sm:px-6 sm:py-6">
+        <div className="flex flex-col items-start gap-3 sm:flex-row sm:justify-between sm:gap-4">
           <div>
             <div className="flex items-center gap-1.5 text-[#2878ff]">
               <Sparkles className="size-4" />
@@ -127,7 +130,7 @@ export function ApplicationsMarketplace() {
 
       {/* Section: apps, plugins or offers */}
       <div className="mb-3.5 flex shrink-0">
-        <div className="inline-flex rounded-[12px] border border-[#e1e7f0] bg-white p-1">
+        <div className="inline-flex max-w-full overflow-x-auto rounded-[12px] border border-[#e1e7f0] bg-white p-1">
           {(
             [
               ["apps", ar ? "التطبيقات" : "Apps", LayoutGrid],
@@ -142,7 +145,7 @@ export function ApplicationsMarketplace() {
               type="button"
               onClick={() => showSection(key)}
               className={cn(
-                "inline-flex h-9 items-center gap-1.5 rounded-[9px] px-4 text-[13px] font-bold transition-colors",
+                "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[9px] px-3 text-[13px] font-bold transition-colors sm:px-4",
                 section === key ? "bg-[#2563eb] text-white" : "text-[#4c5d79] hover:text-[#0b1738]"
               )}
             >
@@ -159,11 +162,11 @@ export function ApplicationsMarketplace() {
       </div>
 
       {section === "offers" ? (
-        <div className="min-h-0 flex-1 overflow-y-auto pb-4">
+        <div className="pb-4 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
           <OffersSection offers={offers ?? []} />
         </div>
       ) : section === "plugins" ? (
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
           <PluginsPage embedded hasPos={hasPos} />
         </div>
       ) : (
@@ -189,14 +192,16 @@ export function ApplicationsMarketplace() {
             />
           </div>
 
-          {/* Application cards -- the only flexible child, so it's the only thing that ever
+          {/* Application cards -- on large screens the only flexible child, so it's the only thing that ever
           scrolls; header/search/tabs above and مدار الكامل below are shrink-0 and always
           fully visible. The panel border + visible (not hover-only) scrollbar make it read
-          as a distinct scroll area instead of looking like clipped/broken content. */}
-          <div className="mb-3.5 min-h-0 flex-1 overflow-hidden rounded-[14px] border border-[#e1e7f0] bg-white/60">
+          as a distinct scroll area instead of looking like clipped/broken content. On phones and
+          tablets the whole page scrolls instead: the header and filters alone fill a phone's height,
+          which left the cards no room at all. */}
+          <div className="mb-3.5 rounded-[14px] border border-[#e1e7f0] bg-white/60 lg:min-h-0 lg:flex-1 lg:overflow-hidden">
             <div
               className={cn(
-                "h-full overflow-y-auto p-3.5",
+                "p-3.5 lg:h-full lg:overflow-y-auto",
                 "[&::-webkit-scrollbar]:w-1.5",
                 "[&::-webkit-scrollbar-track]:bg-transparent",
                 "[&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#d8e0ee]"
