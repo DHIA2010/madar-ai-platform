@@ -15,7 +15,7 @@ alter table subscription_activation_requests
     check (application in (
       'advertising', 'ecommerce', 'pos', 'madarApps', 'procurement', 'expenses', 'ai',
       'customReports', 'promotions', 'invoicing', 'accounting', 'booking',
-      'loyalty', 'whatsapp', 'madarComplete'
+      'loyalty', 'whatsapp', 'menu', 'madarComplete'
     ));
 
 alter table chat_sessions
@@ -33,5 +33,5 @@ alter table billing_moyasar_payments
     check (application in (
       'advertising', 'ecommerce', 'pos', 'madarApps', 'procurement', 'expenses', 'ai',
       'customReports', 'promotions', 'invoicing', 'accounting', 'booking',
-      'loyalty', 'whatsapp', 'madarComplete'
+      'loyalty', 'whatsapp', 'menu', 'madarComplete'
     ));

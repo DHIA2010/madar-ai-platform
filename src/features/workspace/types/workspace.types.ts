@@ -71,6 +71,7 @@ export interface OrganizationSettings {
   accountingEnabled?: boolean
   bookingEnabled?: boolean
   loyaltyEnabled?: boolean
+  menuEnabled?: boolean
   whatsappEnabled?: boolean
   // Set on approval of a subscription activation request -- the account-wide tier chosen at
   // request time.
@@ -98,6 +99,7 @@ export interface OrganizationSettings {
   accountingTrialEndsAt?: string
   bookingTrialEndsAt?: string
   loyaltyTrialEndsAt?: string
+  menuTrialEndsAt?: string
   whatsappTrialEndsAt?: string
   customReportsTrialUsed?: boolean
   promotionsTrialUsed?: boolean
@@ -105,6 +107,7 @@ export interface OrganizationSettings {
   accountingTrialUsed?: boolean
   bookingTrialUsed?: boolean
   loyaltyTrialUsed?: boolean
+  menuTrialUsed?: boolean
   whatsappTrialUsed?: boolean
   madarCompleteTrialUsed?: boolean
 }

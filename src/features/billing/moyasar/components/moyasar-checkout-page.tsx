@@ -41,6 +41,7 @@ const VALID_APPLICATIONS: ReadonlySet<string> = new Set<PurchasableApplication>(
   "accounting",
   "booking",
   "loyalty",
+  "menu",
   "whatsapp",
   "madarComplete",
 ])

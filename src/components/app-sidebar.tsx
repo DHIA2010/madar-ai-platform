@@ -57,6 +57,9 @@ import {
   ListTree,
   Lock,
   Megaphone,
+  Palette,
+  QrCode,
+  UtensilsCrossed,
   NotebookPen,
   PackageSearch,
   Radio,
@@ -104,6 +107,7 @@ const ANY_APPLICATION: ApplicationCategoryId[] = [
   "accounting",
   "booking",
   "loyalty",
+  "menu",
 ]
 
 // The sidebar component used in the app layout. It receives an `onHoverChange` prop to notify the parent layout when the sidebar is hovered or not.
@@ -346,6 +350,23 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
         { title: t("loyaltyCampaigns"), url: ROUTES.loyaltyCampaigns, icon: <Megaphone /> },
         { title: t("loyaltyCard"), url: ROUTES.loyaltyCard, icon: <CreditCard /> },
         { title: t("loyaltySettings"), url: ROUTES.loyaltySettings, icon: <Settings2 /> },
+      ],
+    },
+    // The Electronic Menu -- its own subscription (menuEnabled), enforced server-side by
+    // subscriptions/app-access.ts on every /v1/menu/ route.
+    {
+      title: t("menu"),
+      url: ROUTES.menu,
+      icon: <UtensilsCrossed className="text-orange-700" />,
+      permission: "menu:view",
+      applications: ["menu"],
+      items: [
+        { title: t("menuOverview"), url: ROUTES.menu, icon: <LayoutDashboard /> },
+        { title: t("menuOrders"), url: ROUTES.menuOrders, icon: <ClipboardList /> },
+        { title: t("menuItems"), url: ROUTES.menuItems, icon: <UtensilsCrossed /> },
+        { title: t("menuTables"), url: ROUTES.menuTables, icon: <QrCode /> },
+        { title: t("menuDesign"), url: ROUTES.menuDesign, icon: <Palette /> },
+        { title: t("menuSettings"), url: ROUTES.menuSettings, icon: <Settings2 /> },
       ],
     },
     // Laundry -- a sector plugin of the cashier: shown while the business has it switched on

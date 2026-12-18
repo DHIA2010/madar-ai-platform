@@ -23,6 +23,7 @@ export type IamPermissionModule =
   | "invoicing"
   | "booking"
   | "loyalty"
+  | "menu"
   | "accounting"
   | "suppliers"
   | "purchases"

@@ -56,6 +56,7 @@ const SETTINGS_TEXT_KEYS = [
   "accountingTrialEndsAt",
   "bookingTrialEndsAt",
   "loyaltyTrialEndsAt",
+  "menuTrialEndsAt",
   "whatsappTrialEndsAt",
 ] as const
 
@@ -91,6 +92,7 @@ const APPLICATION_BOOLEAN_KEYS = [
   "accountingEnabled",
   "bookingEnabled",
   "loyaltyEnabled",
+  "menuEnabled",
   "whatsappEnabled",
   // Trial-used flags share the same "default false, not undefined" reasoning -- a trial being
   // available is a real boolean the activation dialog has to check, not a possibly-missing one.
@@ -107,6 +109,7 @@ const APPLICATION_BOOLEAN_KEYS = [
   "accountingTrialUsed",
   "bookingTrialUsed",
   "loyaltyTrialUsed",
+  "menuTrialUsed",
   "whatsappTrialUsed",
 ] as const
 

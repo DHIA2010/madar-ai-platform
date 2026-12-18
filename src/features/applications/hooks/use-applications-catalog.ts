@@ -49,6 +49,7 @@ const CATEGORY_ORDER: ApplicationCategoryId[] = [
   "accounting",
   "booking",
   "loyalty",
+  "menu",
   "whatsapp",
 ]
 

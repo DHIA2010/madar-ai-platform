@@ -39,6 +39,7 @@ const MOCK_APPLICATIONS = [
   "accounting",
   "booking",
   "loyalty",
+  "menu",
   "whatsapp",
 ] as const
 

@@ -23,6 +23,7 @@ const APP_LABEL: Record<string, string> = {
   accounting: "المحاسبة",
   booking: "الحجوزات",
   loyalty: "الولاء",
+  menu: "المنيو الإلكتروني",
   whatsapp: "مراسلة واتساب",
   madarApps: "تطبيقات مدار",
   madarComplete: "مدار الكامل",

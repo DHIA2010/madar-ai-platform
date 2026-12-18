@@ -35,6 +35,7 @@ export const IAM_PERMISSION_GROUPS: IamPermissionGroup[] = [
   { module: "invoicing", label: "Invoicing", actions: ["view", "manage"] },
   { module: "booking", label: "Booking", actions: ["view", "manage"] },
   { module: "loyalty", label: "Loyalty", actions: ["view", "manage"] },
+  { module: "menu", label: "Electronic menu", actions: ["view", "manage"] },
   { module: "accounting", label: "Accounting", actions: ["view", "manage"] },
   { module: "suppliers", label: "Suppliers", actions: ["view", "manage"] },
   { module: "purchases", label: "Purchases", actions: ["view", "manage"] },

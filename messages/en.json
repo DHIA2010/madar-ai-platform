@@ -125,7 +125,14 @@
       "repairTickets": "Devices",
       "repairNew": "Receive a device",
       "repairReports": "Reports",
-      "repairSettings": "Settings"
+      "repairSettings": "Settings",
+      "menu": "Electronic menu",
+      "menuOverview": "Overview",
+      "menuOrders": "Orders",
+      "menuItems": "Menu",
+      "menuTables": "Tables & QR",
+      "menuDesign": "Design",
+      "menuSettings": "Settings"
     }
   },
   "auth": {
@@ -948,6 +955,19 @@
           "Custom daily report and ads report",
           "WhatsApp campaigns to your customers (advanced)",
           "Audiences, scheduling and results (advanced)"
+        ]
+      },
+      "menu": {
+        "name": "Electronic menu",
+        "shortDescription": "Your restaurant's or café's menu on the customer's phone by QR code, with ordering from the table.",
+        "detailDescription": "An electronic menu for your restaurant or café: the customer scans the QR code on the table and the menu opens on their phone with no app, in Arabic and English, with item pictures, sizes, extras, calories and allergens. They order from their table or for pickup, the order reaches your orders board at once with a sound, and they follow its status on their phone. Each table has its own QR code with call-the-waiter and ask-for-the-bill buttons, and with the cashier an order becomes a tax invoice in one press.",
+        "priceLabel": "From SAR 99 / month",
+        "features": [
+          "A QR menu in Arabic and English, with item pictures",
+          "Ordering from the table or for pickup, with a live orders board",
+          "A QR code for each table, with call-the-waiter and ask-for-the-bill",
+          "Sizes, extras, calories and allergens",
+          "A tax invoice from the order, with the cashier"
         ]
       }
     },
@@ -6348,6 +6368,10 @@
         "tax": {
           "label": "Taxes",
           "pages": ["Taxes"]
+        },
+        "menu": {
+          "label": "Electronic menu",
+          "pages": ["Menu, tables and design", "Orders board and waiter calls"]
         }
       },
       "toggleAll": "Enable all",
@@ -6662,7 +6686,8 @@
         "accounting": "Accounting",
         "booking": "Booking",
         "loyalty": "Loyalty",
-        "whatsapp": "WhatsApp Messaging"
+        "whatsapp": "WhatsApp Messaging",
+        "menu": "Electronic menu"
       }
     }
   },
@@ -6866,7 +6891,8 @@
           "accounting": "Accounting",
           "booking": "Booking",
           "loyalty": "Loyalty",
-          "whatsapp": "WhatsApp Messaging"
+          "whatsapp": "WhatsApp Messaging",
+          "menu": "Electronic menu"
         }
       },
       "types": {
@@ -6933,6 +6959,18 @@
         "booking_waitlist": {
           "title": "New waiting-list request: {customerName}",
           "description": "{serviceName} — {when}"
+        },
+        "menu_order_new": {
+          "title": "New menu order no. {number}",
+          "description": "{place} — SAR {total}"
+        },
+        "menu_call_waiter": {
+          "title": "{place} is calling the waiter",
+          "description": "Open the orders board"
+        },
+        "menu_call_bill": {
+          "title": "{place} is asking for the bill",
+          "description": "Open the orders board"
         }
       }
     }

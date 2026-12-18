@@ -9,6 +9,9 @@ import {
   Bell,
   BellOff,
   CalendarClock,
+  BellRing,
+  ReceiptText,
+  UtensilsCrossed,
   CalendarX,
   CheckCheck,
   CreditCard,
@@ -54,6 +57,9 @@ const TYPE_STYLE: Record<NotificationType, { icon: LucideIcon; tone: string }> =
   booking_new: { icon: CalendarCheck, tone: "bg-violet-50 text-violet-600" },
   booking_cancelled: { icon: CalendarX, tone: "bg-rose-50 text-rose-600" },
   booking_waitlist: { icon: CalendarClock, tone: "bg-amber-50 text-amber-600" },
+  menu_order_new: { icon: UtensilsCrossed, tone: "bg-orange-50 text-orange-600" },
+  menu_call_waiter: { icon: BellRing, tone: "bg-amber-50 text-amber-600" },
+  menu_call_bill: { icon: ReceiptText, tone: "bg-sky-50 text-sky-600" },
 }
 
 // "قبل ٥ دقائق" / "5 minutes ago", in the reader's language.
@@ -133,6 +139,10 @@ export function NotificationDropdown() {
       reason: String(p.reason ?? ""),
       serviceName: String(p.serviceName ?? ""),
       when: String(p.when ?? ""),
+      // The Electronic Menu: an order's number, where it came from and its total.
+      number: String(p.number ?? ""),
+      place: String(p.place ?? ""),
+      total: formatNumber(p.total),
     }
     const variant =
       item.type === "subscription_ending" && p.kind === "trial"

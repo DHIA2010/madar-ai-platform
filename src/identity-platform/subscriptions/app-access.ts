@@ -22,6 +22,7 @@ type GatedApplication =
   | "accounting"
   | "booking"
   | "loyalty"
+  | "menu"
 
 interface AccessRule {
   prefix: string
@@ -49,6 +50,7 @@ const RULES: AccessRule[] = [
   { prefix: "/v1/accounting/", applications: ["accounting"] },
   { prefix: "/v1/booking/", applications: ["booking"] },
   { prefix: "/v1/loyalty/", applications: ["loyalty"] },
+  { prefix: "/v1/menu/", applications: ["menu"] },
   // The sector plugins (laundry...) complete the cashier: they come with POS and are switched on
   // or off by the business itself (plugins/service.ts).
   { prefix: "/v1/laundry/", applications: ["pos"] },

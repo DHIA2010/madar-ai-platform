@@ -35,6 +35,8 @@ const SESSION_FREE_PATHS = [
   // Joining a loyalty programme and a member's own card: the same.
   ROUTES.publicLoyaltyJoinRoot,
   ROUTES.publicLoyaltyCardRoot,
+  // A restaurant's menu, opened by its customers from a QR code.
+  ROUTES.publicMenuRoot,
   // The link inside a WhatsApp message from Madar's sales team: opened by anyone.
   ROUTES.publicOutreachRoot,
 ]

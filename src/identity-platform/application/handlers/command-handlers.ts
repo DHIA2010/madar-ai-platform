@@ -1370,6 +1370,7 @@ export class IdentityCommandHandlers {
     accounting: "accountingEnabled",
     booking: "bookingEnabled",
     loyalty: "loyaltyEnabled",
+    menu: "menuEnabled",
     whatsapp: "whatsappEnabled",
   }
 

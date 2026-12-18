@@ -42,6 +42,7 @@ import { CrmProspectFinder } from "../../crm/prospects"
 import { handleAccountingRoute } from "./accounting-routes"
 import { handleBookingRoute, handlePublicBookingRoute } from "./booking-routes"
 import { handleLoyaltyRoute, handlePublicLoyaltyRoute } from "./loyalty-routes"
+import { handleMenuRoute, handlePublicMenuRoute } from "./menu-routes"
 import { handleHomeTargetRoute } from "./home-target-routes"
 import { handleLaundryRoute } from "./laundry-routes"
 import { handleRepairRoute } from "./repair-routes"
@@ -68,6 +69,7 @@ import { BookingPayments } from "../../booking/payments"
 import { BookingService } from "../../booking/service"
 import { LoyaltyCampaigns, registerLoyaltyCampaigns } from "../../loyalty/campaigns"
 import { LoyaltyPush, registerLoyaltyPush } from "../../loyalty/push"
+import { MenuService } from "../../menu/service"
 import { LoyaltyService } from "../../loyalty/service"
 import { LoyaltyWallet, walletConfigFromEnv } from "../../loyalty/wallet"
 import { SalesInvoicesService } from "../../invoicing/invoices-service"
@@ -1363,14 +1365,33 @@ export function createIdentityApiServer(
           taxRatesService
         )
       : null
-  // A booking service made from a "service" product follows that product's name and price.
-  if (productCatalogService && bookingService) {
+  // The Electronic Menu: a served order becomes a tax invoice where the cashier is there.
+  const menuService = container.infrastructure.database
+    ? new MenuService(
+        container.infrastructure.database,
+        posInvoicesService && taxRatesService
+          ? { invoices: posInvoicesService, taxRates: taxRatesService }
+          : null
+      )
+    : null
+  // A booking service made from a "service" product follows that product's name and price, and
+  // a menu item made from a product follows its price.
+  if (productCatalogService) {
     productCatalogService.onChanged = (organizationId, productId) => {
-      void bookingService
-        .productChanged(organizationId, productId)
-        .catch((error: unknown) =>
-          console.error("booking.product_changed_failed", { productId, error })
-        )
+      if (bookingService) {
+        void bookingService
+          .productChanged(organizationId, productId)
+          .catch((error: unknown) =>
+            console.error("booking.product_changed_failed", { productId, error })
+          )
+      }
+      if (menuService) {
+        void menuService
+          .productChanged(organizationId, productId)
+          .catch((error: unknown) =>
+            console.error("menu.product_changed_failed", { productId, error })
+          )
+      }
     }
   }
   const salesLeadService = container.infrastructure.database
@@ -2938,6 +2959,26 @@ export function createIdentityApiServer(
         if (handled) return
       }
 
+      // Public: a restaurant's menu page, a customer's order and a table's call.
+      if (url.pathname.startsWith("/v1/public/menu/")) {
+        const handled = await handlePublicMenuRoute({
+          method,
+          url,
+          service: menuService,
+          send,
+          readJsonBody: () => readJsonBody(request),
+          limit: async (bucket, max, windowMs) => {
+            const decision = await container.infrastructure.rateLimiter?.check(
+              `${bucket}:${context.ipAddress}`,
+              max,
+              windowMs
+            )
+            return !decision || decision.allowed
+          },
+        })
+        if (handled) return
+      }
+
       // Public: a business's booking page, and a customer's own booking by its link.
       if (url.pathname.startsWith("/v1/public/booking/")) {
         const handled = await handlePublicBookingRoute({
@@ -3853,6 +3894,36 @@ export function createIdentityApiServer(
           invoicer: bookingInvoicer,
           payments: bookingPayments,
           database: container.infrastructure.database ?? null,
+          uploadImage: container.infrastructure.objectStorage
+            ? (organizationId, body, contentType) => {
+                const extension = contentType === "image/jpeg" ? "jpg" : contentType.split("/")[1]
+                return container.infrastructure.objectStorage!.uploadPublicObject({
+                  key: `products/${organizationId}/${randomUUID()}.${extension}`,
+                  body,
+                  contentType,
+                })
+              }
+            : null,
+          send,
+          readJsonBody: () => readJsonBody(request),
+        })
+      ) {
+        return
+      }
+
+      // The Electronic Menu (menu/): the menu, its tables, and the orders board.
+      if (
+        await handleMenuRoute({
+          method,
+          url,
+          actor,
+          service: menuService,
+          listPaymentMethods: async (organizationId, workspaceId) =>
+            posPaymentMethodsService
+              ? (await posPaymentMethodsService.list(organizationId, workspaceId))
+                  .filter((entry) => entry.enabled && !["credit", "prepaid"].includes(entry.kind))
+                  .map((entry) => ({ code: entry.code, name: entry.name, kind: entry.kind }))
+              : [],
           uploadImage: container.infrastructure.objectStorage
             ? (organizationId, body, contentType) => {
                 const extension = contentType === "image/jpeg" ? "jpg" : contentType.split("/")[1]

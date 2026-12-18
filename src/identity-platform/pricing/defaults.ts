@@ -332,6 +332,23 @@ export function defaultPricingFor(application: PurchasableApplication): {
           },
         ],
       }
+    case "menu":
+      return {
+        mode: "fixed",
+        packages: [
+          {
+            ...single("المنيو الإلكتروني", 99, [
+              "منيو برمز QR بالعربية والإنجليزية وبصور الأصناف",
+              "طلب من الطاولة أو للاستلام ولوحة طلبات مباشرة",
+              "رمز QR لكل طاولة مع استدعاء النادل وطلب الحساب",
+              "الأحجام والإضافات والسعرات ومسببات الحساسية",
+              "فاتورة ضريبية من الطلب مع الكاشير",
+            ]),
+            // Its own app, not a tier of the account-wide plan.
+            legacyPlanTier: null,
+          },
+        ],
+      }
     case "whatsapp":
       return {
         mode: "packages",

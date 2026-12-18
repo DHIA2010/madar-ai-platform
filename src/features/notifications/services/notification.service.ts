@@ -42,6 +42,9 @@ export type NotificationType =
   | "booking_new"
   | "booking_cancelled"
   | "booking_waitlist"
+  | "menu_order_new"
+  | "menu_call_waiter"
+  | "menu_call_bill"
 
 export interface AppNotification {
   id: string

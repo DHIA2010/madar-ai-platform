@@ -94,6 +94,7 @@ const KNOWN_MODULES = new Set<string>([
   "invoicing",
   "booking",
   "loyalty",
+  "menu",
   "accounting",
   "suppliers",
   "purchases",

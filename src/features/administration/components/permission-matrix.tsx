@@ -34,6 +34,7 @@ import {
   Truck,
   Upload,
   Users,
+  UtensilsCrossed,
   Wallet,
 } from "lucide-react"
 
@@ -131,6 +132,7 @@ export const PERMISSION_MODULE_META: Record<IamPermissionModule, ModuleStaticMet
   invoicing: { icon: FileText },
   booking: { icon: CalendarCheck },
   loyalty: { icon: Gift },
+  menu: { icon: UtensilsCrossed },
   accounting: { icon: Calculator },
   suppliers: { icon: Truck },
   purchases: { icon: ShoppingCart },

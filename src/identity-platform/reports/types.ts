@@ -17,6 +17,7 @@ export type CatalogApplication =
   | "accounting"
   | "booking"
   | "loyalty"
+  | "menu"
   | "whatsapp"
 
 export type ReportAggregation = "sum" | "avg" | "count" | "min" | "max"

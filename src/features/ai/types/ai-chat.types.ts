@@ -15,6 +15,7 @@ export type AiChatScopeCategory = Exclude<
   | "accounting"
   | "booking"
   | "loyalty"
+  | "menu"
   | "whatsapp"
 >
 

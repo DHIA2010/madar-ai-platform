@@ -82,6 +82,15 @@ export const ROUTES = {
   loyaltyCampaigns: "/loyalty/campaigns",
   loyaltyCard: "/loyalty/card",
   loyaltySettings: "/loyalty/settings",
+  menu: "/menu",
+  menuItems: "/menu/items",
+  menuOrders: "/menu/orders",
+  menuTables: "/menu/tables",
+  menuDesign: "/menu/design",
+  menuSettings: "/menu/settings",
+  // The public page: a restaurant's menu, opened from its QR code (?t= names the table).
+  publicMenuRoot: "/m",
+  publicMenu: (slug: string) => `/m/${slug}`,
   // The public pages: joining a business's loyalty programme, and a member's own card.
   publicLoyaltyJoinRoot: "/l",
   publicLoyaltyCardRoot: "/lc",

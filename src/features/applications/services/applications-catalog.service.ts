@@ -13,6 +13,7 @@ import {
   Radio,
   ShoppingBag,
   Truck,
+  UtensilsCrossed,
   Wallet,
 } from "lucide-react"
 
@@ -46,6 +47,7 @@ export const APPLICATION_SETTINGS_KEY: Record<ApplicationCategoryId, keyof Organ
   accounting: "accountingEnabled",
   booking: "bookingEnabled",
   loyalty: "loyaltyEnabled",
+  menu: "menuEnabled",
   whatsapp: "whatsappEnabled",
 }
 
@@ -89,6 +91,7 @@ export const APPLICATION_TRIAL_ENDS_AT_KEY: Record<
   accounting: "accountingTrialEndsAt",
   booking: "bookingTrialEndsAt",
   loyalty: "loyaltyTrialEndsAt",
+  menu: "menuTrialEndsAt",
   whatsapp: "whatsappTrialEndsAt",
 }
 
@@ -107,6 +110,7 @@ export const APPLICATION_TRIAL_USED_KEY: Record<ApplicationCategoryId, keyof Org
     accounting: "accountingTrialUsed",
     booking: "bookingTrialUsed",
     loyalty: "loyaltyTrialUsed",
+    menu: "menuTrialUsed",
     whatsapp: "whatsappTrialUsed",
   }
 
@@ -346,6 +350,24 @@ export const APPLICATION_CATALOG_DATA: ApplicationCatalogItem[] = [
     accent: {
       iconWrapperClassName: "bg-[#fdf2f8] text-[#be185d]",
       primaryButtonClassName: "bg-[#be185d] text-white hover:bg-[#9d174d]",
+    },
+    pricingModel: "paid",
+    hasPriceLabel: true,
+    featuresDisplay: "checklist",
+    featureCount: 5,
+    hasPrimaryCta: true,
+    subscriptionStatus: "not_subscribed",
+  },
+  // A restaurant's or coffee shop's menu on the customer's phone, with ordering from the table --
+  // its own subscription (menuEnabled), enforced by subscriptions/app-access.ts.
+  {
+    id: "menu",
+    category: "menu",
+    tabCategory: "madarApps",
+    icon: UtensilsCrossed,
+    accent: {
+      iconWrapperClassName: "bg-[#fff7ed] text-[#c2410c]",
+      primaryButtonClassName: "bg-[#c2410c] text-white hover:bg-[#9a3412]",
     },
     pricingModel: "paid",
     hasPriceLabel: true,

@@ -223,6 +223,7 @@ export interface RequestApplicationActivationCommand {
     | "accounting"
     | "booking"
     | "loyalty"
+    | "menu"
     | "whatsapp"
     | "madarComplete"
   // Resolved and priced by the REST route against current pricing (PricingService) before this

@@ -94,6 +94,7 @@ const MARKETPLACE_ID: Record<string, string> = {
   accounting: "accounting",
   booking: "booking",
   loyalty: "loyalty",
+  menu: "menu",
   whatsapp: "whatsapp",
   expenses: "madar-apps-expenses",
   madarComplete: "madar-complete",

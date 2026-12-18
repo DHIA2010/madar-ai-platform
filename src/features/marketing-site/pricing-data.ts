@@ -280,6 +280,26 @@ const FALLBACK_PRICING: PublicApplicationPricing[] = [
     ],
   },
   {
+    application: "menu",
+    mode: "fixed",
+    freeDays: null,
+    packages: [
+      pkg(
+        "المنيو الإلكتروني",
+        99,
+        990,
+        [
+          "منيو برمز QR بالعربية والإنجليزية وبصور الأصناف",
+          "طلب من الطاولة أو للاستلام ولوحة طلبات مباشرة",
+          "رمز QR لكل طاولة مع استدعاء النادل وطلب الحساب",
+          "الأحجام والإضافات والسعرات ومسببات الحساسية",
+          "فاتورة ضريبية من الطلب مع الكاشير",
+        ],
+        true
+      ),
+    ],
+  },
+  {
     application: "whatsapp",
     mode: "packages",
     freeDays: null,

@@ -52,6 +52,7 @@ export const INTEREST_APPS: { id: string; label: string }[] = [
   { id: "accounting", label: "المحاسبة" },
   { id: "booking", label: "الحجوزات" },
   { id: "loyalty", label: "الولاء" },
+  { id: "menu", label: "المنيو الإلكتروني" },
   { id: "whatsapp", label: "مراسلة واتساب" },
   { id: "ai", label: "الذكاء الاصطناعي" },
 ]
