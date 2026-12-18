@@ -47,7 +47,7 @@ import { cn } from "@/lib/utils"
 import { ROUTES } from "@/constants/routes"
 import { localeDirection, type Locale } from "@/i18n/locales"
 import { useWorkspace } from "@/features/workspace"
-import { A4InvoiceSheet } from "@/app/(layout-pages)/pos/A4InvoiceSheet"
+import { A4CreditNoteSheet, A4InvoiceSheet } from "@/app/(layout-pages)/pos/A4InvoiceSheet"
 import { ThermalInvoiceReceipt } from "@/app/(layout-pages)/pos/ThermalInvoiceReceipt"
 import { CreditNoteReceipt } from "@/app/(layout-pages)/pos/CreditNoteReceipt"
 import {
@@ -394,7 +394,9 @@ export default function InvoicesPage() {
       setLastReturnQrDataUrl(qrDataUrl)
       setLastReturn(created)
       window.setTimeout(() => {
-        printThermalReceipt("invoice-print-target")
+        // A credit note follows the cashier's own paper setting (thermal or A4).
+        if (posSettings.printFormat === "a4") printA4Invoice()
+        else printThermalReceipt("invoice-print-target")
         setLastReturn(null)
       }, 150)
     },
@@ -851,10 +853,17 @@ export default function InvoicesPage() {
         createPortal(
           <div
             id="invoice-print-target"
-            data-paper={lastReturn ? "thermal" : printPaper}
+            data-paper={lastReturn ? posSettings.printFormat : printPaper}
             className="hidden print:block"
           >
-            {lastReturn ? (
+            {lastReturn && posSettings.printFormat === "a4" ? (
+              <A4CreditNoteSheet
+                creditNote={lastReturn}
+                qrDataUrl={lastReturnQrDataUrl}
+                sellerLogoUrl={currentOrganization?.logoUrl ?? null}
+                paymentMethodNames={paymentMethodNameByCode}
+              />
+            ) : lastReturn ? (
               <CreditNoteReceipt
                 creditNote={lastReturn}
                 qrDataUrl={lastReturnQrDataUrl}

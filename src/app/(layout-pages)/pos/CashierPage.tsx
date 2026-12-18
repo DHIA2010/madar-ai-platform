@@ -127,7 +127,7 @@ import { PendingSalesIndicator } from "@/features/pos/offline/PendingSalesIndica
 import { PosServiceWorkerRegistration } from "@/features/pos/offline/PosServiceWorkerRegistration"
 
 import { CreditNoteReceipt } from "./CreditNoteReceipt"
-import { A4InvoiceSheet } from "./A4InvoiceSheet"
+import { A4CreditNoteSheet, A4InvoiceSheet } from "./A4InvoiceSheet"
 import { ThermalInvoiceReceipt } from "./ThermalInvoiceReceipt"
 import {
   type ExchangeDraft,
@@ -2488,7 +2488,8 @@ export default function CashierPage() {
       setLastReturnQrDataUrl(qrDataUrl)
       setLastReturn(created)
       window.setTimeout(() => {
-        printThermalReceipt("zatca-print-invoice")
+        if (printSaleOnA4) printA4Invoice()
+        else printThermalReceipt("zatca-print-invoice")
         setLastReturn(null)
         searchInputRef.current?.focus()
       }, 150)
@@ -2659,7 +2660,8 @@ export default function CashierPage() {
         invoiceQr,
       })
       window.setTimeout(() => {
-        printThermalReceipt("zatca-print-invoice")
+        if (printSaleOnA4) printA4Invoice()
+        else printThermalReceipt("zatca-print-invoice")
         setExchangePrint(null)
         searchInputRef.current?.focus()
       }, 200)
@@ -5292,12 +5294,33 @@ export default function CashierPage() {
         createPortal(
           <div
             id="zatca-print-invoice"
-            data-paper={
-              printSaleOnA4 && successInvoice && !exchangePrint && !lastReturn ? "a4" : "thermal"
-            }
+            data-paper={printSaleOnA4 ? "a4" : "thermal"}
             className="hidden print:block"
           >
-            {exchangePrint ? (
+            {exchangePrint && printSaleOnA4 ? (
+              // On A4 an exchange is two pages: the credit note, then the new invoice.
+              <>
+                <A4CreditNoteSheet
+                  creditNote={exchangePrint.creditNote}
+                  qrDataUrl={exchangePrint.creditQr}
+                  sellerLogoUrl={currentOrganization?.logoUrl ?? null}
+                  paymentMethodNames={paymentMethodNameByCode}
+                />
+                <div className="break-before-page" />
+                <A4InvoiceSheet
+                  invoice={exchangePrint.invoice}
+                  paymentMethodNames={paymentMethodNameByCode}
+                  qrDataUrl={exchangePrint.invoiceQr}
+                  sellerLogoUrl={currentOrganization?.logoUrl ?? null}
+                  receiptTitleLines={
+                    posSettings.showReceiptTitle ? posSettings.receiptTitleLines : null
+                  }
+                  receiptDescriptionLines={
+                    posSettings.showReceiptTitle ? posSettings.receiptDescriptionLines : null
+                  }
+                />
+              </>
+            ) : exchangePrint ? (
               // An exchange prints both documents on one roll: the credit note for what came
               // back, then the new invoice.
               <>
@@ -5321,6 +5344,13 @@ export default function CashierPage() {
                   }
                 />
               </>
+            ) : lastReturn && printSaleOnA4 ? (
+              <A4CreditNoteSheet
+                creditNote={lastReturn}
+                qrDataUrl={lastReturnQrDataUrl}
+                sellerLogoUrl={currentOrganization?.logoUrl ?? null}
+                paymentMethodNames={paymentMethodNameByCode}
+              />
             ) : lastReturn ? (
               <CreditNoteReceipt
                 creditNote={lastReturn}

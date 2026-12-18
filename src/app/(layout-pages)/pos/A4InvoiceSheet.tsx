@@ -1,15 +1,21 @@
 "use client"
 
-// The cashier's sale as a full A4 Simplified Tax Invoice, in the same look as the B2B invoice
-// paper (src/features/invoicing/components/document-paper.tsx): seller and title header, seller /
-// customer / details cards, a navy items table with Arabic + English labels, totals with a dark
-// grand-total row, the ZATCA QR and a footer. Same data as ThermalInvoiceReceipt; printed with
-// printA4Invoice (src/lib/print-thermal-receipt.ts).
+// The cashier's sale (A4InvoiceSheet) and its credit note (A4CreditNoteSheet) as full A4 pages, in
+// the same look as the B2B invoice paper (src/features/invoicing/components/document-paper.tsx):
+// seller and title header, seller / customer / details cards, a navy items table with Arabic +
+// English labels, totals with a dark grand-total row, the ZATCA QR and a footer. Same data as
+// ThermalInvoiceReceipt / CreditNoteReceipt; printed with printA4Invoice
+// (src/lib/print-thermal-receipt.ts).
 
 import { useEffect, useState } from "react"
 import QRCode from "qrcode"
 
-import type { Invoice } from "@/features/pos/services/pos-invoices.service"
+import type {
+  Invoice,
+  InvoicePayment,
+  InvoiceReturn,
+  ReturnReason,
+} from "@/features/pos/services/pos-invoices.service"
 import type { NoteLine } from "@/features/pos/services/pos-saved-notes.service"
 import { NoteLines } from "@/features/pos/components/NoteLines"
 
@@ -17,13 +23,60 @@ function hasLineContent(lines: NoteLine[] | null | undefined): boolean {
   return Boolean(lines?.some((line) => line.text.trim().length > 0))
 }
 
-interface A4InvoiceSheetProps {
-  invoice: Invoice
+interface SheetCommonProps {
   paymentMethodNames: Record<string, string>
   qrDataUrl?: string | null
   sellerLogoUrl?: string | null
   receiptTitleLines?: NoteLine[] | null
   receiptDescriptionLines?: NoteLine[] | null
+}
+
+interface A4InvoiceSheetProps extends SheetCommonProps {
+  invoice: Invoice
+}
+
+interface A4CreditNoteSheetProps extends SheetCommonProps {
+  creditNote: InvoiceReturn
+}
+
+type Bilingual = [string, string]
+
+// What both documents print, already in one shape.
+interface A4Document {
+  title: Bilingual
+  sellerName: string | null
+  sellerVatNumber: string | null
+  sellerAddress: string | null
+  // null leaves the customer card out (a credit note carries no customer of its own).
+  customer: { name: string; phone: string | null; vatNumber: string | null } | null
+  // Rows of the grey details box, after the document number and date.
+  details: Array<[Bilingual, string]>
+  number: string
+  createdAt: string
+  paymentsLabel: Bilingual
+  items: Array<{
+    productName: string
+    promotionName?: string | null
+    quantity: number
+    netAmount: number
+    taxAmount: number
+  }>
+  subtotalAmount: number
+  discountAmount: number
+  taxAmount: number
+  totalAmount: number
+  totalLabel: Bilingual
+  payments: InvoicePayment[]
+  notes: string | null
+  notesLines: NoteLine[] | null
+  qrCode: string | null
+}
+
+const RETURN_REASONS: Record<ReturnReason, string> = {
+  size: "المقاس",
+  color: "اللون",
+  defect: "عيب في المنتج",
+  other: "أخرى",
 }
 
 const money = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -82,21 +135,100 @@ function PartyCard({
   )
 }
 
-export function A4InvoiceSheet({
-  invoice,
+export function A4InvoiceSheet({ invoice, ...rest }: A4InvoiceSheetProps) {
+  return (
+    <A4DocumentSheet
+      {...rest}
+      document={{
+        title: ["فاتورة ضريبية مبسطة", "SIMPLIFIED TAX INVOICE"],
+        sellerName: invoice.sellerName,
+        sellerVatNumber: invoice.sellerVatNumber,
+        sellerAddress: invoice.sellerAddress,
+        customer: {
+          name: invoice.customerName || "عميل نقدي",
+          phone: invoice.customerPhone,
+          vatNumber: invoice.customerVatNumber,
+        },
+        number: invoice.invoiceNumber,
+        createdAt: invoice.createdAt,
+        paymentsLabel: ["طريقة الدفع", "Payment Method"],
+        details: [
+          ...(invoice.orderNumber !== null
+            ? [[["رقم الطلب", "Order No."], String(invoice.orderNumber)] as [Bilingual, string]]
+            : []),
+          ...(invoice.salesPersonName
+            ? [[["البائع", "Sales Person"], invoice.salesPersonName] as [Bilingual, string]]
+            : []),
+        ],
+        items: invoice.items,
+        subtotalAmount: invoice.subtotalAmount,
+        discountAmount: invoice.discountAmount,
+        taxAmount: invoice.taxAmount,
+        totalAmount: invoice.totalAmount,
+        totalLabel: ["الإجمالي شامل الضريبة", "Total incl. VAT"],
+        payments: invoice.payments,
+        notes: invoice.notes,
+        notesLines: invoice.notesLines,
+        qrCode: invoice.qrCode,
+      }}
+    />
+  )
+}
+
+export function A4CreditNoteSheet({ creditNote, ...rest }: A4CreditNoteSheetProps) {
+  return (
+    <A4DocumentSheet
+      {...rest}
+      document={{
+        title: ["إشعار دائن", "CREDIT NOTE"],
+        sellerName: creditNote.sellerName,
+        sellerVatNumber: creditNote.sellerVatNumber,
+        sellerAddress: creditNote.sellerAddress,
+        customer: null,
+        number: creditNote.returnNumber,
+        createdAt: creditNote.createdAt,
+        paymentsLabel: ["طريقة الاسترداد", "Refund Method"],
+        details: [
+          [["رقم فاتورة البيع", "Original Invoice"], creditNote.invoiceNumber],
+          ...(creditNote.reason
+            ? [
+                [["سبب الإرجاع", "Reason"], RETURN_REASONS[creditNote.reason]] as [
+                  Bilingual,
+                  string,
+                ],
+              ]
+            : []),
+        ],
+        items: creditNote.items,
+        subtotalAmount: creditNote.subtotalAmount,
+        discountAmount: creditNote.discountAmount,
+        taxAmount: creditNote.taxAmount,
+        totalAmount: creditNote.totalAmount,
+        totalLabel: ["إجمالي المبلغ المسترد", "Total Refund"],
+        payments: creditNote.payments,
+        notes: creditNote.notes,
+        notesLines: null,
+        qrCode: creditNote.qrCode,
+      }}
+    />
+  )
+}
+
+function A4DocumentSheet({
+  document: doc,
   paymentMethodNames,
   qrDataUrl: providedQrDataUrl,
   sellerLogoUrl,
   receiptTitleLines,
   receiptDescriptionLines,
-}: A4InvoiceSheetProps) {
+}: SheetCommonProps & { document: A4Document }) {
   const [generatedQrDataUrl, setGeneratedQrDataUrl] = useState<string | null>(null)
 
   useEffect(() => {
     if (providedQrDataUrl !== undefined) return
-    if (!invoice.qrCode) return
+    if (!doc.qrCode) return
     let cancelled = false
-    QRCode.toDataURL(invoice.qrCode, { margin: 0, width: 240 })
+    QRCode.toDataURL(doc.qrCode, { margin: 0, width: 240 })
       .then((url) => {
         if (!cancelled) setGeneratedQrDataUrl(url)
       })
@@ -106,28 +238,21 @@ export function A4InvoiceSheet({
     return () => {
       cancelled = true
     }
-  }, [invoice.qrCode, providedQrDataUrl])
+  }, [doc.qrCode, providedQrDataUrl])
 
   const qrDataUrl = providedQrDataUrl !== undefined ? providedQrDataUrl : generatedQrDataUrl
-  const sellerName = invoice.sellerName || "المنشأة"
-  const taxable = invoice.subtotalAmount - invoice.discountAmount
-  const ratePercent = taxable > 0 ? Math.round((invoice.taxAmount / taxable) * 100) : 15
-  const payments = invoice.payments
+  const sellerName = doc.sellerName || "المنشأة"
+  const taxable = doc.subtotalAmount - doc.discountAmount
+  const ratePercent = taxable > 0 ? Math.round((doc.taxAmount / taxable) * 100) : 15
+  const payments = doc.payments
     .map((payment) => paymentMethodNames[payment.paymentMethodCode] ?? payment.paymentMethodCode)
     .join("، ")
 
-  const details: Array<[[string, string], string]> = [
-    [["الرقم", "No."], invoice.invoiceNumber],
-    [["تاريخ الإصدار", "Issue Date"], dateTime.format(new Date(invoice.createdAt))],
-    ...(payments
-      ? [[["طريقة الدفع", "Payment Method"], payments] as [[string, string], string]]
-      : []),
-    ...(invoice.orderNumber !== null
-      ? [[["رقم الطلب", "Order No."], String(invoice.orderNumber)] as [[string, string], string]]
-      : []),
-    ...(invoice.salesPersonName
-      ? [[["البائع", "Sales Person"], invoice.salesPersonName] as [[string, string], string]]
-      : []),
+  const details: Array<[Bilingual, string]> = [
+    [["الرقم", "No."], doc.number],
+    [["تاريخ الإصدار", "Issue Date"], dateTime.format(new Date(doc.createdAt))],
+    ...(payments ? [[doc.paymentsLabel, payments] as [Bilingual, string]] : []),
+    ...doc.details,
   ]
 
   const columns: Array<{ ar: string; en: string; className: string }> = [
@@ -174,41 +299,45 @@ export function A4InvoiceSheet({
           ) : null}
           <div className="min-w-0">
             <p className="text-[17px] leading-6 font-extrabold">{sellerName}</p>
-            {invoice.sellerVatNumber ? (
+            {doc.sellerVatNumber ? (
               <p className="mt-0.5 text-[10.5px] text-[#4a586f]">
-                الرقم الضريبي · VAT No. {invoice.sellerVatNumber}
+                الرقم الضريبي · VAT No. {doc.sellerVatNumber}
               </p>
             ) : null}
-            {invoice.sellerAddress ? (
-              <p className="text-[10.5px] text-[#4a586f]">{invoice.sellerAddress}</p>
+            {doc.sellerAddress ? (
+              <p className="text-[10.5px] text-[#4a586f]">{doc.sellerAddress}</p>
             ) : null}
           </div>
         </div>
         <div className="shrink-0 text-end">
-          <p className="text-[20px] leading-7 font-black">فاتورة ضريبية مبسطة</p>
+          <p className="text-[20px] leading-7 font-black">{doc.title[0]}</p>
           <p className="text-[11px] font-semibold tracking-wide text-[#4f46e5]" dir="ltr">
-            SIMPLIFIED TAX INVOICE
+            {doc.title[1]}
           </p>
         </div>
       </header>
 
-      <section className="mt-4 grid grid-cols-[1fr_1fr_auto] gap-3">
+      <section
+        className={`mt-4 grid gap-3 ${doc.customer ? "grid-cols-[1fr_1fr_auto]" : "grid-cols-[1fr_auto]"}`}
+      >
         <PartyCard
           title={["البائع", "Seller"]}
           name={sellerName}
           rows={[
-            ["الرقم الضريبي", invoice.sellerVatNumber],
-            ["العنوان", invoice.sellerAddress],
+            ["الرقم الضريبي", doc.sellerVatNumber],
+            ["العنوان", doc.sellerAddress],
           ]}
         />
-        <PartyCard
-          title={["العميل", "Customer"]}
-          name={invoice.customerName || "عميل نقدي"}
-          rows={[
-            ["الهاتف", invoice.customerPhone],
-            ["الرقم الضريبي", invoice.customerVatNumber],
-          ]}
-        />
+        {doc.customer ? (
+          <PartyCard
+            title={["العميل", "Customer"]}
+            name={doc.customer.name}
+            rows={[
+              ["الهاتف", doc.customer.phone],
+              ["الرقم الضريبي", doc.customer.vatNumber],
+            ]}
+          />
+        ) : null}
         <dl className="max-w-[210px] min-w-[160px] space-y-1 rounded-[10px] bg-[#f6f7fb] p-3 text-[10.5px]">
           {details.map(([[ar, en], value]) => (
             <div key={en}>
@@ -245,7 +374,7 @@ export function A4InvoiceSheet({
           </tr>
         </thead>
         <tbody>
-          {invoice.items.map((item, index) => {
+          {doc.items.map((item, index) => {
             const lineRate =
               item.netAmount > 0 ? Math.round((item.taxAmount / item.netAmount) * 100) : 0
             return (
@@ -293,7 +422,7 @@ export function A4InvoiceSheet({
               </p>
             </div>
           ) : null}
-          {invoice.notes || invoice.notesLines?.length ? (
+          {doc.notes || doc.notesLines?.length ? (
             <div className="mt-3">
               <p className="text-[10px] font-bold text-[#4f46e5]">
                 ملاحظات
@@ -302,8 +431,8 @@ export function A4InvoiceSheet({
                 </span>
               </p>
               <NoteLines
-                lines={invoice.notesLines}
-                plainText={invoice.notes}
+                lines={doc.notesLines}
+                plainText={doc.notes}
                 className="text-[10.5px] leading-[1.7] text-[#28344a]"
               />
             </div>
@@ -312,16 +441,16 @@ export function A4InvoiceSheet({
 
         <dl className="w-[300px] shrink-0 text-[11px]">
           {[
-            ...(invoice.discountAmount > 0
+            ...(doc.discountAmount > 0
               ? [
-                  { label: "الإجمالي قبل الخصم · Subtotal", value: invoice.subtotalAmount },
-                  { label: "الخصم · Discount", value: -invoice.discountAmount },
+                  { label: "الإجمالي قبل الخصم · Subtotal", value: doc.subtotalAmount },
+                  { label: "الخصم · Discount", value: -doc.discountAmount },
                 ]
               : []),
             { label: "الإجمالي الخاضع للضريبة · Total Taxable Amount", value: taxable },
             {
               label: `ضريبة القيمة المضافة ${ratePercent}% · VAT`,
-              value: invoice.taxAmount,
+              value: doc.taxAmount,
             },
           ].map((row) => (
             <div
@@ -335,19 +464,18 @@ export function A4InvoiceSheet({
           <div className="mt-1 flex items-center justify-between gap-3 rounded-[8px] bg-[#0b1738] px-3 py-2 text-white">
             <dt className="text-[11.5px] font-bold">
               <Bi
-                ar="الإجمالي شامل الضريبة"
-                en="Total incl. VAT"
+                ar={doc.totalLabel[0]}
+                en={doc.totalLabel[1]}
                 className="[&>span]:text-white/75"
               />
             </dt>
             <dd className="text-[13.5px] font-black tabular-nums">
-              {money.format(invoice.totalAmount)}{" "}
-              <span className="text-[9.5px] font-normal">ر.س</span>
+              {money.format(doc.totalAmount)} <span className="text-[9.5px] font-normal">ر.س</span>
             </dd>
           </div>
-          {invoice.payments.length > 1 ? (
+          {doc.payments.length > 1 ? (
             <div className="mt-2 space-y-0.5 text-[10.5px]">
-              {invoice.payments.map((payment, index) => (
+              {doc.payments.map((payment, index) => (
                 <div key={index} className="flex items-center justify-between gap-3">
                   <dt className="text-[#4a586f]">
                     {paymentMethodNames[payment.paymentMethodCode] ?? payment.paymentMethodCode}

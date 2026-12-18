@@ -8,15 +8,15 @@
 // of the return events themselves.
 
 import { useEffect, useMemo, useState } from "react"
-import { createPortal } from "react-dom"
+import { createPortal, flushSync } from "react-dom"
 import Link from "next/link"
 import { format } from "date-fns"
 import { useLocale, useTranslations } from "next-intl"
-import { ArrowLeft, Loader2, Printer, Search, X } from "lucide-react"
+import { ArrowLeft, FileText, Loader2, Printer, Search, X } from "lucide-react"
 import type { DateRange } from "react-day-picker"
 
 import { AppError } from "@/lib/errors/app-error"
-import { printThermalReceipt } from "@/lib/print-thermal-receipt"
+import { printA4Invoice, printThermalReceipt } from "@/lib/print-thermal-receipt"
 import { cn } from "@/lib/utils"
 import { ROUTES } from "@/constants/routes"
 import { localeDirection, type Locale } from "@/i18n/locales"
@@ -27,6 +27,7 @@ import {
 } from "@/features/pos/services/pos-invoices.service"
 import { posPaymentMethodsService } from "@/features/pos/services/pos-payment-methods.service"
 import { CreditNoteReceipt } from "@/app/(layout-pages)/pos/CreditNoteReceipt"
+import { A4CreditNoteSheet } from "@/app/(layout-pages)/pos/A4InvoiceSheet"
 import {
   ZatcaDetailRows,
   ZatcaReportButton,
@@ -38,6 +39,10 @@ import {
 import { Input } from "@/components/ui/input"
 import {
   AppDateRangeFilter,
+  AppDropdownMenu,
+  AppDropdownMenuContent,
+  AppDropdownMenuItem,
+  AppDropdownMenuTrigger,
   AppSelect,
   AppSelectContent,
   AppSelectItem,
@@ -95,6 +100,17 @@ export default function ReturnedInvoicesPage() {
   const [search, setSearch] = useState("")
 
   const [paymentMethods, setPaymentMethods] = useState<Array<{ code: string; name: string }>>([])
+  // The paper a credit note is printed on from here: a thermal receipt or an A4 page.
+  const [printPaper, setPrintPaper] = useState<"thermal" | "a4">("thermal")
+  const printReturn = (paper: "thermal" | "a4") => {
+    flushSync(() => setPrintPaper(paper))
+    if (paper === "a4") printA4Invoice()
+    else printThermalReceipt("return-print-target")
+  }
+  const printPaymentMethodNames = useMemo(
+    () => Object.fromEntries(paymentMethods.map((method) => [method.code, method.name])),
+    [paymentMethods]
+  )
   useEffect(() => {
     void posPaymentMethodsService
       .list()
@@ -409,14 +425,34 @@ export default function ReturnedInvoicesPage() {
               onChange={(patch) => patchReturn(selectedReturn.id, patch)}
             />
 
-            <button
-              type="button"
-              onClick={() => printThermalReceipt("return-print-target")}
-              className="flex h-10 items-center justify-center gap-2 rounded-[10px] border border-[#e8edf3] text-[12.5px] font-semibold text-[#5b6b85] hover:border-[#c7d9ff] hover:text-[#0d1b3e]"
-            >
-              <Printer className="size-4" />
-              {t("detail.printButton")}
-            </button>
+            {/* Not modal: a modal menu that opens the print dialog can leave the page unclickable. */}
+            <AppDropdownMenu modal={false}>
+              <AppDropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className="flex h-10 items-center justify-center gap-2 rounded-[10px] border border-[#e8edf3] text-[12.5px] font-semibold text-[#5b6b85] hover:border-[#c7d9ff] hover:text-[#0d1b3e]"
+                >
+                  <Printer className="size-4" />
+                  {t("detail.printButton")}
+                </button>
+              </AppDropdownMenuTrigger>
+              <AppDropdownMenuContent align="end" className="min-w-[180px] rounded-[12px] p-1.5">
+                <AppDropdownMenuItem
+                  className="flex h-11 cursor-pointer items-center gap-2.5 rounded-[8px] px-3 text-[13px] font-semibold text-[#0b1738]"
+                  onSelect={() => window.setTimeout(() => printReturn("thermal"), 0)}
+                >
+                  <Printer className="size-4 text-[#6b7b96]" />
+                  {t("detail.printThermal")}
+                </AppDropdownMenuItem>
+                <AppDropdownMenuItem
+                  className="flex h-11 cursor-pointer items-center gap-2.5 rounded-[8px] px-3 text-[13px] font-semibold text-[#0b1738]"
+                  onSelect={() => window.setTimeout(() => printReturn("a4"), 0)}
+                >
+                  <FileText className="size-4 text-[#6b7b96]" />
+                  {t("detail.printA4")}
+                </AppDropdownMenuItem>
+              </AppDropdownMenuContent>
+            </AppDropdownMenu>
           </section>
         ) : null}
       </div>
@@ -426,21 +462,31 @@ export default function ReturnedInvoicesPage() {
       {selectedReturn &&
         typeof document !== "undefined" &&
         createPortal(
-          <div id="return-print-target" className="hidden print:block">
-            <CreditNoteReceipt
-              creditNote={selectedReturn}
-              sellerLogoUrl={currentOrganization?.logoUrl ?? null}
-              paymentMethodNames={Object.fromEntries(
-                paymentMethods.map((method) => [method.code, method.name])
-              )}
-            />
+          <div id="return-print-target" data-paper={printPaper} className="hidden print:block">
+            {/* Both stay mounted so each one's QR is ready; printPaper picks the one shown. */}
+            <div className={printPaper === "thermal" ? undefined : "hidden"}>
+              <CreditNoteReceipt
+                creditNote={selectedReturn}
+                sellerLogoUrl={currentOrganization?.logoUrl ?? null}
+                paymentMethodNames={printPaymentMethodNames}
+              />
+            </div>
+            <div className={printPaper === "a4" ? undefined : "hidden"}>
+              <A4CreditNoteSheet
+                creditNote={selectedReturn}
+                sellerLogoUrl={currentOrganization?.logoUrl ?? null}
+                paymentMethodNames={printPaymentMethodNames}
+              />
+            </div>
           </div>,
           document.body
         )}
       <style>{`
         @media print {
           body > *:not(#return-print-target) { display: none !important; }
-          #return-print-target { width: 72mm; }
+          html, body { background: #ffffff !important; }
+          #return-print-target[data-paper="thermal"] { width: 72mm; }
+          #return-print-target[data-paper="a4"] { width: 100%; }
         }
         /* The @page height is set dynamically by printThermalReceipt() right before printing --
            see src/lib/print-thermal-receipt.ts for why a fixed height doesn't work reliably. */

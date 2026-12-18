@@ -10370,7 +10370,9 @@
         "discount": "Discount",
         "vat": "VAT",
         "totalReturned": "Total returned",
-        "printButton": "Print credit note"
+        "printButton": "Print credit note",
+        "printThermal": "Thermal print (receipt)",
+        "printA4": "Print A4"
       }
     },
     "zatca": {
