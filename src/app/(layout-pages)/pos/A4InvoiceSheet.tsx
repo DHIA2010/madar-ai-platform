@@ -1,15 +1,14 @@
 "use client"
 
-// The same Simplified Tax Invoice as ThermalInvoiceReceipt, laid out on a full A4 page: seller
-// and invoice details side by side, a proper items table, totals and the ZATCA QR. Same data,
-// same wording (pos.thermalInvoiceReceipt), same live logo and receipt title -- only the paper
-// differs. Printed with printA4Invoice (src/lib/print-thermal-receipt.ts).
+// The cashier's sale as a full A4 Simplified Tax Invoice, in the same look as the B2B invoice
+// paper (src/features/invoicing/components/document-paper.tsx): seller and title header, seller /
+// customer / details cards, a navy items table with Arabic + English labels, totals with a dark
+// grand-total row, the ZATCA QR and a footer. Same data as ThermalInvoiceReceipt; printed with
+// printA4Invoice (src/lib/print-thermal-receipt.ts).
 
 import { useEffect, useState } from "react"
-import { useLocale, useTranslations } from "next-intl"
 import QRCode from "qrcode"
 
-import type { Locale } from "@/i18n/locales"
 import type { Invoice } from "@/features/pos/services/pos-invoices.service"
 import type { NoteLine } from "@/features/pos/services/pos-saved-notes.service"
 import { NoteLines } from "@/features/pos/components/NoteLines"
@@ -27,7 +26,61 @@ interface A4InvoiceSheetProps {
   receiptDescriptionLines?: NoteLine[] | null
 }
 
-const CELL = "border border-[#c7d2e0] px-2.5 py-2"
+const money = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const dateTime = new Intl.DateTimeFormat("en-GB", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: true,
+})
+
+// An Arabic label with its English beside it, smaller and grey.
+function Bi({ ar, en, className }: { ar: string; en: string; className?: string }) {
+  return (
+    <span className={className}>
+      {ar}
+      <span className="mx-1.5 text-[0.82em] font-normal text-[#7a8699]" dir="ltr">
+        {en}
+      </span>
+    </span>
+  )
+}
+
+function PartyCard({
+  title,
+  name,
+  rows,
+}: {
+  title: [string, string]
+  name: string
+  rows: Array<[string, string | null | undefined]>
+}) {
+  return (
+    <div className="rounded-[10px] border border-[#dfe4ec] p-3">
+      <p className="text-[10px] font-bold text-[#4f46e5]">
+        {title[0]}
+        <span className="mx-1.5 font-normal text-[#7a8699]" dir="ltr">
+          {title[1]}
+        </span>
+      </p>
+      <p className="mt-1 text-[13px] leading-5 font-extrabold text-[#0b1738]">{name}</p>
+      <dl className="mt-1.5 space-y-0.5 text-[10.5px] leading-[1.55] text-[#28344a]">
+        {rows
+          .filter((row): row is [string, string] => Boolean(row[1]))
+          .map(([label, value]) => (
+            <div key={label} className="flex gap-1.5">
+              <dt className="shrink-0 text-[#7a8699]">{label}:</dt>
+              <dd className="min-w-0 break-words" dir="auto">
+                {value}
+              </dd>
+            </div>
+          ))}
+      </dl>
+    </div>
+  )
+}
 
 export function A4InvoiceSheet({
   invoice,
@@ -37,17 +90,6 @@ export function A4InvoiceSheet({
   receiptTitleLines,
   receiptDescriptionLines,
 }: A4InvoiceSheetProps) {
-  const t = useTranslations("pos.thermalInvoiceReceipt")
-  const locale = useLocale() as Locale
-  const amount = new Intl.NumberFormat(locale === "ar" ? "ar-SA-u-nu-latn" : "en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })
-  const currency = locale === "ar" ? "ر.س" : "SAR"
-  const dateTime = new Intl.DateTimeFormat(
-    locale === "ar" ? "ar-SA-u-nu-latn-ca-gregory" : "en-US",
-    { day: "numeric", month: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }
-  )
   const [generatedQrDataUrl, setGeneratedQrDataUrl] = useState<string | null>(null)
 
   useEffect(() => {
@@ -67,195 +109,260 @@ export function A4InvoiceSheet({
   }, [invoice.qrCode, providedQrDataUrl])
 
   const qrDataUrl = providedQrDataUrl !== undefined ? providedQrDataUrl : generatedQrDataUrl
+  const sellerName = invoice.sellerName || "المنشأة"
+  const taxable = invoice.subtotalAmount - invoice.discountAmount
+  const ratePercent = taxable > 0 ? Math.round((invoice.taxAmount / taxable) * 100) : 15
+  const payments = invoice.payments
+    .map((payment) => paymentMethodNames[payment.paymentMethodCode] ?? payment.paymentMethodCode)
+    .join("، ")
 
-  const details: Array<[string, string]> = [
-    [t("invoiceTime"), dateTime.format(new Date(invoice.createdAt))],
+  const details: Array<[[string, string], string]> = [
+    [["الرقم", "No."], invoice.invoiceNumber],
+    [["تاريخ الإصدار", "Issue Date"], dateTime.format(new Date(invoice.createdAt))],
+    ...(payments
+      ? [[["طريقة الدفع", "Payment Method"], payments] as [[string, string], string]]
+      : []),
     ...(invoice.orderNumber !== null
-      ? [[t("orderNumber", { number: invoice.orderNumber }), ""] as [string, string]]
+      ? [[["رقم الطلب", "Order No."], String(invoice.orderNumber)] as [[string, string], string]]
       : []),
     ...(invoice.salesPersonName
-      ? [[t("salesPerson"), invoice.salesPersonName] as [string, string]]
+      ? [[["البائع", "Sales Person"], invoice.salesPersonName] as [[string, string], string]]
       : []),
   ]
-  const customer: Array<[string, string]> = [
-    ...(invoice.customerName
-      ? [[t("customerName"), invoice.customerName] as [string, string]]
-      : []),
-    ...(invoice.customerPhone
-      ? [[t("customerPhone"), invoice.customerPhone] as [string, string]]
-      : []),
-    ...(invoice.customerVatNumber
-      ? [[t("customerVatNumber"), invoice.customerVatNumber] as [string, string]]
-      : []),
-  ]
-  const totals: Array<[string, string, boolean]> = [
-    [t("totalItems"), String(invoice.items.length), false],
-    [t("taxableAmount"), amount.format(invoice.subtotalAmount), false],
-    [t("discount"), amount.format(invoice.discountAmount), false],
-    [
-      t("taxableAfterDiscount"),
-      amount.format(invoice.subtotalAmount - invoice.discountAmount),
-      false,
-    ],
-    [t("vat"), amount.format(invoice.taxAmount), false],
-    [t("total"), `${amount.format(invoice.totalAmount)} ${currency}`, true],
+
+  const columns: Array<{ ar: string; en: string; className: string }> = [
+    { ar: "#", en: "", className: "w-[4%] text-center" },
+    { ar: "البيان", en: "Description", className: "text-right" },
+    { ar: "الكمية", en: "Qty", className: "w-[8%] text-center" },
+    { ar: "سعر الوحدة", en: "Unit Price", className: "w-[13%] text-center" },
+    { ar: "الخاضع للضريبة", en: "Taxable", className: "w-[14%] text-center" },
+    { ar: "الضريبة", en: "VAT", className: "w-[11%] text-center" },
+    { ar: "الإجمالي", en: "Total", className: "w-[13%] text-center" },
   ]
 
   return (
-    <div dir="rtl" className="a4-sheet w-full bg-white text-[12px] leading-[1.6] text-[#0d1b3e]">
+    <div dir="rtl" className="a4-sheet relative w-full bg-white text-[11px] text-[#0b1738]">
       {(hasLineContent(receiptTitleLines) || hasLineContent(receiptDescriptionLines)) && (
-        <div className="mb-4 text-center">
+        <div className="mb-3 text-center">
           {hasLineContent(receiptTitleLines) && (
             <NoteLines
               lines={receiptTitleLines ?? null}
               plainText={null}
-              className="text-[16px] font-bold"
+              className="text-[14px] font-bold"
             />
           )}
           {hasLineContent(receiptDescriptionLines) && (
             <NoteLines
               lines={receiptDescriptionLines ?? null}
               plainText={null}
-              className="mt-1 text-[11px] text-[#5b6b85]"
+              className="mt-0.5 text-[10.5px] text-[#5b6b85]"
             />
           )}
         </div>
       )}
 
-      {/* Seller on one side, the invoice's own title and number on the other. */}
-      <div className="flex items-start justify-between gap-6 border-b-2 border-[#0d1b3e] pb-4">
-        <div className="flex items-start gap-3">
-          {sellerLogoUrl && (
+      <header className="flex items-start justify-between gap-6 border-b-2 border-[#0b1738] pb-4">
+        <div className="flex min-w-0 items-start gap-3">
+          {sellerLogoUrl ? (
             // A remote org-branding asset -- next/image adds nothing on a print-only render.
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={sellerLogoUrl} alt="" className="h-16 max-w-[140px] object-contain" />
-          )}
-          <div>
-            <div className="text-[18px] font-bold">
-              {invoice.sellerName || t("sellerNameFallback")}
-            </div>
-            {invoice.sellerVatNumber && (
-              <div className="text-[11.5px] text-[#5b6b85]">
-                {t("vatNumber")}: {invoice.sellerVatNumber}
-              </div>
-            )}
-            {invoice.sellerAddress && (
-              <div className="text-[11.5px] text-[#5b6b85]">
-                {t("storeAddress")}: {invoice.sellerAddress}
-              </div>
-            )}
+            <img
+              src={sellerLogoUrl}
+              alt=""
+              className="size-[58px] shrink-0 rounded-[10px] object-contain"
+            />
+          ) : null}
+          <div className="min-w-0">
+            <p className="text-[17px] leading-6 font-extrabold">{sellerName}</p>
+            {invoice.sellerVatNumber ? (
+              <p className="mt-0.5 text-[10.5px] text-[#4a586f]">
+                الرقم الضريبي · VAT No. {invoice.sellerVatNumber}
+              </p>
+            ) : null}
+            {invoice.sellerAddress ? (
+              <p className="text-[10.5px] text-[#4a586f]">{invoice.sellerAddress}</p>
+            ) : null}
           </div>
         </div>
-        <div className="text-end">
-          <div className="text-[20px] font-bold">{t("simplifiedTaxInvoice")}</div>
-          <div className="mt-1 text-[13px] font-bold">
-            {t("invoiceNumber", { number: invoice.invoiceNumber })}
-          </div>
-          {details.map(([label, value]) => (
-            <div key={label} className="text-[11.5px] text-[#5b6b85]">
-              {value ? `${label}: ${value}` : label}
+        <div className="shrink-0 text-end">
+          <p className="text-[20px] leading-7 font-black">فاتورة ضريبية مبسطة</p>
+          <p className="text-[11px] font-semibold tracking-wide text-[#4f46e5]" dir="ltr">
+            SIMPLIFIED TAX INVOICE
+          </p>
+        </div>
+      </header>
+
+      <section className="mt-4 grid grid-cols-[1fr_1fr_auto] gap-3">
+        <PartyCard
+          title={["البائع", "Seller"]}
+          name={sellerName}
+          rows={[
+            ["الرقم الضريبي", invoice.sellerVatNumber],
+            ["العنوان", invoice.sellerAddress],
+          ]}
+        />
+        <PartyCard
+          title={["العميل", "Customer"]}
+          name={invoice.customerName || "عميل نقدي"}
+          rows={[
+            ["الهاتف", invoice.customerPhone],
+            ["الرقم الضريبي", invoice.customerVatNumber],
+          ]}
+        />
+        <dl className="max-w-[210px] min-w-[160px] space-y-1 rounded-[10px] bg-[#f6f7fb] p-3 text-[10.5px]">
+          {details.map(([[ar, en], value]) => (
+            <div key={en}>
+              <dt className="text-[9.5px] text-[#7a8699]">
+                {ar}
+                <span className="mx-1.5" dir="ltr">
+                  {en}
+                </span>
+              </dt>
+              <dd className="font-bold break-words text-[#0b1738]" dir="auto">
+                {value}
+              </dd>
             </div>
           ))}
-        </div>
-      </div>
+        </dl>
+      </section>
 
-      {customer.length > 0 && (
-        <table className="mt-4 w-full border-collapse text-[11.5px]">
-          <tbody>
-            <tr>
-              {customer.map(([label, value]) => (
-                <td key={label} className={CELL}>
-                  <span className="text-[#5b6b85]">{label}: </span>
-                  <span className="font-semibold">{value}</span>
-                </td>
-              ))}
-            </tr>
-          </tbody>
-        </table>
-      )}
-
-      <table className="mt-4 w-full border-collapse text-[11.5px]">
+      <table className="mt-4 w-full border-collapse text-[10.5px]">
         <thead>
-          <tr className="bg-[#f2f5fa] text-[#334155]">
-            <th className={`${CELL} w-[5%] text-center`}>#</th>
-            <th className={`${CELL} text-start`}>{t("columns.name")}</th>
-            <th className={`${CELL} w-[10%] text-center`}>{t("columns.quantity")}</th>
-            <th className={`${CELL} w-[14%] text-center`}>{t("columns.price")}</th>
-            <th className={`${CELL} w-[16%] text-center`}>{t("columns.vat")}</th>
-            <th className={`${CELL} w-[18%] text-center`}>{t("columns.totalWithTax")}</th>
+          <tr className="bg-[#0b1738] text-white">
+            {columns.map((column, index) => (
+              <th
+                key={column.ar}
+                className={`px-1.5 py-2 font-bold ${column.className} ${
+                  index === 0 ? "rounded-s-[8px]" : ""
+                } ${index === columns.length - 1 ? "rounded-e-[8px]" : ""}`}
+              >
+                {column.ar}
+                {column.en ? (
+                  <span className="block text-[8px] font-normal opacity-75">{column.en}</span>
+                ) : null}
+              </th>
+            ))}
           </tr>
         </thead>
         <tbody>
-          {invoice.items.map((item, index) => (
-            <tr key={index} className="break-inside-avoid">
-              <td className={`${CELL} text-center`}>{index + 1}</td>
-              <td className={`${CELL} text-start`}>
-                {item.productName}
-                {item.promotionName ? (
-                  <span className="block text-[10px] text-[#5b6b85]">
-                    {t("promotion", { name: item.promotionName })}
-                  </span>
-                ) : null}
-              </td>
-              <td className={`${CELL} text-center`}>{item.quantity}</td>
-              {/* The line's own net unit price, as on the thermal receipt. */}
-              <td className={`${CELL} text-center`}>
-                {amount.format(item.quantity > 0 ? item.netAmount / item.quantity : 0)}
-              </td>
-              <td className={`${CELL} text-center`}>{amount.format(item.taxAmount)}</td>
-              <td className={`${CELL} text-center font-semibold`}>
-                {amount.format(item.netAmount + item.taxAmount)}
-              </td>
-            </tr>
-          ))}
+          {invoice.items.map((item, index) => {
+            const lineRate =
+              item.netAmount > 0 ? Math.round((item.taxAmount / item.netAmount) * 100) : 0
+            return (
+              <tr key={index} className="break-inside-avoid border-b border-[#eef1f6] align-top">
+                <td className="px-1.5 py-2 text-center text-[#7a8699]">{index + 1}</td>
+                <td className="px-1.5 py-2">
+                  <p className="font-bold">{item.productName}</p>
+                  {item.promotionName ? (
+                    <p className="mt-0.5 text-[9.5px] text-[#5b6b85]">عرض: {item.promotionName}</p>
+                  ) : null}
+                </td>
+                <td className="px-1.5 py-2 text-center tabular-nums">{item.quantity}</td>
+                {/* The line's own net unit price, as on the thermal receipt. */}
+                <td className="px-1.5 py-2 text-center tabular-nums">
+                  {money.format(item.quantity > 0 ? item.netAmount / item.quantity : 0)}
+                </td>
+                <td className="px-1.5 py-2 text-center tabular-nums">
+                  {money.format(item.netAmount)}
+                </td>
+                <td className="px-1.5 py-2 text-center tabular-nums">
+                  {money.format(item.taxAmount)}
+                  <span className="block text-[8.5px] text-[#7a8699]">{lineRate}%</span>
+                </td>
+                <td className="px-1.5 py-2 text-center font-bold tabular-nums">
+                  {money.format(item.netAmount + item.taxAmount)}
+                </td>
+              </tr>
+            )
+          })}
         </tbody>
       </table>
 
-      {/* QR and payments on one side, the totals on the other. */}
-      <div className="mt-4 flex items-start justify-between gap-6 break-inside-avoid">
-        <div className="flex flex-col items-start gap-3">
+      <section className="mt-4 flex break-inside-avoid items-start justify-between gap-6">
+        <div className="min-w-0 flex-1">
           {qrDataUrl ? (
-            // A locally-generated data: URI -- next/image cannot optimize one.
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={qrDataUrl} alt={t("qrAlt")} className="size-[120px]" />
-          ) : (
-            <div className="max-w-[220px] rounded-md border border-[#f0c36d] bg-[#fff8e8] px-2 py-2 text-[10.5px] text-[#8a6116]">
-              {t("qrFailed")}
+            <div className="flex items-center gap-3">
+              {/* A locally-generated data: URI -- next/image cannot optimize one. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={qrDataUrl} alt="ZATCA QR" className="size-[104px]" />
+              <p className="max-w-[170px] text-[9.5px] leading-[1.6] text-[#4a586f]">
+                رمز الاستجابة السريعة للتحقق من الفاتورة لدى هيئة الزكاة والضريبة والجمارك
+                <span className="block text-right text-[#7a8699]" dir="ltr">
+                  ZATCA verification QR
+                </span>
+              </p>
             </div>
-          )}
-          {invoice.payments.length > 0 && (
-            <div className="text-[11.5px]">
+          ) : null}
+          {invoice.notes || invoice.notesLines?.length ? (
+            <div className="mt-3">
+              <p className="text-[10px] font-bold text-[#4f46e5]">
+                ملاحظات
+                <span className="mx-1.5 font-normal text-[#7a8699]" dir="ltr">
+                  Notes
+                </span>
+              </p>
+              <NoteLines
+                lines={invoice.notesLines}
+                plainText={invoice.notes}
+                className="text-[10.5px] leading-[1.7] text-[#28344a]"
+              />
+            </div>
+          ) : null}
+        </div>
+
+        <dl className="w-[300px] shrink-0 text-[11px]">
+          {[
+            ...(invoice.discountAmount > 0
+              ? [
+                  { label: "الإجمالي قبل الخصم · Subtotal", value: invoice.subtotalAmount },
+                  { label: "الخصم · Discount", value: -invoice.discountAmount },
+                ]
+              : []),
+            { label: "الإجمالي الخاضع للضريبة · Total Taxable Amount", value: taxable },
+            {
+              label: `ضريبة القيمة المضافة ${ratePercent}% · VAT`,
+              value: invoice.taxAmount,
+            },
+          ].map((row) => (
+            <div
+              key={row.label}
+              className="flex items-center justify-between gap-3 border-b border-[#eef1f6] py-1.5"
+            >
+              <dt className="text-[#4a586f]">{row.label}</dt>
+              <dd className="font-bold tabular-nums">{money.format(row.value)}</dd>
+            </div>
+          ))}
+          <div className="mt-1 flex items-center justify-between gap-3 rounded-[8px] bg-[#0b1738] px-3 py-2 text-white">
+            <dt className="text-[11.5px] font-bold">
+              <Bi
+                ar="الإجمالي شامل الضريبة"
+                en="Total incl. VAT"
+                className="[&>span]:text-white/75"
+              />
+            </dt>
+            <dd className="text-[13.5px] font-black tabular-nums">
+              {money.format(invoice.totalAmount)}{" "}
+              <span className="text-[9.5px] font-normal">ر.س</span>
+            </dd>
+          </div>
+          {invoice.payments.length > 1 ? (
+            <div className="mt-2 space-y-0.5 text-[10.5px]">
               {invoice.payments.map((payment, index) => (
-                <div key={index}>
-                  <span className="text-[#5b6b85]">
+                <div key={index} className="flex items-center justify-between gap-3">
+                  <dt className="text-[#4a586f]">
                     {paymentMethodNames[payment.paymentMethodCode] ?? payment.paymentMethodCode}
-                    :{" "}
-                  </span>
-                  <span className="font-semibold">
-                    {amount.format(payment.amount)} {currency}
-                  </span>
+                  </dt>
+                  <dd className="font-bold tabular-nums">{money.format(payment.amount)}</dd>
                 </div>
               ))}
             </div>
-          )}
-        </div>
-        <table className="w-[48%] border-collapse text-[11.5px]">
-          <tbody>
-            {totals.map(([label, value, strong]) => (
-              <tr key={label} className={strong ? "bg-[#f2f5fa] text-[14px] font-bold" : ""}>
-                <td className={`${CELL} ${strong ? "" : "text-[#5b6b85]"}`}>{label}</td>
-                <td className={`${CELL} text-end`}>{value}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+          ) : null}
+        </dl>
+      </section>
 
-      <NoteLines
-        lines={invoice.notesLines}
-        plainText={invoice.notes}
-        className="mt-4 text-[11px] leading-[1.6] text-[#5b6b85]"
-      />
+      <footer className="mt-6 border-t border-[#eef1f6] pt-2 text-center text-[9.5px] text-[#7a8699]">
+        {sellerName}
+      </footer>
     </div>
   )
 }
