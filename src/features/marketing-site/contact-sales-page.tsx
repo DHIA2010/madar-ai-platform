@@ -3,7 +3,15 @@
 import { type FormEvent, useCallback, useState } from "react"
 import dynamic from "next/dynamic"
 import Image from "next/image"
-import { CalendarCheck, CalendarDays, CheckCircle2, Loader2, PhoneCall } from "lucide-react"
+import {
+  CalendarCheck,
+  CalendarDays,
+  CheckCircle2,
+  ChefHat,
+  Coffee,
+  Loader2,
+  PhoneCall,
+} from "lucide-react"
 
 import { readAttribution } from "@/lib/attribution"
 import { pushDataLayerEvent } from "@/lib/data-layer"
@@ -91,7 +99,7 @@ const HEADLINES: Record<string, string> = {
   inventory: "مخزون دقيق في كل فرع",
   "daily-report": "تقرير مبيعاتك اليومي على واتساب",
   "offer-monthly": "كاشير سعودي ذكي بـ 149 ريال شهريًا",
-  restaurant: "كاشير للمطاعم والكافيهات",
+  restaurant: "كاشير سريع لمطعمك وكافيهك",
   booking: "حجوزاتك مرتّبة بدون دفاتر ولا تعارض مواعيد",
   "whatsapp-invoices": "أرسل فواتير عملائك عبر واتساب",
   campaigns: "أدر حملاتك الإعلانية كلها في مدار واحد",
@@ -101,15 +109,33 @@ const HEADLINES: Record<string, string> = {
 // A topic about another app than the cashier also carries its own line and points beneath the
 // headline (the default ones speak of the cashier).
 // noBusinessType: the "type of business" question is left off (it doesn't fit that audience).
+// businessType: the question is left off and the lead is saved as this kind of business.
+// badge / formLine / namePlaceholder: the sector's own words above and in the form.
 // design "unified-stock": a second look to test against the plain page -- dark like its ad, with
 // the animated shop-and-store scene above the same form (unified-stock-hero.tsx).
 const TOPIC_PAGES: Record<
   string,
   Pick<typeof PAGE, "subtitle" | "points"> & {
     noBusinessType?: boolean
-    design?: "unified-stock"
+    businessType?: (typeof BUSINESS_TYPES)[number][0]
+    badge?: string
+    formLine?: string
+    namePlaceholder?: string
+    design?: "unified-stock" | "restaurant"
   }
 > = {
+  // Restaurants and coffee shops: only what the cashier really does for them (kitchen tickets,
+  // the daily order number, receipts over WhatsApp, selling offline) -- no table plans.
+  restaurant: {
+    badge: "للمطاعم والكافيهات",
+    subtitle:
+      "الطلب يوصل المطبخ مطبوعًا، والفاتورة معتمدة من هيئة الزكاة، والبيع يكمل حتى لو انقطع الإنترنت.",
+    points: ["طلب المطبخ مطبوع", "رقم لكل طلب", "فاتورة واتساب"],
+    businessType: "restaurant",
+    formLine: "اترك بياناتك ونتواصل معك لعرض مجاني",
+    namePlaceholder: "اسم المطعم أو الكافيه *",
+    design: "restaurant",
+  },
   "unified-stock": {
     subtitle: "كل بيع في المحل يحدّث مخزون متجرك على سلة وزد تلقائياً.",
     points: ["تحديث تلقائي بعد كل بيع", "سلة وزد وشوبيفاي", "كاشير متوافق مع الهيئة"],
@@ -138,8 +164,9 @@ export function ContactSalesPage({ topic }: { topic?: string | null }) {
   const title = (topic ? HEADLINES[topic] : null) ?? PAGE.title
   const topicPage = topic ? TOPIC_PAGES[topic] : undefined
   const { subtitle, points } = topicPage ?? PAGE
-  const askBusinessType = !topicPage?.noBusinessType
+  const askBusinessType = !topicPage?.noBusinessType && !topicPage?.businessType
   const unifiedStock = topicPage?.design === "unified-stock"
+  const restaurant = topicPage?.design === "restaurant"
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({})
   // After the form: choose (meeting or call) → booking (calendar) or calling (day and time).
   const [status, setStatus] = useState<
@@ -270,7 +297,7 @@ export function ContactSalesPage({ topic }: { topic?: string | null }) {
           email: values.email.trim(),
           website,
           attribution: readAttribution(),
-          businessType: values.businessType || undefined,
+          businessType: topicPage?.businessType ?? (values.businessType || undefined),
         }),
       })
       if (!response.ok) {
@@ -302,6 +329,8 @@ export function ContactSalesPage({ topic }: { topic?: string | null }) {
       <div aria-hidden className="pointer-events-none absolute inset-0">
         {unifiedStock ? (
           <div className="absolute top-40 left-1/2 size-[640px] -translate-x-1/2 rounded-full border border-dashed border-white/10" />
+        ) : restaurant ? (
+          <div className="absolute -top-40 left-1/2 h-[480px] w-[820px] -translate-x-1/2 rounded-full bg-gradient-to-b from-[#ffe9d6] via-[#fff3e6] to-transparent opacity-90 blur-3xl" />
         ) : (
           <div className="absolute -top-40 left-1/2 h-[480px] w-[820px] -translate-x-1/2 rounded-full bg-gradient-to-b from-[#dff7f3] via-[#e6efff] to-transparent opacity-90 blur-3xl" />
         )}
@@ -513,6 +542,15 @@ export function ContactSalesPage({ topic }: { topic?: string | null }) {
             <>
               {unifiedStock ? null : (
                 <>
+                  {topicPage?.badge ? (
+                    <p className="mb-3 flex justify-center">
+                      <span className="flex items-center gap-2 rounded-full bg-[#fff1e5] px-3.5 py-1.5 text-[13px] font-extrabold text-[#c2410c]">
+                        <ChefHat className="size-4" />
+                        {topicPage.badge}
+                        <Coffee className="size-4" />
+                      </span>
+                    </p>
+                  ) : null}
                   <h1 className="text-center text-[24px] leading-tight font-black text-[#0b1738]">
                     {title}
                   </h1>
@@ -523,9 +561,17 @@ export function ContactSalesPage({ topic }: { topic?: string | null }) {
                     {points.map((point) => (
                       <li
                         key={point}
-                        className="flex items-center gap-1.5 rounded-full bg-[#f3f7ff] px-3 py-1.5 text-[13px] font-bold text-[#0b1738]"
+                        className={cn(
+                          "flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-bold text-[#0b1738]",
+                          restaurant ? "bg-[#fff6ee]" : "bg-[#f3f7ff]"
+                        )}
                       >
-                        <CheckCircle2 className="size-4 shrink-0 text-[#2878ff]" />
+                        <CheckCircle2
+                          className={cn(
+                            "size-4 shrink-0",
+                            restaurant ? "text-[#ea580c]" : "text-[#2878ff]"
+                          )}
+                        />
                         {point}
                       </li>
                     ))}
@@ -540,7 +586,7 @@ export function ContactSalesPage({ topic }: { topic?: string | null }) {
               >
                 {unifiedStock
                   ? "اربط محلك بمتجرك: اترك بياناتك ونتواصل معك لعرض مجاني"
-                  : "اترك بياناتك ونتواصل معك لعرض مجاني"}
+                  : (topicPage?.formLine ?? "اترك بياناتك ونتواصل معك لعرض مجاني")}
               </p>
 
               <form onSubmit={submit} noValidate className="mt-3 space-y-3">
@@ -551,7 +597,7 @@ export function ContactSalesPage({ topic }: { topic?: string | null }) {
                     autoComplete="organization"
                     value={values.companyName}
                     onChange={update("companyName")}
-                    placeholder="اسم الشركة أو النشاط *"
+                    placeholder={topicPage?.namePlaceholder ?? "اسم الشركة أو النشاط *"}
                     aria-label="اسم الشركة أو النشاط"
                     aria-invalid={Boolean(errors.companyName)}
                     className={cn(
