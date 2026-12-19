@@ -109,6 +109,7 @@ export const ORDER_STATUS: Record<string, { ar: string; en: string; tone: string
   new: { ar: "جديد", en: "New", tone: "bg-[#eef4ff] text-[#1d4fd8]" },
   preparing: { ar: "قيد التحضير", en: "Preparing", tone: "bg-[#fff7ed] text-[#c2410c]" },
   ready: { ar: "جاهز", en: "Ready", tone: "bg-[#ecfdf5] text-[#047857]" },
+  served: { ar: "تم التسليم", en: "Handed over", tone: "bg-[#f5f3ff] text-[#6d28d9]" },
   completed: { ar: "مكتمل", en: "Completed", tone: "bg-[#f1f5f9] text-[#475569]" },
   rejected: { ar: "مرفوض", en: "Rejected", tone: "bg-[#fef2f2] text-[#b91c1c]" },
   cancelled: { ar: "ألغاه العميل", en: "Cancelled", tone: "bg-[#f1f5f9] text-[#475569]" },

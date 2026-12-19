@@ -112,7 +112,7 @@ export const menuService = {
     ).items,
   setStatus: (
     id: string,
-    status: "preparing" | "ready" | "completed" | "rejected",
+    status: "preparing" | "ready" | "served" | "completed" | "rejected",
     reason: string | null = null
   ) =>
     client.post<{ status: string; reason: string | null }, MenuOrder>(
@@ -148,6 +148,14 @@ export const menuService = {
       tableCode
         ? `${publicPath("pages", slug)}?t=${encodeURIComponent(tableCode)}`
         : publicPath("pages", slug)
+    ),
+  // The customer's phone asking to be told about its order when the page is closed.
+  publicPushKey: async () =>
+    (await client.get<{ publicKey: string | null }>(publicPath("push-key"))).publicKey,
+  publicPushOn: (token: string, subscription: PushSubscriptionJSON) =>
+    client.post<PushSubscriptionJSON, { ok: boolean }>(
+      publicPath("orders", token, "push"),
+      subscription
     ),
   publicView: (slug: string) =>
     client.post<Empty, { ok: true }>(publicPath("pages", slug, "view"), {}),

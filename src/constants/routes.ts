@@ -102,6 +102,11 @@ export const ROUTES = {
   publicLoyaltyCardManifest: (token: string) => `/lc/${token}/manifest.webmanifest`,
   // The notifications service worker of a saved card (public/loyalty-sw.js). Each card has its
   // own scope so two cards on one phone keep separate notifications.
+  // The worker behind a menu order's notifications, and the menu page it serves.
+  menuServiceWorker: {
+    script: "/menu-sw.js",
+    scope: (slug: string) => `/m/${slug}/`,
+  },
   loyaltyServiceWorker: {
     script: "/loyalty-sw.js",
     scope: (token: string) => `/lc/${token}/`,

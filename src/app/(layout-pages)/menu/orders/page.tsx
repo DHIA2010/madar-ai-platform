@@ -1,5 +1,5 @@
-import { MenuOrdersPage } from "@/features/menu"
+import { MenuOrdersWithInvoice } from "./orders-with-invoice"
 
 export default function Page() {
-  return <MenuOrdersPage />
+  return <MenuOrdersWithInvoice />
 }

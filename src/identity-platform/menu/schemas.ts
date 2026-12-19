@@ -31,6 +31,7 @@ export const ORDER_STATUSES = [
   "new",
   "preparing",
   "ready",
+  "served",
   "completed",
   "rejected",
   "cancelled",
@@ -107,6 +108,7 @@ export const menuSettingsSchema = z
     acceptingOrders: z.boolean(),
     autoAccept: z.boolean(),
     callWaiterEnabled: z.boolean(),
+    askTableCustomer: z.boolean(),
     showCalories: z.boolean(),
     prepMinutes: z.number().int().min(1).max(240).nullable(),
   })
@@ -192,7 +194,7 @@ export const menuOrderListSchema = z.object({
     .optional(),
 })
 export const menuOrderStatusSchema = z.object({
-  status: z.enum(["preparing", "ready", "completed", "rejected"]),
+  status: z.enum(["preparing", "ready", "served", "completed", "rejected"]),
   reason: optionalText(200),
 })
 export const menuOrderInvoiceSchema = z.object({
@@ -236,6 +238,14 @@ export const publicOrderSchema = z.object({
 export const publicCallSchema = z.object({
   tableCode: z.string().trim().min(1).max(16),
   kind: z.enum(["waiter", "bill"]),
+})
+// The address a phone's push service gave it, to be told about its order.
+export const publicMenuPushSchema = z.object({
+  endpoint: z.string().url().max(2000),
+  keys: z.object({
+    p256dh: z.string().min(20).max(300),
+    auth: z.string().min(8).max(100),
+  }),
 })
 export const publicRatingSchema = z.object({
   rating: z.number().int().min(1).max(5),

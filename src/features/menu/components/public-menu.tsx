@@ -54,6 +54,7 @@ import type {
   PublicOrder,
   PublicSection,
 } from "../types/menu.types"
+import { OrderNotify } from "./order-notify"
 import { ALLERGENS, TAGS } from "./shell"
 
 // ---------------------------------------------------------------- helpers
@@ -399,7 +400,7 @@ export function PublicMenuView({ slug }: { slug: string }) {
   // customer comes back to the page. Each step it moves is told with a sound and a buzz, and
   // the order opens by itself.
   const orderToken = order?.token ?? null
-  const orderActive = order ? ["new", "preparing", "ready"].includes(order.status) : false
+  const orderActive = order ? ["new", "preparing", "ready", "served"].includes(order.status) : false
   const follow = useCallback((next: PublicOrder) => {
     const last = lastStatus.current
     lastStatus.current = { token: next.token, status: next.status }
@@ -990,6 +991,7 @@ export function PublicMenuView({ slug }: { slug: string }) {
 
       <OrderSheet
         open={orderOpen && order !== null}
+        slug={slug}
         order={order}
         onClose={() => setOrderOpen(false)}
         onChange={follow}
@@ -1047,7 +1049,8 @@ function statusLine(order: PublicOrder, w: Words) {
     return order.type === "pickup"
       ? w("جاهز للاستلام", "Ready for pickup")
       : w("جاهز، في طريقه إليك", "Ready, on its way to you")
-  if (order.status === "completed") return w("تم، بالعافية!", "Done. Enjoy!")
+  if (order.status === "served" || order.status === "completed")
+    return w("تم، بالعافية!", "Done. Enjoy!")
   if (order.status === "rejected") return w("تعذر تنفيذ الطلب", "The order couldn't be made")
   return w("ألغيت الطلب", "You cancelled the order")
 }
@@ -1598,6 +1601,8 @@ function CartSheet({
   }, [open, cart.length, onClose])
 
   const pickup = overWhatsApp ? !page.table : type === "pickup"
+  // A table order offers the name and mobile without asking for them, when the business wants.
+  const asksCustomer = !pickup && page.table !== null && page.ordering.askCustomer
   const phoneDigits = phone
     .replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
     .replace(/\D/g, "")
@@ -1657,7 +1662,19 @@ function CartSheet({
       )
       return
     }
-    if (pickup) STORE.write("madar-menu-customer", { name: name.trim(), phone: phone.trim() })
+    // A table order may carry them too; a mobile that isn't one is asked for again, not sent.
+    if (!pickup && asksCustomer && phone.trim() && phoneDigits.length < 9) {
+      setProblem(
+        w(
+          "رقم الجوال غير مكتمل. صحّحه أو اتركه فارغًا.",
+          "The mobile number is incomplete. Fix it or leave it empty."
+        )
+      )
+      return
+    }
+    if (pickup || (asksCustomer && (name.trim() || phone.trim()))) {
+      STORE.write("madar-menu-customer", { name: name.trim(), phone: phone.trim() })
+    }
 
     if (overWhatsApp) {
       const lines = cart.map((line) => {
@@ -1668,7 +1685,9 @@ function CartSheet({
         `طلب جديد من المنيو${page.table ? ` — ${page.table.name}` : ""}`,
         ...lines,
         `الإجمالي: ${total} ر.س`,
-        pickup ? `الاسم: ${name.trim()} — الجوال: ${phone.trim()}` : null,
+        pickup || (asksCustomer && name.trim() && phone.trim())
+          ? `الاسم: ${name.trim()} — الجوال: ${phone.trim()}`
+          : null,
         note.trim() ? `ملاحظة: ${note.trim()}` : null,
       ]
         .filter(Boolean)
@@ -1685,8 +1704,8 @@ function CartSheet({
       const sent = await menuService.publicOrder(slug, {
         type,
         tableCode: type === "dine_in" ? tableCode : null,
-        customerName: name.trim() || null,
-        customerPhone: phoneDigits || null,
+        customerName: pickup || asksCustomer ? name.trim() || null : null,
+        customerPhone: pickup || asksCustomer ? phoneDigits || null : null,
         note: note.trim() || null,
         language: lang,
         items: cart.map((line) => ({
@@ -1790,14 +1809,22 @@ function CartSheet({
           </p>
         ) : null}
 
-        {pickup ? (
+        {pickup || asksCustomer ? (
           <div className="mt-4 grid gap-2.5">
+            {pickup ? null : (
+              <p className="text-[12.5px] leading-5 font-bold text-[var(--muted)]">
+                {w(
+                  "اسمك وجوالك (اختياري) لنخدمك أفضل في المرات القادمة",
+                  "Your name and mobile (optional), so we serve you better next time"
+                )}
+              </p>
+            )}
             <input
               value={name}
               maxLength={80}
               autoComplete="name"
               onChange={(event) => setName(event.target.value)}
-              placeholder={w("الاسم *", "Name *")}
+              placeholder={pickup ? w("الاسم *", "Name *") : w("الاسم", "Name")}
               className={input}
             />
             <input
@@ -1808,7 +1835,11 @@ function CartSheet({
               autoComplete="tel"
               dir="ltr"
               onChange={(event) => setPhone(event.target.value)}
-              placeholder={w("رقم الجوال * (05XXXXXXXX)", "Mobile * (05XXXXXXXX)")}
+              placeholder={
+                pickup
+                  ? w("رقم الجوال * (05XXXXXXXX)", "Mobile * (05XXXXXXXX)")
+                  : w("رقم الجوال (05XXXXXXXX)", "Mobile (05XXXXXXXX)")
+              }
               className={cn(input, "text-start placeholder:text-start")}
             />
           </div>
@@ -1870,6 +1901,7 @@ function CartSheet({
 
 function OrderSheet({
   open,
+  slug,
   order,
   onClose,
   onChange,
@@ -1881,6 +1913,7 @@ function OrderSheet({
   onAccent,
 }: {
   open: boolean
+  slug: string
   order: PublicOrder | null
   onClose: () => void
   onChange: (order: PublicOrder) => void
@@ -1909,12 +1942,14 @@ function OrderSheet({
       label: order.type === "pickup" ? w("جاهز للاستلام", "Ready for pickup") : w("جاهز", "Ready"),
     },
     {
-      key: "completed",
+      key: "served",
       label: order.type === "pickup" ? w("تم الاستلام", "Picked up") : w("بالعافية", "Enjoy"),
     },
   ]
   const reached = steps.findIndex((step) => step.key === order.status)
-  const closed = failed || order.status === "completed"
+  // Paid or not is the business's matter: for the customer the order ends when it is handed over.
+  const finished = order.status === "served" || order.status === "completed"
+  const closed = failed || finished
 
   const cancel = async () => {
     setBusy(true)
@@ -1944,7 +1979,7 @@ function OrderSheet({
       setBusy(false)
     }
   }
-  const served = order.status === "ready" || order.status === "completed"
+  const served = order.status === "ready" || finished
   const shownStars = order.rating ?? stars
 
   return (
@@ -1979,8 +2014,8 @@ function OrderSheet({
           <div className="mt-2 rounded-[20px] bg-[var(--soft)] p-4">
             <ol className="flex flex-col">
               {steps.map((step, index) => {
-                const done = index < reached || order.status === "completed"
-                const current = index === reached && order.status !== "completed"
+                const done = index < reached || finished
+                const current = index === reached && !finished
                 return (
                   <li key={step.key} className="flex gap-3">
                     <span className="flex flex-col items-center">
@@ -2037,6 +2072,17 @@ function OrderSheet({
             </ol>
           </div>
         )}
+
+        {order.status === "new" || order.status === "preparing" ? (
+          <OrderNotify
+            key={order.token}
+            slug={slug}
+            token={order.token}
+            w={w}
+            accent={accent}
+            onAccent={onAccent}
+          />
+        ) : null}
 
         <div className="mt-4 rounded-[20px] border border-[var(--line)] p-4">
           {order.items.map((line) => (

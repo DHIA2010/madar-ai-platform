@@ -18,6 +18,7 @@ import {
   menuTablesBulkSchema,
   publicCallSchema,
   publicOrderSchema,
+  publicMenuPushSchema,
   publicRatingSchema,
 } from "../../menu/schemas"
 import type { MenuService } from "../../menu/service"
@@ -328,8 +329,20 @@ export async function handlePublicMenuRoute(input: {
     }
   }
 
-  const order = path.match(/^\/orders\/([0-9a-f]{36})(\/(cancel|rating))?$/)
+  // The key a phone needs before it can ask for an order's notifications.
+  if (method === "GET" && path === "/push-key") {
+    return send(200, { publicKey: await service.publicPushKey() })
+  }
+
+  const order = path.match(/^\/orders\/([0-9a-f]{36})(\/(cancel|rating|push))?$/)
   if (order) {
+    if (method === "POST" && order[3] === "push") {
+      if (!(await input.limit("menu_push", 60, 10 * 60_000))) return limited()
+      return send(
+        200,
+        await service.publicPushOn(order[1], publicMenuPushSchema.parse(await input.readJsonBody()))
+      )
+    }
     if (method === "GET" && !order[2]) return send(200, await service.publicOrderView(order[1]))
     if (method === "POST" && order[3] === "cancel") {
       return send(200, await service.publicCancel(order[1]))

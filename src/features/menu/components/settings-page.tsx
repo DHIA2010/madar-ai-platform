@@ -417,6 +417,18 @@ export function MenuSettingsPage() {
                 "A button for whoever scanned a table's code; the call reaches the orders board."
               )}
             />
+            <SwitchRow
+              checked={draft.askTableCustomer}
+              onChange={(next) => set("askTableCustomer", next)}
+              label={tx(
+                "اسم وجوال العميل في طلبات الطاولة (اختياري)",
+                "Customer's name and mobile on table orders (optional)"
+              )}
+              hint={tx(
+                "عند إرسال الطلب من الطاولة يظهر للعميل حقلا الاسم والجوال، وله أن يتركهما فارغين. من يكتبهما يُحفظ في عملائك. طلبات الاستلام تطلبهما دائمًا.",
+                "When sending a table order the customer sees name and mobile fields and may leave them empty. Whoever fills them is saved in your customers. Pickup orders always ask."
+              )}
+            />
           </Section>
 
           <Section title={tx("اللغة والعرض", "Language and display")}>

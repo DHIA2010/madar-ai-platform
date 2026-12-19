@@ -34,12 +34,22 @@ import type {
 
 const RIYADH_OFFSET_MS = 3 * 60 * 60_000
 
+import type { MenuPush } from "./push"
+
 type Row = Record<string, unknown>
 
 export type OrderingMode = "view" | "madar" | "whatsapp"
 export type OrderType = "dine_in" | "pickup"
-export type OrderStatus = "new" | "preparing" | "ready" | "completed" | "rejected" | "cancelled"
-const ACTIVE: OrderStatus[] = ["new", "preparing", "ready"]
+export type OrderStatus =
+  | "new"
+  | "preparing"
+  | "ready"
+  // Handed to the customer, not yet paid.
+  | "served"
+  | "completed"
+  | "rejected"
+  | "cancelled"
+const ACTIVE: OrderStatus[] = ["new", "preparing", "ready", "served"]
 
 const refuse = (code: string, message: string, status = 422) =>
   new IdentityError(code, status, "business", message)
@@ -111,6 +121,8 @@ export interface MenuSettingsView {
   acceptingOrders: boolean
   autoAccept: boolean
   callWaiterEnabled: boolean
+  // A table order offers (never requires) the customer's name and mobile.
+  askTableCustomer: boolean
   showCalories: boolean
   prepMinutes: number | null
   // Whether an order can become a tax invoice here (the business has the cashier).
@@ -209,6 +221,7 @@ export interface MenuOrderView {
   feedback: string | null
   createdAt: string
   acceptedAt: string | null
+  servedAt: string | null
   readyAt: string | null
   closedAt: string | null
   items: OrderLineView[]
@@ -257,6 +270,7 @@ function settingsView(row: Row, organizationName: string, invoicing: boolean): M
     acceptingOrders: row.accepting_orders !== false,
     autoAccept: row.auto_accept === true,
     callWaiterEnabled: row.call_waiter_enabled !== false,
+    askTableCustomer: row.ask_table_customer !== false,
     showCalories: row.show_calories !== false,
     prepMinutes:
       row.prep_minutes === null || row.prep_minutes === undefined ? null : Number(row.prep_minutes),
@@ -343,6 +357,7 @@ function orderView(row: Row, items: OrderLineView[]): MenuOrderView {
     createdAt: iso(row.created_at) ?? new Date().toISOString(),
     acceptedAt: iso(row.accepted_at),
     readyAt: iso(row.ready_at),
+    servedAt: iso(row.served_at),
     closedAt: iso(row.closed_at),
     items,
   }
@@ -396,6 +411,9 @@ export class MenuService {
     private readonly pos: { invoices: PosInvoicesService; taxRates: TaxRatesService } | null = null,
     private readonly now: () => Date = () => new Date()
   ) {}
+
+  // Notifications to the customer's phone, where the server can send them.
+  push: MenuPush | null = null
 
   // ---------------------------------------------------------------- settings
 
@@ -472,7 +490,7 @@ export class MenuService {
          wifi_password = $21, notice = $22, notice_en = $23, hours = $24::jsonb,
          ordering_mode = $25, dine_in_enabled = $26, pickup_enabled = $27,
          accepting_orders = $28, auto_accept = $29, call_waiter_enabled = $30,
-         show_calories = $31, prep_minutes = $32, updated_at = now()
+         show_calories = $31, prep_minutes = $32, ask_table_customer = $33, updated_at = now()
        WHERE organization_id = $1`,
       [
         organizationId,
@@ -507,6 +525,7 @@ export class MenuService {
         next.callWaiterEnabled,
         next.showCalories,
         next.prepMinutes ?? null,
+        next.askTableCustomer,
       ]
     )
     return this.getSettings(organizationId)
@@ -1087,6 +1106,8 @@ export class MenuService {
         accepting: settings.acceptingOrders && open !== false,
         paused: !settings.acceptingOrders,
         prepMinutes: settings.prepMinutes,
+        // A table order may offer the customer's name and mobile.
+        askCustomer: settings.askTableCustomer,
       },
       callWaiter: settings.callWaiterEnabled && table !== null,
       table: table ? { name: table.name, code: table.code } : null,
@@ -1357,29 +1378,38 @@ export class MenuService {
     return this.publicOrderView(token)
   }
 
-  // The customer who gave their name and mobile, in the business's own customers: the one
-  // already there with this mobile, or a new one marked as coming from the menu. Never worth
-  // losing an order for.
+  // The customer who gave their mobile, in the business's own customers: the one already there
+  // with this mobile (however it was written: 05..., +9665..., 9665...), or a new one marked as
+  // coming from the menu. An existing customer is never added twice -- the order's invoice is
+  // simply theirs. Never worth losing an order for.
   private async customerFor(
     organizationId: string,
     name: string | null,
     phone: string | null
   ): Promise<string | null> {
-    if (!name || !phone) return null
+    // The last nine digits are the mobile itself, whatever came before them.
+    const mobile = (value: unknown) =>
+      String(value ?? "")
+        .replace(/[^0-9]/g, "")
+        .slice(-9)
+    const wanted = mobile(phone)
+    if (!phone || wanted.length < 7) return null
     try {
-      const same = await this.db.query<Row>(
-        `SELECT id FROM customers
-          WHERE organization_id = $1 AND phone = $2 AND deleted_at IS NULL LIMIT 1`,
-        [organizationId, phone]
+      const known = await this.db.query<Row>(
+        `SELECT id, phone FROM customers
+          WHERE organization_id = $1 AND deleted_at IS NULL AND phone IS NOT NULL
+          ORDER BY created_at ASC`,
+        [organizationId]
       )
-      if (same.rows[0]) return String(same.rows[0].id)
-      // The customers list is read a branch at a time, and the menu belongs to no branch: the
-      // customer goes to the business's first one.
+      const same = known.rows.find((row) => mobile(row.phone) === wanted)
+      if (same) return String(same.id)
+      // The menu belongs to no branch, so its customer doesn't either: every branch's
+      // customers list shows them.
       const id = randomUUID()
       await this.db.query(
-        `INSERT INTO customers (id, organization_id, workspace_id, name, phone, source)
-         VALUES ($1, $2, $3, $4, $5, 'menu')`,
-        [id, organizationId, await this.firstBranch(organizationId), name, phone]
+        `INSERT INTO customers (id, organization_id, name, phone, source)
+         VALUES ($1, $2, $3, $4, 'menu')`,
+        [id, organizationId, name ?? "عميل المنيو", phone]
       )
       return id
     } catch (error) {
@@ -1430,7 +1460,7 @@ export class MenuService {
 
   async publicRate(token: string, input: { rating: number; feedback: string | null }) {
     const row = await this.byToken(token)
-    if (row.status !== "completed" && row.status !== "ready") {
+    if (row.status !== "completed" && row.status !== "ready" && row.status !== "served") {
       throw refuse("MENU_ORDER_NOT_SERVED", "You can rate the order once it is served.", 409)
     }
     await this.db.query(
@@ -1478,7 +1508,7 @@ export class MenuService {
     const [orders, calls, settings] = await Promise.all([
       this.db.query<Row>(
         `SELECT * FROM menu_orders
-          WHERE organization_id = $1 AND status IN ('new', 'preparing', 'ready')
+          WHERE organization_id = $1 AND status IN ('new', 'preparing', 'ready', 'served')
           ORDER BY created_at`,
         [organizationId]
       ),
@@ -1573,12 +1603,15 @@ export class MenuService {
   async setStatus(
     organizationId: string,
     id: string,
-    input: { status: "preparing" | "ready" | "completed" | "rejected"; reason: string | null }
+    input: {
+      status: "preparing" | "ready" | "served" | "completed" | "rejected"
+      reason: string | null
+    }
   ): Promise<MenuOrderView> {
     const row = await this.orderRow(organizationId, id)
     const from = String(row.status) as OrderStatus
     if (!ACTIVE.includes(from)) throw refuse("MENU_ORDER_CLOSED", "This order is closed.", 409)
-    const rank: Record<string, number> = { new: 0, preparing: 1, ready: 2, completed: 3 }
+    const rank: Record<string, number> = { new: 0, preparing: 1, ready: 2, served: 3, completed: 4 }
     if (input.status === "rejected") {
       if (row.invoice_id) throw refuse("MENU_ORDER_INVOICED", "This order is invoiced.", 409)
       await this.db.query(
@@ -1586,6 +1619,7 @@ export class MenuService {
                 updated_at = now() WHERE id = $1`,
         [id, input.reason]
       )
+      await this.tellCustomer(row, "rejected")
       return this.getOrder(organizationId, id)
     }
     if (rank[input.status] <= rank[from]) {
@@ -1595,7 +1629,7 @@ export class MenuService {
     await this.db.query(
       `UPDATE menu_orders SET status = $2,
               accepted_at = coalesce(accepted_at, $3),
-              ready_at = $4, closed_at = $5, updated_at = now()
+              ready_at = $4, closed_at = $5, served_at = $6, updated_at = now()
         WHERE id = $1`,
       [
         id,
@@ -1603,9 +1637,79 @@ export class MenuService {
         at,
         input.status === "preparing" ? iso(row.ready_at) : (iso(row.ready_at) ?? at),
         input.status === "completed" ? at : null,
+        input.status === "preparing" || input.status === "ready"
+          ? iso(row.served_at)
+          : (iso(row.served_at) ?? at),
       ]
     )
+    await this.tellCustomer(row, input.status)
     return this.getOrder(organizationId, id)
+  }
+
+  // The order's phone hears about the steps a customer waits for, when it asked to: its
+  // preparation, its being ready, and a refusal. Once the order is handed over nothing more is
+  // sent, and the phone's address is dropped.
+  private async tellCustomer(row: Row, status: OrderStatus): Promise<void> {
+    const push = this.push
+    if (!push) return
+    const id = String(row.id)
+    try {
+      const number = Number(row.order_number)
+      const english = row.language === "en"
+      const pickup = row.order_type === "pickup"
+      const body =
+        status === "preparing"
+          ? english
+            ? `We started preparing your order #${number}.`
+            : `بدأنا تحضير طلبك رقم ${number}.`
+          : status === "ready"
+            ? english
+              ? pickup
+                ? `Your order #${number} is ready for pickup.`
+                : `Your order #${number} is ready.`
+              : pickup
+                ? `طلبك رقم ${number} جاهز للاستلام.`
+                : `طلبك رقم ${number} جاهز.`
+            : status === "rejected"
+              ? english
+                ? `Sorry, we couldn't make your order #${number}.`
+                : `نعتذر، تعذر تنفيذ طلبك رقم ${number}.`
+              : null
+      if (body) {
+        const settings = await this.getSettings(String(row.organization_id))
+        const title =
+          (english ? settings.displayNameEn : null) ??
+          settings.displayName ??
+          settings.organizationName
+        const base = (
+          process.env.NEXT_PUBLIC_APP_URL ??
+          process.env.APP_URL ??
+          "https://app.madar.my"
+        ).replace(/[/]+$/, "")
+        const url = settings.slug
+          ? [base, "m", encodeURIComponent(settings.slug), ""].join("/")
+          : base
+        await push.tell(id, { title, body, url })
+      }
+      if (status !== "preparing" && status !== "ready") await push.forget(id)
+    } catch (error) {
+      console.error("menu.customer_notice_failed", { orderId: id, error })
+    }
+  }
+
+  // What a phone needs to ask its push service for an address.
+  async publicPushKey(): Promise<string | null> {
+    return this.push ? this.push.publicKey() : null
+  }
+
+  // A customer asks to be told about their order while it is still on its way.
+  async publicPushOn(
+    token: string,
+    target: { endpoint: string; keys: { p256dh: string; auth: string } }
+  ): Promise<{ ok: boolean }> {
+    const row = await this.byToken(token)
+    if (!this.push || !ACTIVE.includes(String(row.status) as OrderStatus)) return { ok: false }
+    return { ok: await this.push.subscribe(String(row.id), target) }
   }
 
   // The order's last step: it is paid. With the cashier, the payment makes the tax invoice

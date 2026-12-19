@@ -363,7 +363,8 @@ export class NativeCustomersService {
     const params: unknown[] = [organizationId]
     if (workspaceId) {
       params.push(workspaceId)
-      conditions.push(`c.workspace_id = $${params.length}`)
+      // A customer of no branch (one an app added by itself, like the menu's) is everyone's.
+      conditions.push(`(c.workspace_id = $${params.length} OR c.workspace_id IS NULL)`)
     }
 
     const result = await this.database.query<CustomerRow>(

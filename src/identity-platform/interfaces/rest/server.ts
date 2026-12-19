@@ -69,6 +69,7 @@ import { BookingPayments } from "../../booking/payments"
 import { BookingService } from "../../booking/service"
 import { LoyaltyCampaigns, registerLoyaltyCampaigns } from "../../loyalty/campaigns"
 import { LoyaltyPush, registerLoyaltyPush } from "../../loyalty/push"
+import { MenuPush, registerMenuPush } from "../../menu/push"
 import { MenuService } from "../../menu/service"
 import { LoyaltyService } from "../../loyalty/service"
 import { LoyaltyWallet, walletConfigFromEnv } from "../../loyalty/wallet"
@@ -1374,6 +1375,10 @@ export function createIdentityApiServer(
           : null
       )
     : null
+  if (menuService && container.infrastructure.database) {
+    menuService.push = new MenuPush(container.infrastructure.database)
+  }
+  registerMenuPush(menuService?.push ?? null)
   // A booking service made from a "service" product follows that product's name and price, and
   // a menu item made from a product follows its price.
   if (productCatalogService) {

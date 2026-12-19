@@ -10,6 +10,8 @@ import type { AddressInfo } from "node:net"
 import { newDb } from "pg-mem"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
+import { registeredMenuPush } from "../menu/push"
+
 import { createIdentityPlatform } from "../bootstrap/create-identity-platform"
 import { PostgresDatabase } from "../infrastructure/postgres/database"
 import { runIdentityMigrations } from "../infrastructure/postgres/migration-runner"
@@ -705,6 +707,14 @@ describe("electronic menu: with the cashier", () => {
     await call("POST", `/v1/menu/orders/${id}/status`, token, { status: "preparing" })
     expect((await call("GET", "/v1/menu/alerts", token)).body.orders).toHaveLength(0)
     await call("POST", `/v1/menu/orders/${id}/status`, token, { status: "ready" })
+    // Handed to the customer: still on the board, waiting for its payment.
+    const handed = await call("POST", `/v1/menu/orders/${id}/status`, token, { status: "served" })
+    expect(handed.body.status).toBe("served")
+    expect(handed.body.servedAt).not.toBeNull()
+    expect((await call("GET", "/v1/menu/live", token)).body.orders).toHaveLength(1)
+    expect((await call("GET", `/v1/public/menu/orders/${sent.body.token}`)).body.status).toBe(
+      "served"
+    )
 
     // With the cashier, a payment needs its method.
     const bare = await call("POST", `/v1/menu/orders/${id}/pay`, token, {})
@@ -721,15 +731,15 @@ describe("electronic menu: with the cashier", () => {
     )
     expect(invoice.rows[0].customer_id).toBe(saved.rows[0].id)
 
-    // A second order with the same mobile is the same customer.
+    // A second order with the same mobile, written another way, is the same customer.
     await call("POST", "/v1/public/menu/pages/qahwa/orders", undefined, {
       type: "pickup",
       tableCode: null,
       customerName: "سارة أحمد",
-      customerPhone: "0500000001",
+      customerPhone: "+966500000001",
       items: tableOrder("x", item.id).items,
     })
-    const still = await database.query(`select id from customers where phone = '0500000001'`)
+    const still = await database.query(`select id from customers where source = 'menu'`)
     expect(still.rows).toHaveLength(1)
 
     // Each rating with its order.
@@ -747,6 +757,105 @@ describe("electronic menu: with the cashier", () => {
       feedback: "قهوة ممتازة",
     })
     expect(ratings.body.items[0].ratedAt).not.toBeNull()
+  })
+
+  it("tells the customer's phone about their order when it asked to be told", async () => {
+    const { token } = await signIn("owner@menu.test", "قهوة الحي")
+    const { table, item } = await openMenu(token)
+    const sent = await call(
+      "POST",
+      "/v1/public/menu/pages/qahwa/orders",
+      undefined,
+      tableOrder(table.code, item.id)
+    )
+    const push = registeredMenuPush()
+    expect(push).not.toBeNull()
+    const told: Array<{ endpoint: string; title: string; body: string; url: string }> = []
+    push!.sender = async (target, payload) => {
+      told.push({ endpoint: target.endpoint, ...JSON.parse(payload) })
+      return 201
+    }
+    const key = await call("GET", "/v1/public/menu/push-key")
+    expect(key.body.publicKey).toBeTruthy()
+
+    const phone = {
+      endpoint: "https://fcm.googleapis.com/fcm/send/abc123",
+      keys: { p256dh: "p".repeat(40), auth: "a".repeat(16) },
+    }
+    // Not a push service's address: refused, so the server never calls an address of choice.
+    const elsewhere = await call(
+      "POST",
+      `/v1/public/menu/orders/${sent.body.token}/push`,
+      undefined,
+      { ...phone, endpoint: "https://example.com/hook" }
+    )
+    expect(elsewhere.body.ok).toBe(false)
+    const on = await call(
+      "POST",
+      `/v1/public/menu/orders/${sent.body.token}/push`,
+      undefined,
+      phone
+    )
+    expect(on.body.ok).toBe(true)
+
+    const id = (await call("GET", "/v1/menu/live", token)).body.orders[0].id
+    await call("POST", `/v1/menu/orders/${id}/status`, token, { status: "preparing" })
+    await call("POST", `/v1/menu/orders/${id}/status`, token, { status: "ready" })
+    expect(told).toHaveLength(2)
+    expect(told[0].body).toContain("بدأنا تحضير طلبك رقم 1")
+    expect(told[1]).toMatchObject({ endpoint: phone.endpoint, body: "طلبك رقم 1 جاهز." })
+    expect(told[1].url).toMatch(/\/m\/qahwa\/$/)
+
+    // Handed over: nothing more is sent, and the phone's address is dropped.
+    await call("POST", `/v1/menu/orders/${id}/status`, token, { status: "served" })
+    expect(told).toHaveLength(2)
+    expect((await database.query(`select 1 from menu_order_push`)).rows).toHaveLength(0)
+  })
+
+  it("offers a table's customer their name and mobile, and never needs them", async () => {
+    const { token } = await signIn("owner@menu.test", "قهوة الحي")
+    const { table, item } = await openMenu(token)
+    const page = await call("GET", `/v1/public/menu/pages/qahwa?t=${table.code}`)
+    expect(page.body.ordering.askCustomer).toBe(true)
+
+    // Left empty: the order goes through and nobody is added.
+    const bare = await call(
+      "POST",
+      "/v1/public/menu/pages/qahwa/orders",
+      undefined,
+      tableOrder(table.code, item.id)
+    )
+    expect(bare.status).toBe(201)
+    expect((await database.query(`select id from customers`)).rows).toHaveLength(0)
+
+    // Filled in: a customer from the menu, of no branch, that the customers list shows.
+    const named = await call("POST", "/v1/public/menu/pages/qahwa/orders", undefined, {
+      ...tableOrder(table.code, item.id),
+      customerName: "خالد",
+      customerPhone: "0555000111",
+    })
+    expect(named.status).toBe(201)
+    const saved = await database.query<{ source: string; workspace_id: string | null }>(
+      `select source, workspace_id from customers where phone = '0555000111'`
+    )
+    expect(saved.rows).toHaveLength(1)
+    expect(saved.rows[0]).toMatchObject({ source: "menu", workspace_id: null })
+    const listed = await call("GET", "/v1/customers", token)
+    expect(JSON.stringify(listed.body)).toContain('"source":"menu"')
+
+    // Only a mobile: still a customer, under a plain name.
+    await call("POST", "/v1/public/menu/pages/qahwa/orders", undefined, {
+      ...tableOrder(table.code, item.id),
+      customerPhone: "0555000222",
+    })
+    expect(
+      (await database.query(`select id from customers where phone = '0555000222'`)).rows
+    ).toHaveLength(1)
+
+    // The business can switch the question off.
+    await call("PUT", "/v1/menu/settings", token, { askTableCustomer: false })
+    const quiet = await call("GET", `/v1/public/menu/pages/qahwa?t=${table.code}`)
+    expect(quiet.body.ordering.askCustomer).toBe(false)
   })
 
   it("invoices an item with no product as a plain line", async () => {

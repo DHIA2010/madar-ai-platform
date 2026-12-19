@@ -2,7 +2,15 @@
 
 export type OrderingMode = "view" | "madar" | "whatsapp"
 export type OrderType = "dine_in" | "pickup"
-export type OrderStatus = "new" | "preparing" | "ready" | "completed" | "rejected" | "cancelled"
+export type OrderStatus =
+  | "new"
+  | "preparing"
+  | "ready"
+  // Handed to the customer, not yet paid.
+  | "served"
+  | "completed"
+  | "rejected"
+  | "cancelled"
 export type MenuLanguage = "ar" | "en"
 
 export interface MenuHours {
@@ -44,6 +52,7 @@ export interface MenuSettings {
   acceptingOrders: boolean
   autoAccept: boolean
   callWaiterEnabled: boolean
+  askTableCustomer: boolean
   showCalories: boolean
   prepMinutes: number | null
   // Whether an order can become a tax invoice (the business has the cashier).
@@ -156,6 +165,7 @@ export interface MenuOrder {
   createdAt: string
   acceptedAt: string | null
   readyAt: string | null
+  servedAt: string | null
   closedAt: string | null
   items: OrderLine[]
 }
@@ -255,6 +265,8 @@ export interface PublicMenu {
     accepting: boolean
     paused: boolean
     prepMinutes: number | null
+    // A table order may offer the customer's name and mobile (never required).
+    askCustomer: boolean
   }
   callWaiter: boolean
   table: { name: string; code: string } | null

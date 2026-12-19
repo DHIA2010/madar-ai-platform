@@ -27,7 +27,7 @@ export interface PushKeys {
 // service; 404 and 410 mean the phone no longer wants them).
 export type PushSender = (target: PushTarget, payload: string, keys: PushKeys) => Promise<number>
 
-const sendWithWebPush: PushSender = async (target, payload, keys) => {
+export const sendWithWebPush: PushSender = async (target, payload, keys) => {
   try {
     const sent = await webpush.sendNotification(target, payload, {
       vapidDetails: keys,

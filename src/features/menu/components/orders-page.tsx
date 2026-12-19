@@ -58,7 +58,13 @@ import {
 const REFRESH_MS = 6000
 const PRINT_ID = "menu-order-print"
 
-export function MenuOrdersPage() {
+export function MenuOrdersPage({
+  onInvoiced,
+}: {
+  // An order's invoice was just made: the page hosting the board sends or prints it, the way
+  // the cashier does after a sale.
+  onInvoiced?: (order: MenuOrder) => void
+} = {}) {
   const { ar, tx, money, time } = useTx()
   const { currentOrganization } = useWorkspace()
   const [live, setLive] = useState<MenuLive | null>(null)
@@ -162,7 +168,7 @@ export function MenuOrdersPage() {
   }
   const place = (order: MenuOrder) =>
     order.type === "dine_in"
-      ? (order.tableName ?? tx("طاولة", "Table"))
+      ? `${order.tableName ?? tx("طاولة", "Table")}${order.customerName ? ` · ${order.customerName}` : ""}`
       : `${tx("استلام", "Pickup")}${order.customerName ? ` · ${order.customerName}` : ""}`
 
   const card = (order: MenuOrder, closed = false) => {
@@ -190,7 +196,7 @@ export function MenuOrdersPage() {
               )}
               <span className="truncate">{place(order)}</span>
             </p>
-            {order.type === "pickup" && order.customerPhone ? (
+            {order.customerPhone ? (
               <a
                 href={`tel:${order.customerPhone}`}
                 className="text-[12px] font-semibold text-[#2563eb]"
@@ -337,6 +343,18 @@ export function MenuOrdersPage() {
                   <X className="size-4" />
                 </button>
               </>
+            ) : order.status === "ready" ? (
+              <button
+                type="button"
+                className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-[12px] bg-[#7c3aed] px-3 text-[13.5px] font-bold text-white transition hover:bg-[#6d28d9] disabled:opacity-60"
+                disabled={working}
+                onClick={() => void act(order.id, () => menuService.setStatus(order.id, "served"))}
+              >
+                <Check className="size-4" />
+                {order.type === "pickup"
+                  ? tx("تم التسليم للعميل", "Handed to the customer")
+                  : tx("تم التقديم", "Served")}
+              </button>
             ) : (
               <button
                 type="button"
@@ -387,6 +405,12 @@ export function MenuOrdersPage() {
       title: tx("جاهزة", "Ready"),
       tone: "bg-[#059669]",
       empty: tx("لا توجد طلبات جاهزة", "Nothing ready"),
+    },
+    {
+      status: "served",
+      title: tx("بانتظار الدفع", "Waiting for payment"),
+      tone: "bg-[#7c3aed]",
+      empty: tx("لا توجد طلبات بانتظار الدفع", "Nothing waiting for payment"),
     },
   ]
 
@@ -463,18 +487,6 @@ export function MenuOrdersPage() {
                 {tx("إعدادات الطلب", "Ordering settings")}
               </Link>
             </div>
-          ) : alerts.blocked ? (
-            <button
-              type="button"
-              onClick={() => switchSound(true)}
-              className="flex items-center justify-center gap-2 rounded-[14px] border border-[#bfd4ff] bg-[#eef4ff] px-4 py-3 text-[13px] font-bold text-[#1d4fd8]"
-            >
-              <Volume2 className="size-4" />
-              {tx(
-                "الصوت مفعّل. اضغط هنا مرة واحدة ليسمح المتصفح بتشغيله",
-                "Sound is on. Press here once so the browser lets it play"
-              )}
-            </button>
           ) : null}
 
           {live.calls.length > 0 ? (
@@ -538,7 +550,7 @@ export function MenuOrdersPage() {
           </div>
 
           {tab === "active" ? (
-            <div className="grid items-start gap-4 lg:grid-cols-3">
+            <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-4">
               {columns.map((column) => {
                 const orders = live.orders.filter((order) => order.status === column.status)
                 return (
@@ -616,11 +628,12 @@ export function MenuOrdersPage() {
             setInvoicing(null)
             setPaying(null)
           }}
-          onDone={() => {
+          onDone={(paid) => {
             setInvoicing(null)
             setPaying(null)
             void refresh()
             if (tab === "done") done.reload()
+            onInvoiced?.(paid)
           }}
         />
       ) : null}
@@ -672,7 +685,7 @@ export function MenuOrdersPage() {
         : null}
       <style>{`
         @media print {
-          body > *:not(#${PRINT_ID}) { display: none !important; }
+          body > *:not(#${PRINT_ID}):not(#menu-invoice-print) { display: none !important; }
           html, body { background: #ffffff !important; }
           #${PRINT_ID} { width: 72mm; }
         }
@@ -759,7 +772,7 @@ function PaymentDialog({
   order: MenuOrder
   closesOrder: boolean
   onClose: () => void
-  onDone: () => void
+  onDone: (paid: MenuOrder) => void
 }) {
   const { ar, tx, money } = useTx()
   const methods = useLoad(() => menuService.paymentMethods())
@@ -789,7 +802,7 @@ function PaymentDialog({
               `Invoice ${invoiced.invoiceNumber ?? ""} issued`
             )
       )
-      onDone()
+      onDone(invoiced)
     } catch (error) {
       setProblem(errorText(error, ar))
     } finally {
