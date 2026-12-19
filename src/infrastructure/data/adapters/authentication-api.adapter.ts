@@ -206,6 +206,7 @@ export class AuthenticationApiAdapter {
       organizationName: payload.organizationName,
       phone: payload.phone,
       invitationToken: payload.invitationToken,
+      product: payload.product,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       language: "en",
       // Where they came from (a campaign's UTM tags...), for the CRM lead this sign-up becomes.

@@ -94,6 +94,7 @@ export interface OrganizationSettingsDto {
   bookingTrialEndsAt?: string
   loyaltyTrialEndsAt?: string
   menuTrialEndsAt?: string
+  edition?: string
   whatsappTrialEndsAt?: string
   customReportsTrialUsed?: boolean
   promotionsTrialUsed?: boolean

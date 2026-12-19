@@ -1,6 +1,13 @@
 export const ASSETS = {
   logo: "/images/madar-logo.png",
   posLogo: "/images/madar_pos_logo.png",
+  // Madar Business: the Madar logo in its own green, with its name as the tagline. The
+  // light one has white lettering for dark surfaces; the mark is the ring alone.
+  // (Built from the Madar logo by scripts kept outside the repo; 778x372: the tagline has a taller
+  // band than the Madar logo's so it stays readable at menu size.)
+  businessLogo: "/images/madar-business-logo.png",
+  businessLogoLight: "/images/madar-business-logo-light.png",
+  businessMark: "/images/madar-business-mark.png",
   platforms: {
     chatgptAds: "/images/platforms/chatgpt-ads.svg",
     googleAds: "/images/platforms/google-ads.png",

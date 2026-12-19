@@ -173,6 +173,22 @@ describe("sales leads", () => {
     const tags = lead.rows[0]?.tags
     expect(typeof tags === "string" ? JSON.parse(tags) : tags).toEqual(["مطعم أو مقهى"])
 
+    // Madar Business's own contact page marks its leads.
+    const business = await submitLead({
+      companyName: "شركة النور للبرمجيات",
+      phone: "0555556666",
+      businessType: "b2b",
+    })
+    expect(business.status).toBe(201)
+    const tagged = await database.query<{ tags: unknown }>(
+      "SELECT tags FROM crm_leads WHERE company_name = $1",
+      ["شركة النور للبرمجيات"]
+    )
+    const businessTags = tagged.rows[0]?.tags
+    expect(typeof businessTags === "string" ? JSON.parse(businessTags) : businessTags).toEqual([
+      "مدار للأعمال",
+    ])
+
     const unknown = await submitLead({
       companyName: "شركة",
       phone: "0551234567",

@@ -58,6 +58,8 @@ const SETTINGS_TEXT_KEYS = [
   "loyaltyTrialEndsAt",
   "menuTrialEndsAt",
   "whatsappTrialEndsAt",
+  // "business" for an organization that signed up to Madar Business.
+  "edition",
 ] as const
 
 // Booleans get their own list rather than folding into SETTINGS_TEXT_KEYS above (a `typeof ===

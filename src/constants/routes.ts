@@ -4,6 +4,21 @@ export const ROUTES = {
   workspaceSelect: "/workspace/select",
   welcome: "/welcome",
   channels: "/channels",
+  // Madar Business: leads, deals and invoices against the ad spend.
+  business: "/business",
+  businessCampaigns: "/business/campaigns",
+  businessAnalytics: "/business/analytics",
+  businessSearch: "/business/search",
+  businessLeads: "/business/leads",
+  businessDeals: "/business/deals",
+  businessTeam: "/business/team",
+  businessInvoices: "/business/invoices",
+  businessSubscriptions: "/business/subscriptions",
+  businessConnect: "/business/connect",
+  // Its public page (for the business domain later).
+  businessLanding: "/madar-business",
+  // Its contact form, the page its ads open.
+  businessContact: "/madar-business/contact",
   campaigns: "/campaigns",
   campaignsCreate: "/campaigns/new",
   campaignsDetails: (campaignId: string) => `/campaigns/${campaignId}`,

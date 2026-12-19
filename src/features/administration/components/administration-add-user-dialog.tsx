@@ -28,7 +28,8 @@ import { type Locale, localeDirection } from "@/i18n/locales"
 // generic chrome (hence contentClassName strips AppDialog's own padding/radius/ring below and
 // every section here supplies its own spacing, matching the source's per-section `padding` and
 // the full-bleed divider/footer band).
-const ACCENT = "#2563eb" // the design's own accent is #2b4fd0; kept at the app's real primary
+// Madar Business gives these three its own green through the variables (globals.css).
+const ACCENT = "var(--dialog-accent, #2563eb)" // the design's own accent is #2b4fd0; kept at the app's real primary
 // blue instead so this dialog doesn't introduce a second, near-identical blue into the live app.
 const HEADING = "#17202a"
 const LABEL = "#3c4552"
@@ -39,7 +40,8 @@ const CARD_BORDER = "#e3e8f0"
 const OUTER_BORDER = "#e6eaf1"
 const DIVIDER = "#edf0f5"
 const FIELD_BG = "#fbfcfe"
-const CARD_BG_ACTIVE = "#f5f8ff"
+const CARD_BG_ACTIVE = "var(--dialog-accent-wash, #f5f8ff)"
+const ACCENT_TINT = "var(--dialog-accent-tint, #eef2fd)"
 const FOOTER_BG = "#fafbfd"
 const NOTICE_BG = "#f4f6fa"
 const NOTICE_TEXT = "#4a5462"
@@ -102,7 +104,7 @@ function ModeCard({
         borderRadius: "14px",
         background: selected ? CARD_BG_ACTIVE : "#ffffff",
         border: `1px solid ${selected ? ACCENT : CARD_BORDER}`,
-        boxShadow: selected ? `0 0 0 3px ${ACCENT}1a` : "none",
+        boxShadow: selected ? `0 0 0 3px color-mix(in srgb, ${ACCENT} 10%, transparent)` : "none",
       }}
     >
       <div className="flex items-center" style={{ gap: "10px" }}>
@@ -282,7 +284,7 @@ export function AdministrationAddUserDialog({
       onOpenChange={(nextOpen) => (nextOpen ? onOpenChange(true) : close())}
       title={<span className="sr-only">{t("title")}</span>}
       showCloseButton={false}
-      contentClassName="w-[90vw] max-w-[660px] gap-0 rounded-[20px] border p-0 ring-0"
+      contentClassName="dialog-own-frame w-[90vw] max-w-[660px] gap-0 rounded-[20px] border p-0 ring-0"
       // Radix's Content still needs *some* box-shadow token from Tailwind's ring utilities
       // removed via ring-0 above; the design's actual soft shadow + border color are exact
       // values Tailwind's arbitrary-class escaping makes unreadable, so they're set here instead.
@@ -302,7 +304,7 @@ export function AdministrationAddUserDialog({
             style={{
               width: "42px",
               height: "42px",
-              background: "#eef2fd",
+              background: ACCENT_TINT,
               color: ACCENT,
               fontSize: "20px",
               fontWeight: 600,
@@ -504,7 +506,7 @@ export function AdministrationAddUserDialog({
 
         {/* Footer */}
         <div
-          className="flex items-center"
+          className="dialog-own-footer flex items-center"
           style={{
             gap: "10px",
             padding: "22px 28px 24px",

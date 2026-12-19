@@ -18,6 +18,7 @@ import {
   AppSelectValue,
 } from "@/components/app"
 
+import { useBusinessShell } from "@/features/business"
 import { customerListService, type CustomerRecord } from "@/features/customers"
 import { productListService, type ProductRecord } from "@/features/products"
 
@@ -239,6 +240,10 @@ export function DocumentEditor({
 }) {
   const t = useTranslations("invoicing.editor")
   const tSectors = useTranslations("invoicing.sectors")
+  // Madar Business keeps the form short: no sector choice (a new document is the general kind,
+  // one made from an older document keeps its sector), and on invoices no progress claim, supply
+  // date or due date. Whatever a document already carries is saved back untouched.
+  const hideSector = useBusinessShell().active
   const tMeans = useTranslations("invoicing.paymentMeans")
   const tCommon = useTranslations("invoicing.common")
   const locale = useLocale() as Locale
@@ -465,7 +470,13 @@ export function DocumentEditor({
                 <Field
                   group
                   label={t("basics.kind")}
-                  hint={quotation ? t("basics.kindLocked") : t("basics.kindHint")}
+                  hint={
+                    quotation
+                      ? t("basics.kindLocked")
+                      : hideSector
+                        ? undefined
+                        : t("basics.kindHint")
+                  }
                 >
                   <Segmented
                     className="w-full"
@@ -482,7 +493,15 @@ export function DocumentEditor({
                     options={[
                       { value: "regular", label: t("basics.regular") },
                       { value: "advance", label: t("basics.advance") },
-                      { value: "progress", label: t("basics.progress"), disabled: !quotation },
+                      ...(hideSector && values.invoiceKind !== "progress"
+                        ? []
+                        : [
+                            {
+                              value: "progress" as const,
+                              label: t("basics.progress"),
+                              disabled: !quotation,
+                            },
+                          ]),
                     ]}
                   />
                 </Field>
@@ -490,35 +509,37 @@ export function DocumentEditor({
             ) : null}
 
             <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <Field group label={t("basics.sector")} className="sm:col-span-2 lg:col-span-3">
-                <div className="grid gap-2 sm:grid-cols-3">
-                  {SECTORS.map((sector) => (
-                    <button
-                      key={sector}
-                      type="button"
-                      onClick={() => set({ sector })}
-                      className={cn(
-                        "rounded-[14px] border px-3.5 py-2.5 text-start transition",
-                        values.sector === sector
-                          ? "border-[#4f46e5] bg-[#f5f6ff] ring-2 ring-[#4f46e5]/10"
-                          : "border-[#e1e7f0] hover:bg-[#f7f9fc]"
-                      )}
-                    >
-                      <span
+              {hideSector ? null : (
+                <Field group label={t("basics.sector")} className="sm:col-span-2 lg:col-span-3">
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    {SECTORS.map((sector) => (
+                      <button
+                        key={sector}
+                        type="button"
+                        onClick={() => set({ sector })}
                         className={cn(
-                          "block text-[13px] font-extrabold",
-                          values.sector === sector ? "text-[#4f46e5]" : HEADING
+                          "rounded-[14px] border px-3.5 py-2.5 text-start transition",
+                          values.sector === sector
+                            ? "border-[#4f46e5] bg-[#f5f6ff] ring-2 ring-[#4f46e5]/10"
+                            : "border-[#e1e7f0] hover:bg-[#f7f9fc]"
                         )}
                       >
-                        {tSectors(`${sector}.name`)}
-                      </span>
-                      <span className={cn("block text-[11.5px] leading-5", MUTED)}>
-                        {tSectors(`${sector}.hint`)}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </Field>
+                        <span
+                          className={cn(
+                            "block text-[13px] font-extrabold",
+                            values.sector === sector ? "text-[#4f46e5]" : HEADING
+                          )}
+                        >
+                          {tSectors(`${sector}.name`)}
+                        </span>
+                        <span className={cn("block text-[11.5px] leading-5", MUTED)}>
+                          {tSectors(`${sector}.hint`)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </Field>
+              )}
               <Field label={t("basics.subject")} className="sm:col-span-2">
                 <TextInput
                   value={values.title}
@@ -571,19 +592,23 @@ export function DocumentEditor({
                 </>
               ) : (
                 <>
-                  <Field
-                    label={
-                      values.sector === "general" ? t("basics.supplyDate") : t("basics.supplyFrom")
-                    }
-                    hint={t("basics.supplyHint")}
-                  >
-                    <AppDateField
-                      value={values.supplyDate ?? ""}
-                      onChange={(supplyDate) => set({ supplyDate: supplyDate || null })}
-                      placeholder={t("basics.sameAsIssue")}
-                    />
-                  </Field>
-                  {values.sector === "general" ? null : (
+                  {hideSector ? null : (
+                    <Field
+                      label={
+                        values.sector === "general"
+                          ? t("basics.supplyDate")
+                          : t("basics.supplyFrom")
+                      }
+                      hint={t("basics.supplyHint")}
+                    >
+                      <AppDateField
+                        value={values.supplyDate ?? ""}
+                        onChange={(supplyDate) => set({ supplyDate: supplyDate || null })}
+                        placeholder={t("basics.sameAsIssue")}
+                      />
+                    </Field>
+                  )}
+                  {hideSector || values.sector === "general" ? null : (
                     <Field label={t("basics.supplyTo")}>
                       <AppDateField
                         value={values.supplyEndDate ?? ""}
@@ -614,32 +639,38 @@ export function DocumentEditor({
                       </AppSelectContent>
                     </AppSelect>
                   </Field>
-                  <Field group label={t("basics.dueDate")} className="sm:col-span-2 lg:col-span-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <div className="min-w-[200px] flex-1 sm:max-w-[280px]">
-                        <AppDateField
-                          value={values.dueDate ?? ""}
-                          onChange={(dueDate) => set({ dueDate: dueDate || null })}
-                          placeholder={t("basics.noDueDate")}
-                        />
+                  {hideSector ? null : (
+                    <Field
+                      group
+                      label={t("basics.dueDate")}
+                      className="sm:col-span-2 lg:col-span-3"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="min-w-[200px] flex-1 sm:max-w-[280px]">
+                          <AppDateField
+                            value={values.dueDate ?? ""}
+                            onChange={(dueDate) => set({ dueDate: dueDate || null })}
+                            placeholder={t("basics.noDueDate")}
+                          />
+                        </div>
+                        {DUE_PRESETS.map((days) => (
+                          <button
+                            key={days}
+                            type="button"
+                            onClick={() => set({ dueDate: todayString(days) })}
+                            className={cn(
+                              "h-9 rounded-full border px-3 text-[12px] font-bold transition",
+                              values.dueDate === todayString(days)
+                                ? "border-[#4f46e5] bg-[#f5f6ff] text-[#4f46e5]"
+                                : "border-[#e1e7f0] text-[#5b6b85] hover:bg-[#f7f9fc]"
+                            )}
+                          >
+                            {days === 0 ? t("basics.dueNow") : t("basics.days", { count: days })}
+                          </button>
+                        ))}
                       </div>
-                      {DUE_PRESETS.map((days) => (
-                        <button
-                          key={days}
-                          type="button"
-                          onClick={() => set({ dueDate: todayString(days) })}
-                          className={cn(
-                            "h-9 rounded-full border px-3 text-[12px] font-bold transition",
-                            values.dueDate === todayString(days)
-                              ? "border-[#4f46e5] bg-[#f5f6ff] text-[#4f46e5]"
-                              : "border-[#e1e7f0] text-[#5b6b85] hover:bg-[#f7f9fc]"
-                          )}
-                        >
-                          {days === 0 ? t("basics.dueNow") : t("basics.days", { count: days })}
-                        </button>
-                      ))}
-                    </div>
-                  </Field>
+                    </Field>
+                  )}
                 </>
               )}
             </div>

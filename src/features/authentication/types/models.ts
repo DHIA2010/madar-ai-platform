@@ -62,6 +62,8 @@ export interface RegisterRequest {
   phone?: string
   invitationToken?: string
   rememberMe?: boolean
+  // Signed up from Madar Business's page.
+  product?: "business"
 }
 
 export interface LoginResponse {

@@ -924,6 +924,39 @@ export class ChannelsAggregationService {
     return { items, currency }
   }
 
+  // Every day of the range on its own (never grouped into weeks), per channel: for callers that
+  // group the days themselves (Madar Business: by day, week, month or year).
+  async getDailyTotals(
+    actor: AuthenticatedActor,
+    query: ChannelsQuery
+  ): Promise<
+    Array<{
+      date: string
+      channel: ChannelName
+      spend: number
+      clicks: number
+      impressions: number
+    }>
+  > {
+    const { current } = resolveDateRange(query)
+    const currency = await fetchOrganizationCurrency(this.db, actor.organizationId)
+    const [dailySpend, dailyClicks, dailyImpressions] = await Promise.all([
+      fetchAllDailySpend(this.db, actor, current, currency),
+      fetchAllDailyClicks(this.db, actor, current),
+      fetchAllDailyImpressions(this.db, actor, current),
+    ])
+    const rows = []
+    for (const date of buildDateList(current)) {
+      for (const channel of CHANNEL_NAMES) {
+        const spend = dailySpend[channel].get(date) ?? 0
+        const clicks = dailyClicks[channel].get(date) ?? 0
+        const impressions = dailyImpressions[channel].get(date) ?? 0
+        if (spend || clicks || impressions) rows.push({ date, channel, spend, clicks, impressions })
+      }
+    }
+    return rows
+  }
+
   async getPerformanceTrend(
     actor: AuthenticatedActor,
     query: ChannelsQuery

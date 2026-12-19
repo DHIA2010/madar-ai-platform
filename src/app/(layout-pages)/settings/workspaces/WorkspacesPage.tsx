@@ -50,6 +50,7 @@ import { useUsersQuery } from "@/features/administration/queries/use-users-query
 import { useUserMutations } from "@/features/administration/queries/use-user-mutations"
 import { useApplicationServices } from "@/application/context"
 import type { AdministrationUserDto } from "@/application/contracts/administration.contracts"
+import { useBusinessShell } from "@/features/business"
 import { posDevicesService } from "@/features/pos/services/pos-device-settings.service"
 import { type BranchAllowance, branchAllowanceService } from "@/features/billing"
 
@@ -199,6 +200,8 @@ function formatDate(value: string | undefined, locale: Locale): string {
 export default function WorkspacesPage() {
   const t = useTranslations("settings.workspaces")
   const tGeneral = useTranslations("settings.general")
+  // Madar Business has no cashier: the page drops what is about points of sale.
+  const business = useBusinessShell().active
   const locale = useLocale() as Locale
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -559,10 +562,14 @@ export default function WorkspacesPage() {
             </span>
             <h1 className={cn("text-[20px] font-extrabold", HEADING)}>{t("title")}</h1>
           </div>
-          <p className={cn("mt-1 text-[12.5px]", MUTED)}>{t("subtitle")}</p>
+          <p className={cn("mt-1 text-[12.5px]", MUTED)}>
+            {business
+              ? "مساحات عمل الشركة: لكل فرع أو فريق أو علامة تجارية مساحته، بحساباته الإعلانية وأعضائه."
+              : t("subtitle")}
+          </p>
         </div>
         <Button
-          className="h-10 gap-2 rounded-[10px] bg-[#2563eb] px-4 text-[12.5px] font-semibold text-white hover:bg-[#1d4ed8]"
+          className="h-10 gap-2 rounded-[10px] bg-primary px-4 text-[12.5px] font-semibold text-primary-foreground hover:bg-primary/90"
           onClick={openCreate}
         >
           <Plus className="size-4" />
@@ -686,7 +693,7 @@ export default function WorkspacesPage() {
                     t("table.columns.name"),
                     t("table.columns.city"),
                     t("table.columns.address"),
-                    t("table.columns.posCount"),
+                    ...(business ? [] : [t("table.columns.posCount")]),
                     t("table.columns.status"),
                     t("table.columns.createdAt"),
                     t("table.columns.actions"),
@@ -732,11 +739,16 @@ export default function WorkspacesPage() {
                       <td className={cn("max-w-[220px] truncate px-4 py-3.5 text-[13px]", HEADING)}>
                         {workspace.metadata?.address ?? "—"}
                       </td>
-                      <td
-                        className={cn("px-4 py-3.5 text-center text-[13px] font-semibold", HEADING)}
-                      >
-                        {deviceCounts[workspace.id] ?? 0}
-                      </td>
+                      {business ? null : (
+                        <td
+                          className={cn(
+                            "px-4 py-3.5 text-center text-[13px] font-semibold",
+                            HEADING
+                          )}
+                        >
+                          {deviceCounts[workspace.id] ?? 0}
+                        </td>
+                      )}
                       <td className="px-4 py-3.5">
                         <span
                           className={cn(
@@ -874,7 +886,11 @@ export default function WorkspacesPage() {
 
           <div className="rounded-2xl border border-[#e0eaf8] bg-[#f8faff] p-4">
             <p className={cn("mb-1 text-[12.5px] font-bold", HEADING)}>{t("infoNote.title")}</p>
-            <p className={cn("text-[11.5px] leading-6", MUTED)}>{t("infoNote.description")}</p>
+            <p className={cn("text-[11.5px] leading-6", MUTED)}>
+              {business
+                ? "كل مساحة عمل مستقلة بحساباتها الإعلانية المرتبطة وأعضائها. بدّل بينها من أعلى الصفحة."
+                : t("infoNote.description")}
+            </p>
           </div>
         </aside>
       </div>

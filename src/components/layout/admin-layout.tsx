@@ -7,11 +7,13 @@ import { usePathname, useRouter } from "next/navigation"
 import { ChevronDown, RefreshCw } from "lucide-react"
 
 import { AppSidebar } from "@/components/app-sidebar"
+import { BusinessSidebar } from "@/components/business-sidebar"
 import { LanguageSwitcher } from "@/components/language-switcher"
 import { NotificationDropdown } from "@/components/notification-dropdown"
 import { GlobalSearch } from "@/components/global-search"
 import { NavUser } from "@/components/nav-user"
 import { Button } from "@/components/ui/button"
+import { useBusinessShell } from "@/features/business"
 import { WorkspaceSelector } from "@/features/workspace"
 
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar"
@@ -43,6 +45,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const headerShown = headerOpen || isMobile
 
   const isExpanded = open || hovered
+  // Madar Business: the same pages under its own menu and look.
+  const business = useBusinessShell()
 
   // Content now scrolls inside its own container (see the content div below) instead of the
   // document, so the header's scroll-shadow reads that container's scrollTop directly.
@@ -64,7 +68,11 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   return (
     <SidebarProvider open={isExpanded} onOpenChange={setOpen} className="h-svh overflow-hidden">
       <CloseMobileMenuOnNavigate />
-      <AppSidebar onHoverChange={setHovered} />
+      {business.active ? (
+        <BusinessSidebar onHoverChange={setHovered} />
+      ) : (
+        <AppSidebar onHoverChange={setHovered} />
+      )}
       <SidebarInset className="min-h-0 overflow-hidden">
         <div className="relative w-full shrink-0">
           <header

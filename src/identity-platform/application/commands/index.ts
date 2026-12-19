@@ -10,6 +10,7 @@ export interface RegisterUserCommand {
   rememberMe?: boolean
   timezone: string
   language: string
+  product?: "business"
 }
 
 export interface VerifyEmailCommand {

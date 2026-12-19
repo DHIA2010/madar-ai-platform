@@ -10,11 +10,16 @@ import { useLocale, useTranslations } from "next-intl"
 import { localeDirection, type Locale } from "@/i18n/locales"
 import { cn } from "@/lib/utils"
 
+import { useBusinessShell } from "@/features/business"
+
 import { CATEGORY_META, categoryHref, REPORT_CATEGORIES } from "./catalog"
 
 export function ScheduledReportsHome() {
   const t = useTranslations("settings.scheduledReports")
   const locale = useLocale() as Locale
+  // Madar Business has the ad reports only: the others are about a shop's sales and stock.
+  const business = useBusinessShell().active
+  const categories = REPORT_CATEGORIES.filter((category) => !business || category === "advertising")
 
   return (
     <div dir={localeDirection(locale)} className="flex flex-col gap-6">
@@ -29,7 +34,7 @@ export function ScheduledReportsHome() {
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {REPORT_CATEGORIES.map((category) => {
+        {categories.map((category) => {
           const meta = CATEGORY_META[category]
           const Icon = meta.icon
           const count = meta.templates.length

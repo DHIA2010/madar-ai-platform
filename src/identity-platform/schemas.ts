@@ -68,6 +68,8 @@ export const registerSchema = z
     timezone: z.string().default("UTC"),
     language: z.string().default("en"),
     attribution: attributionSchema,
+    // Signed up from Madar Business's own page: the organization opens in that edition.
+    product: z.enum(["business"]).optional(),
   })
   .refine((value) => Boolean(value.organizationName) || Boolean(value.invitationToken), {
     message: "organizationName is required unless registering via an invitation",
@@ -1855,6 +1857,8 @@ export const SALES_LEAD_BUSINESS_TYPES = [
   "services",
   "ecommerce",
   "other",
+  // A company asking about Madar Business (its own contact page).
+  "b2b",
 ] as const
 export type SalesLeadBusinessType = (typeof SALES_LEAD_BUSINESS_TYPES)[number]
 

@@ -1,0 +1,55 @@
+"use client"
+
+import { useCallback, useSyncExternalStore } from "react"
+
+import { useWorkspace } from "@/features/workspace"
+
+// Madar Business is the same app under its own menu and look. An organization that signed up
+// to it (settings.edition = "business") always opens that way. Any other organization opens it
+// on this device by visiting a Madar Business page, and goes back with "مدار ون" in its menu.
+
+const KEY = "madar-shell"
+const listeners = new Set<() => void>()
+
+function read(): string | null {
+  try {
+    return window.localStorage.getItem(KEY)
+  } catch {
+    return null
+  }
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener)
+  window.addEventListener("storage", listener)
+  return () => {
+    listeners.delete(listener)
+    window.removeEventListener("storage", listener)
+  }
+}
+
+function write(value: string | null) {
+  try {
+    if (value) window.localStorage.setItem(KEY, value)
+    else window.localStorage.removeItem(KEY)
+  } catch {
+    // A browser that keeps nothing: the edition then follows the page being viewed.
+  }
+  for (const listener of listeners) listener()
+}
+
+export function useBusinessShell() {
+  const { currentOrganization } = useWorkspace()
+  const edition = currentOrganization?.settings?.edition === "business"
+  const device = useSyncExternalStore(subscribe, read, () => null)
+  const enter = useCallback(() => write("business"), [])
+  const leave = useCallback(() => write(null), [])
+  return {
+    // The Madar Business menu and look are on.
+    active: edition || device === "business",
+    // The organization itself is a Madar Business one (it cannot leave).
+    edition,
+    enter,
+    leave,
+  }
+}

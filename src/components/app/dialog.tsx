@@ -31,6 +31,7 @@ export function AppDialog({
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/10 backdrop-blur-xs" />
         <DialogPrimitive.Content
+          data-slot="app-dialog"
           className={cn(
             "fixed left-1/2 top-1/2 z-50 grid w-[90vw] max-w-[44rem] max-h-[calc(100dvh-2rem)] -translate-x-1/2 -translate-y-1/2 grid-rows-[auto_minmax(0,1fr)_auto] gap-4 overflow-hidden rounded-xl bg-background p-4 text-sm ring-1 ring-foreground/10 outline-none sm:w-full",
             contentClassName
@@ -39,6 +40,7 @@ export function AppDialog({
           {showCloseButton ? (
             <DialogPrimitive.Close asChild>
               <AppButton
+                data-dialog-part="close"
                 variant="ghost"
                 size="icon-sm"
                 className="absolute end-2 top-2 rounded-full text-muted-foreground outline-none hover:bg-muted focus-visible:bg-muted focus-visible:ring-0 focus-visible:border-transparent"
@@ -49,7 +51,7 @@ export function AppDialog({
             </DialogPrimitive.Close>
           ) : null}
           {title || description ? (
-            <div className="space-y-1.5 pe-8">
+            <div data-dialog-part="header" className="space-y-1.5 pe-8">
               {title ? (
                 <DialogPrimitive.Title className="text-base font-medium leading-none">
                   {title}
@@ -62,9 +64,16 @@ export function AppDialog({
               ) : null}
             </div>
           ) : null}
-          <div className="min-h-0 overflow-y-auto pe-1">{children}</div>
+          <div data-dialog-part="body" className="min-h-0 overflow-y-auto pe-1">
+            {children}
+          </div>
           {footer ? (
-            <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">{footer}</div>
+            <div
+              data-dialog-part="footer"
+              className="flex flex-col gap-2 sm:flex-row sm:justify-end"
+            >
+              {footer}
+            </div>
           ) : null}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>

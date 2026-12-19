@@ -100,6 +100,8 @@ export interface OrganizationSettings {
   bookingTrialEndsAt?: string
   loyaltyTrialEndsAt?: string
   menuTrialEndsAt?: string
+  // "business": signed up to Madar Business -- the app opens in that edition.
+  edition?: string
   whatsappTrialEndsAt?: string
   customReportsTrialUsed?: boolean
   promotionsTrialUsed?: boolean

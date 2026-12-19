@@ -60,18 +60,20 @@ const base64url = (value: string | Buffer) =>
 export class SearchConsoleClient {
   private token: { value: string; expiresAt: number } | null = null
 
+  // Reads as a service account (Madar's own property), or with an access token the caller
+  // keeps fresh (a company that signed in with Google: Madar Business).
   constructor(
-    private readonly key: ServiceAccountKey,
+    private readonly key: ServiceAccountKey | { accessToken: () => Promise<string> },
     private readonly fetchImpl: Fetch = fetch,
     private readonly now: () => number = () => Date.now()
   ) {}
 
-  private assertion(): string {
+  private assertion(key: ServiceAccountKey): string {
     const issuedAt = Math.floor(this.now() / 1000)
     const header = base64url(JSON.stringify({ alg: "RS256", typ: "JWT" }))
     const claims = base64url(
       JSON.stringify({
-        iss: this.key.client_email,
+        iss: key.client_email,
         scope: SCOPE,
         aud: TOKEN_URL,
         iat: issuedAt,
@@ -80,17 +82,18 @@ export class SearchConsoleClient {
     )
     const signer = createSign("RSA-SHA256")
     signer.update(`${header}.${claims}`)
-    return `${header}.${claims}.${base64url(signer.sign(this.key.private_key))}`
+    return `${header}.${claims}.${base64url(signer.sign(key.private_key))}`
   }
 
   private async accessToken(): Promise<string> {
+    if ("accessToken" in this.key) return this.key.accessToken()
     if (this.token && this.token.expiresAt > this.now() + 60_000) return this.token.value
     const response = await this.fetchImpl(TOKEN_URL, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
         grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-        assertion: this.assertion(),
+        assertion: this.assertion(this.key),
       }).toString(),
     })
     const json = (await response.json().catch(() => ({}))) as Json

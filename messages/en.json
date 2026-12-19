@@ -6450,6 +6450,7 @@
         "saveChanges": "Save changes",
         "create": "Create team",
         "nameLabel": "Team name",
+        "workspaceLabel": "Workspace",
         "workspacePlaceholder": "Workspace (optional)",
         "descriptionLabel": "Description",
         "membersTitle": "Team members",

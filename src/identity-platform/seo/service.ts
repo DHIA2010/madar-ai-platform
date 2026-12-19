@@ -236,9 +236,21 @@ export class SeoService {
   async report(query: SeoReportQuery = {}): Promise<SeoReport | null> {
     const row = await this.settingsRow()
     if (!row?.sealed_service_account || !row?.site_url) return null
-    const siteUrl = String(row.site_url)
+    const client = this.client(
+      JSON.parse(this.open(String(row.sealed_service_account))) as ServiceAccountKey
+    )
+    return this.reportFor(client, String(row.site_url), query, await this.keywords())
+  }
+
+  // The same report for any property through any reader: Madar's own (above), or a company's
+  // own property in Madar Business with the searches that company follows.
+  async reportFor(
+    client: SearchConsoleClient,
+    siteUrl: string,
+    query: SeoReportQuery,
+    tracked: Array<{ id: string; keyword: string; createdAt: string }>
+  ): Promise<SeoReport> {
     const { range, previousRange } = this.range(query)
-    const tracked = await this.keywords()
     const cacheKey = JSON.stringify([
       siteUrl,
       range,
@@ -249,9 +261,6 @@ export class SeoService {
     const cached = this.cache.get(cacheKey)
     if (cached && this.now().getTime() - cached.at < CACHE_MS) return cached.report
 
-    const client = this.client(
-      JSON.parse(this.open(String(row.sealed_service_account))) as ServiceAccountKey
-    )
     const filters: SearchConsoleFilter[] = []
     if (query.country) {
       filters.push({ dimension: "country", operator: "equals", expression: query.country })

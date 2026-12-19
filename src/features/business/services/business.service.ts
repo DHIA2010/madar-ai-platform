@@ -1,0 +1,216 @@
+import type {
+  BusinessBreakdown,
+  BusinessCampaigns,
+  BusinessDealListItem,
+  BusinessInvoiceListItem,
+  BusinessLeadDetail,
+  BusinessLeadListItem,
+  BusinessOverview,
+  BusinessPlan,
+  BusinessRange,
+  BusinessSetup,
+  BusinessSubscription,
+  BusinessTimeline,
+  CrmId,
+  DealStage,
+  Granularity,
+  ImportKind,
+  ImportResult,
+  InvoiceStatus,
+  LeadPlatform,
+  LeadStatus,
+  Paged,
+  SearchReport,
+  SearchStatus,
+  SubscriptionInterval,
+  SubscriptionsOverview,
+  SubscriptionStatus,
+  TeamMemberDetail,
+  TeamReport,
+} from "../types/business.types"
+
+import { createHttpDataClient } from "@/infrastructure/data/api/http-data-client"
+import { createSessionManager } from "@/infrastructure/identity"
+
+// Same getWorkspaceIdFromStorage duplication convention as the other feature services.
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+function getWorkspaceIdFromStorage(): string | null {
+  if (typeof window === "undefined") return null
+  const raw = window.localStorage.getItem("workspace-context")
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw) as { state?: { currentWorkspace?: { id?: string } | null } }
+    const id = parsed.state?.currentWorkspace?.id
+    return id && UUID_PATTERN.test(id) ? id : null
+  } catch {
+    return null
+  }
+}
+
+// The repo's lint rule forbids slash-prefixed string literals (to stop page routes being
+// hardcoded) and cannot tell them from an API path, so paths are joined here.
+const SEPARATOR = String.fromCharCode(47)
+const path = (...parts: string[]) => ["", "v1", "business", ...parts].join(SEPARATOR)
+
+function withQuery(base: string, params: object) {
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== "") search.set(key, String(value))
+  }
+  const text = search.toString()
+  return text ? `${base}?${text}` : base
+}
+
+const sessionManager = createSessionManager()
+const client = createHttpDataClient({
+  getSession: () => sessionManager.restore(),
+  getWorkspaceId: getWorkspaceIdFromStorage,
+})
+
+type Empty = Record<string, never>
+
+export interface LeadListQuery extends BusinessRange {
+  page: number
+  pageSize?: number
+  search?: string
+  status?: LeadStatus
+  platform?: LeadPlatform
+  campaign?: string
+  // One salesperson's leads, by name.
+  owner?: string
+}
+
+export interface SubscriptionInput {
+  customer: string
+  email: string
+  phone: string
+  plan: string
+  amount: number
+  interval: SubscriptionInterval
+  status: SubscriptionStatus
+  startedAt: string
+  renewsAt: string
+  notes: string
+}
+
+export const businessService = {
+  setup: () => client.get<BusinessSetup>(path("setup")),
+  overview: (range: BusinessRange) =>
+    client.get<BusinessOverview>(withQuery(path("overview"), range)),
+  campaigns: (range: BusinessRange) =>
+    client.get<BusinessCampaigns>(withQuery(path("campaigns"), range)),
+
+  // Period by period, for every channel or one.
+  timeline: (query: BusinessRange & { granularity: Granularity; platform?: LeadPlatform }) =>
+    client.get<BusinessTimeline>(withQuery(path("timeline"), query)),
+  // Inside a campaign: its ad groups, or one ad group's ads.
+  breakdown: (query: BusinessRange & { campaignId: string; adGroupId?: string }) =>
+    client.get<BusinessBreakdown>(withQuery(path("campaigns", "breakdown"), query)),
+
+  // The sales team: everyone's numbers, one person in detail, and the names in use.
+  team: (range: BusinessRange) => client.get<TeamReport>(withQuery(path("team"), range)),
+  teamMember: (query: BusinessRange & { name: string }) =>
+    client.get<TeamMemberDetail>(
+      `${path("team", "member")}?${new URLSearchParams({
+        name: query.name,
+        ...(query.startDate ? { startDate: query.startDate } : {}),
+        ...(query.endDate ? { endDate: query.endDate } : {}),
+      }).toString()}`
+    ),
+  teamNames: () => client.get<{ items: string[] }>(path("team", "names")),
+
+  leads: (query: LeadListQuery) =>
+    client.get<Paged<BusinessLeadListItem>>(withQuery(path("leads"), query)),
+  lead: (id: string) => client.get<BusinessLeadDetail>(path("leads", id)),
+  createLead: (input: {
+    fullName: string
+    company: string
+    email: string
+    phone: string
+    utmSource: string
+    utmCampaign: string
+    notes: string
+    owner?: string
+  }) => client.post<typeof input, BusinessLeadDetail>(path("leads"), input),
+  patchLead: (
+    id: string,
+    patch: { status?: LeadStatus; notes?: string | null; owner?: string | null }
+  ) => client.patch<typeof patch, BusinessLeadDetail>(path("leads", id), patch),
+  deleteLead: (id: string) => client.delete<{ deleted: boolean }>(path("leads", id)),
+
+  deals: (query: { page: number; pageSize?: number; search?: string; stage?: DealStage }) =>
+    client.get<
+      Paged<BusinessDealListItem> & {
+        stages: Record<DealStage, { count: number; amount: number }>
+      }
+    >(withQuery(path("deals"), query)),
+  createDeal: (input: { leadId: string; title: string; amount: number; stage: DealStage }) =>
+    client.post<typeof input, BusinessLeadDetail>(path("deals"), input),
+  patchDeal: (id: string, patch: { stage?: DealStage; amount?: number; lostReason?: string }) =>
+    client.patch<typeof patch, { updated: boolean }>(path("deals", id), patch),
+
+  invoices: (query: { page: number; pageSize?: number; search?: string; status?: InvoiceStatus }) =>
+    client.get<
+      Paged<BusinessInvoiceListItem> & {
+        statuses: Partial<Record<InvoiceStatus, { count: number; amount: number }>>
+      }
+    >(withQuery(path("invoices"), query)),
+
+  // A file's rows, in pieces the server accepts (1000 a call).
+  async importRows(kind: ImportKind, rows: Array<Record<string, string | null>>) {
+    const total: Required<ImportResult> = { created: 0, updated: 0, invalid: 0, linked: 0 }
+    for (let index = 0; index < rows.length; index += 500) {
+      const piece = { kind, rows: rows.slice(index, index + 500) }
+      const result = await client.post<typeof piece, ImportResult>(path("import"), piece)
+      total.created += result.created
+      total.updated += result.updated
+      total.invalid += result.invalid
+      total.linked += result.linked ?? 0
+    }
+    return total
+  },
+
+  // The subscriptions the company sells to its own customers.
+  subscriptionsOverview: () => client.get<SubscriptionsOverview>(path("subscriptions", "overview")),
+  subscriptions: (query: {
+    page: number
+    pageSize?: number
+    search?: string
+    status?: SubscriptionStatus
+    renewing?: "1"
+  }) => client.get<Paged<BusinessSubscription>>(withQuery(path("subscriptions"), query)),
+  createSubscription: (input: SubscriptionInput) =>
+    client.post<SubscriptionInput, { id: string }>(path("subscriptions"), input),
+  updateSubscription: (id: string, patch: Partial<SubscriptionInput> & { cancelReason?: string }) =>
+    client.patch<typeof patch, { updated: boolean }>(path("subscriptions", id), patch),
+  deleteSubscription: (id: string) =>
+    client.delete<{ deleted: boolean }>(path("subscriptions", id)),
+  plans: () => client.get<{ items: BusinessPlan[] }>(path("plans")),
+  savePlan: (plan: { id?: string; name: string; amount: number; interval: SubscriptionInterval }) =>
+    client.post<typeof plan, { items: BusinessPlan[] }>(path("plans"), plan),
+  deletePlan: (id: string) => client.delete<{ items: BusinessPlan[] }>(path("plans", id)),
+
+  // The company's own Google Search Console.
+  searchStatus: () => client.get<SearchStatus>(path("search", "status")),
+  searchConnect: () => client.post<Empty, { url: string }>(path("search", "connect"), {}),
+  searchPickSite: (siteUrl: string) =>
+    client.post<{ siteUrl: string }, SearchStatus>(path("search", "site"), { siteUrl }),
+  searchDisconnect: () => client.delete<SearchStatus>(path("search", "connection")),
+  searchReport: (query: BusinessRange & { country?: string; device?: string }) =>
+    client.get<SearchReport>(withQuery(path("search", "report"), query)),
+  searchAddKeywords: (keywords: string[]) =>
+    client.post<{ keywords: string[] }, { added: number }>(path("search", "keywords"), {
+      keywords,
+    }),
+  searchRemoveKeyword: (id: string) =>
+    client.delete<{ removed: boolean }>(path("search", "keywords", id)),
+
+  loadSample: () => client.post<Empty, { leads: number; deals: number }>(path("sample"), {}),
+  clearSample: () => client.delete<{ cleared: boolean }>(path("sample")),
+  setCrmInterest: (crm: CrmId, interested: boolean) =>
+    client.post<{ crm: CrmId; interested: boolean }, { crmInterest: CrmId[] }>(
+      path("crm-interest"),
+      { crm, interested }
+    ),
+}

@@ -89,6 +89,8 @@ export function SignupForm({ className, ...props }: React.ComponentPropsWithoutR
         organizationName: isInvitationMode ? undefined : formValues.companyName?.trim(),
         phone: isInvitationMode || !formValues.phone ? undefined : normalizePhone(formValues.phone),
         invitationToken: invitationToken ?? undefined,
+        // Came from Madar Business's page (?product=business).
+        product: searchParams.get("product") === "business" ? "business" : undefined,
       })
     } catch (error) {
       const code = error && typeof error === "object" && "code" in error ? String(error.code) : ""

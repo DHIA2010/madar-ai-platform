@@ -1,0 +1,291 @@
+import type { AuthenticatedActor } from "../../application/dto/identity-dtos"
+import { ERRORS } from "../../application/errors/IdentityError"
+import { BUSINESS_CAPTURE_JS } from "../../business/capture-script"
+import {
+  businessCaptureSchema,
+  businessCrmInterestSchema,
+  businessDealCreateSchema,
+  businessDealListSchema,
+  businessDealPatchSchema,
+  businessImportSchema,
+  businessInvoiceListSchema,
+  businessLeadCreateSchema,
+  businessLeadListSchema,
+  businessLeadPatchSchema,
+  businessBreakdownSchema,
+  businessPlanSchema,
+  businessRangeSchema,
+  businessSearchKeywordsSchema,
+  businessSearchReportSchema,
+  businessSearchSiteSchema,
+  businessSubscriptionCreateSchema,
+  businessSubscriptionListSchema,
+  businessSubscriptionPatchSchema,
+  businessTeamMemberSchema,
+  businessTimelineSchema,
+} from "../../business/schemas"
+import type { BusinessSearchService } from "../../business/search"
+import type { BusinessService } from "../../business/service"
+import type { BusinessSubscriptionsService } from "../../business/subscriptions"
+
+type Send = (status: number, body: unknown, headers?: Record<string, string>) => void
+
+const query = (url: URL) => Object.fromEntries(url.searchParams.entries())
+const unavailable = { code: "BUSINESS_UNAVAILABLE", message: "Madar Business is unavailable." }
+const UUID = "([0-9a-f-]{36})"
+
+// The website script and the capture address are called from the company's own website.
+const CORS: Record<string, string> = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-headers": "content-type",
+  "access-control-allow-methods": "GET,POST,OPTIONS",
+}
+
+// Public (no sign-in): the website script, and the address a form or a webhook sends a lead to.
+// The key in the address names the organization.
+export async function handlePublicBusinessRoute(input: {
+  method: string
+  url: URL
+  service: BusinessService | null
+  search: BusinessSearchService | null
+  // Sends the browser on to another address (the way back from Google).
+  redirect: (location: string) => void
+  send: Send
+  sendScript: (body: string, headers: Record<string, string>) => void
+  readJsonBody: () => Promise<unknown>
+  limit: (bucket: string, max: number, windowMs: number) => Promise<boolean>
+}): Promise<boolean> {
+  const { method, url, service } = input
+  if (!url.pathname.startsWith("/v1/public/business/")) return false
+  const path = url.pathname.slice("/v1/public/business".length)
+  const send = (status: number, body: unknown) => {
+    input.send(status, body, CORS)
+    return true
+  }
+  if (method === "OPTIONS") return send(204, null)
+  if (method === "GET" && path === "/capture.js") {
+    input.sendScript(BUSINESS_CAPTURE_JS, { ...CORS, "cache-control": "public, max-age=300" })
+    return true
+  }
+  // Google's answer to a Search Console sign-in: always ends on the app's own page.
+  if (method === "GET" && path === "/search/callback") {
+    if (!input.search) return send(503, unavailable)
+    input.redirect(
+      await input.search.callback({
+        code: url.searchParams.get("code") ?? undefined,
+        state: url.searchParams.get("state") ?? undefined,
+        error: url.searchParams.get("error") ?? undefined,
+      })
+    )
+    return true
+  }
+  const lead = path.match(/^\/leads\/(mbk_[0-9a-f]{24})$/)
+  if (method === "POST" && lead) {
+    if (!service) return send(503, unavailable)
+    if (!(await input.limit("business_capture", 60, 60_000))) {
+      return send(429, { code: "BUSINESS_RATE_LIMITED", message: "Too many requests." })
+    }
+    const saved = await service.capture(
+      lead[1],
+      businessCaptureSchema.parse(await input.readJsonBody())
+    )
+    if (!saved) return send(404, { code: "BUSINESS_KEY_UNKNOWN", message: "Unknown key." })
+    return send(saved.created ? 201 : 200, { ok: true, id: saved.id })
+  }
+  return false
+}
+
+// Every /v1/business/* route. The subscription is checked before this (app-access.ts: it comes
+// with the Ad Campaigns app); here it is the person's own permission -- campaigns:view to read,
+// campaigns:manage to import, add, change or remove.
+export async function handleBusinessRoute(input: {
+  method: string
+  url: URL
+  actor: AuthenticatedActor
+  service: BusinessService | null
+  search: BusinessSearchService | null
+  subscriptions: BusinessSubscriptionsService | null
+  // Where this server is reached from outside, for the website script's address.
+  publicOrigin: string
+  send: (status: number, body: unknown) => void
+  readJsonBody: () => Promise<unknown>
+}): Promise<boolean> {
+  const { method, url, actor, service } = input
+  if (!url.pathname.startsWith("/v1/business/")) return false
+  const send = (status: number, body: unknown) => {
+    input.send(status, body)
+    return true
+  }
+  if (!service) return send(503, unavailable)
+  if (!actor.modulePermissions.includes("campaigns:view")) throw ERRORS.forbidden()
+  const requireManage = () => {
+    if (!actor.modulePermissions.includes("campaigns:manage")) throw ERRORS.forbidden()
+  }
+  const org = actor.organizationId
+  const path = url.pathname.slice("/v1/business".length)
+  const body = () => input.readJsonBody()
+
+  // The company's own Google Search Console.
+  if (path.startsWith("/search")) {
+    const search = input.search
+    if (!search) return send(503, unavailable)
+    if (method === "GET" && path === "/search/status") return send(200, await search.status(org))
+    if (method === "GET" && path === "/search/report") {
+      return send(200, await search.report(org, businessSearchReportSchema.parse(query(url))))
+    }
+    requireManage()
+    if (method === "POST" && path === "/search/connect") {
+      return send(200, await search.start(org, actor.userId))
+    }
+    if (method === "POST" && path === "/search/site") {
+      const { siteUrl } = businessSearchSiteSchema.parse(await body())
+      return send(200, await search.pickSite(org, siteUrl))
+    }
+    if (method === "DELETE" && path === "/search/connection") {
+      return send(200, await search.disconnect(org))
+    }
+    if (method === "POST" && path === "/search/keywords") {
+      const { keywords } = businessSearchKeywordsSchema.parse(await body())
+      return send(200, await search.addKeywords(org, keywords))
+    }
+    const keyword = path.match(new RegExp(`^/search/keywords/${UUID}$`))
+    if (method === "DELETE" && keyword) {
+      return send(200, await search.removeKeyword(org, keyword[1]))
+    }
+    return false
+  }
+
+  if (method === "GET" && path === "/setup") {
+    const setup = await service.setup(actor)
+    return send(200, {
+      ...setup,
+      scriptUrl: `${input.publicOrigin}/v1/public/business/capture.js`,
+      captureUrl: `${input.publicOrigin}/v1/public/business/leads/${setup.captureKey}`,
+    })
+  }
+  if (method === "GET" && path === "/overview") {
+    return send(200, await service.overview(actor, businessRangeSchema.parse(query(url))))
+  }
+  if (method === "GET" && path === "/timeline") {
+    return send(200, await service.timeline(actor, businessTimelineSchema.parse(query(url))))
+  }
+  if (method === "GET" && path === "/campaigns/breakdown") {
+    return send(200, await service.breakdown(actor, businessBreakdownSchema.parse(query(url))))
+  }
+  if (method === "GET" && path === "/campaigns") {
+    return send(200, await service.campaigns(actor, businessRangeSchema.parse(query(url))))
+  }
+
+  // The sales team: everyone's numbers, one person in detail, and the names in use.
+  if (method === "GET" && path === "/team") {
+    return send(200, await service.teamReport(org, businessRangeSchema.parse(query(url))))
+  }
+  if (method === "GET" && path === "/team/member") {
+    return send(200, await service.teamMember(org, businessTeamMemberSchema.parse(query(url))))
+  }
+  if (method === "GET" && path === "/team/names") {
+    return send(200, { items: await service.team.names(org) })
+  }
+
+  if (path === "/leads") {
+    if (method === "GET") {
+      return send(200, await service.listLeads(org, businessLeadListSchema.parse(query(url))))
+    }
+    if (method === "POST") {
+      requireManage()
+      return send(201, await service.createLead(org, businessLeadCreateSchema.parse(await body())))
+    }
+  }
+  const lead = path.match(new RegExp(`^/leads/${UUID}$`))
+  if (lead) {
+    if (method === "GET") return send(200, await service.lead(org, lead[1]))
+    requireManage()
+    if (method === "PATCH") {
+      return send(
+        200,
+        await service.patchLead(org, lead[1], businessLeadPatchSchema.parse(await body()))
+      )
+    }
+    if (method === "DELETE") return send(200, await service.deleteLead(org, lead[1]))
+  }
+
+  if (path === "/deals") {
+    if (method === "GET") {
+      return send(200, await service.listDeals(org, businessDealListSchema.parse(query(url))))
+    }
+    if (method === "POST") {
+      requireManage()
+      return send(201, await service.createDeal(org, businessDealCreateSchema.parse(await body())))
+    }
+  }
+  const deal = path.match(new RegExp(`^/deals/${UUID}$`))
+  if (deal && method === "PATCH") {
+    requireManage()
+    return send(
+      200,
+      await service.patchDeal(org, deal[1], businessDealPatchSchema.parse(await body()))
+    )
+  }
+
+  if (method === "GET" && path === "/invoices") {
+    return send(200, await service.listInvoices(org, businessInvoiceListSchema.parse(query(url))))
+  }
+
+  if (method === "POST" && path === "/import") {
+    requireManage()
+    const sheet = businessImportSchema.parse(await body())
+    if (sheet.kind === "subscriptions") {
+      if (!input.subscriptions) return send(503, unavailable)
+      return send(200, await input.subscriptions.importRows(org, sheet.rows))
+    }
+    return send(200, await service.importRows(org, sheet))
+  }
+
+  // The subscriptions the company sells to its own customers.
+  if (path.startsWith("/subscriptions") || path.startsWith("/plans")) {
+    const subscriptions = input.subscriptions
+    if (!subscriptions) return send(503, unavailable)
+    if (method === "GET" && path === "/subscriptions/overview") {
+      return send(200, await subscriptions.overview(org))
+    }
+    if (method === "GET" && path === "/subscriptions") {
+      return send(
+        200,
+        await subscriptions.list(org, businessSubscriptionListSchema.parse(query(url)))
+      )
+    }
+    if (method === "GET" && path === "/plans") return send(200, await subscriptions.plans(org))
+    requireManage()
+    if (method === "POST" && path === "/subscriptions") {
+      return send(
+        201,
+        await subscriptions.create(org, businessSubscriptionCreateSchema.parse(await body()))
+      )
+    }
+    const one = path.match(new RegExp(`^/subscriptions/${UUID}$`))
+    if (one && method === "PATCH") {
+      return send(
+        200,
+        await subscriptions.update(org, one[1], businessSubscriptionPatchSchema.parse(await body()))
+      )
+    }
+    if (one && method === "DELETE") return send(200, await subscriptions.remove(org, one[1]))
+    if (method === "POST" && path === "/plans") {
+      return send(200, await subscriptions.savePlan(org, businessPlanSchema.parse(await body())))
+    }
+    const plan = path.match(new RegExp(`^/plans/${UUID}$`))
+    if (plan && method === "DELETE") return send(200, await subscriptions.removePlan(org, plan[1]))
+    return false
+  }
+  if (path === "/sample") {
+    requireManage()
+    if (method === "POST") return send(200, await service.loadSample(actor))
+    if (method === "DELETE") return send(200, await service.clearSample(org))
+  }
+  if (method === "POST" && path === "/crm-interest") {
+    requireManage()
+    const { crm, interested } = businessCrmInterestSchema.parse(await body())
+    return send(200, await service.setCrmInterest(org, crm, interested))
+  }
+  return false
+}

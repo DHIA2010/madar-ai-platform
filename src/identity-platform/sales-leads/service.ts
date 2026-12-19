@@ -28,6 +28,7 @@ export const BUSINESS_TYPE_LABEL: Record<SalesLeadBusinessType, string> = {
   services: "خدمات",
   ecommerce: "متجر إلكتروني",
   other: "نشاط آخر",
+  b2b: "مدار للأعمال",
 }
 
 // Stores a "talk to sales" request from madar.my, emails it to Madar's sales inboxes and alerts

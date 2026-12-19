@@ -1,0 +1,237 @@
+"use client"
+
+import * as React from "react"
+import Image from "next/image"
+import Link from "next/link"
+import { useRouter } from "next/navigation"
+import {
+  ArrowLeftRight,
+  Blocks,
+  ChartNoAxesCombined,
+  BookText,
+  Cable,
+  FileSignature,
+  FileText,
+  Globe,
+  Handshake,
+  UserRoundCheck,
+  Landmark,
+  LayoutDashboard,
+  ListTree,
+  Lock,
+  Megaphone,
+  NotebookPen,
+  ReceiptText,
+  Repeat,
+  Scale,
+  Search,
+  Settings2,
+  ShieldCheck,
+  Target,
+  TrendingUp,
+  Tv,
+  Users,
+  Wallet,
+} from "lucide-react"
+
+import { ASSETS } from "@/constants/assets"
+import { ROUTES } from "@/constants/routes"
+import { NavMain } from "@/components/nav-main"
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+} from "@/components/ui/sidebar"
+import { usePermissions } from "@/features/authentication"
+import { useBusinessShell } from "@/features/business"
+
+import { ScrollArea } from "./ui/scroll-area"
+
+type BusinessSidebarProps = React.ComponentProps<typeof Sidebar> & {
+  onHoverChange?: (value: boolean) => void
+}
+
+// Madar Business's own menu (see features/business use-business-shell): the money pages first,
+// then the ad pages Madar already has, then where the data comes from.
+export function BusinessSidebar({ onHoverChange, ...props }: BusinessSidebarProps) {
+  const router = useRouter()
+  const { can } = usePermissions()
+  const { edition, leave } = useBusinessShell()
+
+  // The edition's look rides on <html>, so dialogs and menus drawn outside the page wear it too.
+  React.useEffect(() => {
+    document.documentElement.classList.add("madar-business")
+    return () => document.documentElement.classList.remove("madar-business")
+  }, [])
+
+  const groups = [
+    {
+      label: "الأداء",
+      items: [
+        { title: "نظرة عامة", url: ROUTES.business, icon: <LayoutDashboard />, exact: true },
+        { title: "أداء الحملات", url: ROUTES.businessCampaigns, icon: <Target /> },
+        { title: "التحليل التفصيلي", url: ROUTES.businessAnalytics, icon: <ChartNoAxesCombined /> },
+      ],
+    },
+    {
+      label: "المبيعات",
+      items: [
+        { title: "العملاء المحتملون", url: ROUTES.businessLeads, icon: <Users /> },
+        { title: "الصفقات", url: ROUTES.businessDeals, icon: <Handshake /> },
+        { title: "فريق المبيعات", url: ROUTES.businessTeam, icon: <UserRoundCheck /> },
+        { title: "الفواتير", url: ROUTES.businessInvoices, icon: <ReceiptText /> },
+        { title: "الاشتراكات", url: ROUTES.businessSubscriptions, icon: <Repeat /> },
+      ],
+    },
+    {
+      label: "الفوترة والمحاسبة",
+      items: [
+        {
+          title: "عروض الأسعار",
+          url: ROUTES.quotations,
+          icon: <FileSignature />,
+          permission: "invoicing:view",
+        },
+        {
+          title: "فواتير المبيعات",
+          url: ROUTES.salesInvoices,
+          icon: <FileText />,
+          permission: "invoicing:view",
+        },
+        {
+          title: "المحاسبة",
+          url: ROUTES.accounting,
+          icon: <Landmark />,
+          permission: "accounting:view",
+          items: [
+            { title: "نظرة عامة", url: ROUTES.accounting, icon: <LayoutDashboard /> },
+            { title: "قيود اليومية", url: ROUTES.accountingJournal, icon: <NotebookPen /> },
+            { title: "دليل الحسابات", url: ROUTES.accountingAccounts, icon: <ListTree /> },
+            { title: "ميزان المراجعة", url: ROUTES.accountingTrialBalance, icon: <Scale /> },
+            { title: "قائمة الدخل", url: ROUTES.accountingIncomeStatement, icon: <TrendingUp /> },
+            { title: "الميزانية العمومية", url: ROUTES.accountingBalanceSheet, icon: <Wallet /> },
+            { title: "دفتر الأستاذ", url: ROUTES.accountingLedger, icon: <BookText /> },
+            { title: "إعدادات المحاسبة", url: ROUTES.accountingSettings, icon: <Lock /> },
+          ],
+        },
+      ],
+    },
+    {
+      label: "الإعلانات",
+      items: [
+        { title: "القنوات الإعلانية", url: ROUTES.channels, icon: <Tv /> },
+        { title: "إدارة الحملات", url: ROUTES.campaigns, icon: <Megaphone /> },
+      ],
+    },
+    {
+      label: "الموقع",
+      items: [
+        { title: "تحليلات الموقع", url: ROUTES.websiteAnalytics, icon: <Globe /> },
+        { title: "الظهور في بحث جوجل", url: ROUTES.businessSearch, icon: <Search /> },
+      ],
+    },
+    {
+      label: "الربط",
+      items: [
+        { title: "مصادر البيانات", url: ROUTES.businessConnect, icon: <Cable /> },
+        {
+          title: "الحسابات المرتبطة",
+          url: ROUTES.integrations,
+          icon: <Blocks />,
+          permission: "connections:view",
+        },
+      ],
+    },
+    {
+      label: "الحساب",
+      items: [
+        {
+          title: "فريق العمل",
+          url: ROUTES.administration,
+          icon: <ShieldCheck />,
+          permission: "users:view",
+        },
+        { title: "الإعدادات", url: ROUTES.settings, icon: <Settings2 /> },
+      ],
+    },
+  ]
+    .map((group) => ({
+      ...group,
+      items: group.items.filter(
+        (item) => !("permission" in item) || !item.permission || can(item.permission)
+      ),
+    }))
+    .filter((group) => group.items.length > 0)
+
+  return (
+    <div onMouseEnter={() => onHoverChange?.(true)} onMouseLeave={() => onHoverChange?.(false)}>
+      <Sidebar
+        side="right"
+        collapsible="icon"
+        {...props}
+        className="border-none border-e border-e-sidebar-border"
+      >
+        <SidebarHeader className="border-b border-sidebar-border px-4 pt-5 pb-4" dir="rtl">
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton size="lg" asChild className="h-auto p-0 hover:bg-transparent">
+                <Link href={ROUTES.business} className="flex items-center justify-center">
+                  {/* The Madar logo in Madar Business's green; the ring alone when the menu is
+                      narrowed to icons. */}
+                  <Image
+                    src={ASSETS.businessMark}
+                    alt="مدار للأعمال"
+                    width={270}
+                    height={270}
+                    className="hidden size-9 shrink-0 group-data-[collapsible=icon]:block"
+                  />
+                  <Image
+                    src={ASSETS.businessLogoLight}
+                    alt="مدار للأعمال MADAR BUSINESS"
+                    width={778}
+                    height={372}
+                    priority
+                    className="h-[72px] w-auto group-data-[collapsible=icon]:hidden"
+                  />
+                </Link>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarHeader>
+        <SidebarContent className="overflow-hidden">
+          <ScrollArea className="h-full">
+            <div className="flex min-h-full flex-col gap-1 pb-3 pt-2" dir="rtl">
+              {groups.map((group) => (
+                <div key={group.label}>
+                  <p className="px-5 pb-0.5 pt-3 text-[10.5px] font-bold tracking-wide text-sidebar-icon group-data-[collapsible=icon]:hidden">
+                    {group.label}
+                  </p>
+                  <NavMain items={group.items} />
+                </div>
+              ))}
+            </div>
+          </ScrollArea>
+        </SidebarContent>
+        {edition ? null : (
+          <SidebarFooter className="px-3 pb-4 group-data-[collapsible=icon]:hidden" dir="rtl">
+            <button
+              type="button"
+              onClick={() => {
+                leave()
+                router.push(ROUTES.dashboard)
+              }}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-sidebar-border bg-sidebar-accent px-3 py-2.5 text-xs font-bold text-sidebar-accent-foreground transition-colors hover:border-emerald-400/40"
+            >
+              <ArrowLeftRight className="size-3.5" />
+              الانتقال إلى مدار ون
+            </button>
+          </SidebarFooter>
+        )}
+      </Sidebar>
+    </div>
+  )
+}

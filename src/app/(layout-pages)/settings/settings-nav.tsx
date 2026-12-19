@@ -24,6 +24,7 @@ import { useTranslations } from "next-intl"
 
 import { ROUTES } from "@/constants/routes"
 import { getActiveApplications, type ApplicationCategoryId } from "@/features/applications"
+import { useBusinessShell } from "@/features/business"
 import { useWorkspace } from "@/features/workspace"
 import { cn } from "@/lib/utils"
 
@@ -44,6 +45,9 @@ interface SettingsSection {
   pending?: boolean
   // Same gate as the main sidebar's items: shown only when one of these applications is active.
   applications?: ApplicationCategoryId[]
+  // A selling-floor setting (how sales are paid, which taxes a sale carries): not shown in Madar
+  // Business, which sells nothing through Madar.
+  sellingOnly?: boolean
 }
 
 const SECTIONS: SettingsSection[] = [
@@ -51,13 +55,13 @@ const SECTIONS: SettingsSection[] = [
   { key: "devices", href: ROUTES.settingsDevices, applications: ["pos"] },
   { key: "cashier", href: ROUTES.settingsCashier, applications: ["pos"] },
   { key: "workspaces", href: ROUTES.settingsWorkspaces },
-  { key: "payments", href: ROUTES.settingsPayments },
-  { key: "tax", href: ROUTES.settingsTaxes },
+  { key: "payments", href: ROUTES.settingsPayments, sellingOnly: true },
+  { key: "tax", href: ROUTES.settingsTaxes, sellingOnly: true },
   { key: "zatca", href: ROUTES.settingsZatca, applications: ["pos", "invoicing", "booking"] },
   { key: "whatsapp", href: ROUTES.settingsWhatsApp, applications: ["pos", "ecommerce"] },
   // التقارير المجدولة على واتساب -- every package includes the free daily report.
   { key: "scheduledReports", href: ROUTES.settingsScheduledReports },
-  { key: "backup", pending: true },
+  { key: "backup", pending: true, sellingOnly: true },
 ]
 
 // Metrics from the design source: 11px/14px padding, 11px radius, 13px label, and a resting fill
@@ -70,9 +74,12 @@ export function SettingsNav() {
   const pathname = usePathname()
   const { currentOrganization } = useWorkspace()
   const activeApplications = getActiveApplications(currentOrganization?.settings)
+  const business = useBusinessShell().active
   const sections = SECTIONS.filter(
     (section) =>
-      !section.applications || section.applications.some((app) => activeApplications.includes(app))
+      !(business && section.sellingOnly) &&
+      (!section.applications ||
+        section.applications.some((app) => activeApplications.includes(app)))
   )
 
   // Longest match wins, so /settings/devices does not also light up /settings. The same rule the
@@ -119,14 +126,14 @@ export function SettingsNav() {
                   ROW_BASE,
                   "transition-colors",
                   active
-                    ? "bg-[#eff6ff] font-bold text-[#2563eb]"
+                    ? "bg-accent font-bold text-primary"
                     : "bg-[#f4f7fc] font-medium text-[#334155] hover:bg-[#eaf0fa] hover:text-[#0d1b3e]"
                 )}
               >
                 {/* RTL: start-0 puts the accent on the right edge, where the row begins. It runs
                     the full height of the row, per the design. */}
                 {active ? (
-                  <span className="absolute inset-y-0 start-0 w-1 rounded-s-[3px] bg-[#2563eb]" />
+                  <span className="absolute inset-y-0 start-0 w-1 rounded-s-[3px] bg-primary" />
                 ) : null}
                 {label}
               </Link>

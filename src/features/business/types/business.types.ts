@@ -1,0 +1,439 @@
+// Madar Business: what the server answers with (identity-platform/business/service.ts).
+
+export type LeadPlatform =
+  | "google_ads"
+  | "meta_ads"
+  | "snapchat_ads"
+  | "tiktok_ads"
+  | "chatgpt_ads"
+  | "organic"
+  | "social"
+  | "email"
+  | "referral"
+  | "direct"
+  | "other"
+  | "unknown"
+
+export type LeadStatus = "new" | "contacted" | "mql" | "sql" | "unqualified" | "converted"
+export type DealStage = "open" | "won" | "lost"
+export type InvoiceStatus = "draft" | "sent" | "paid" | "overdue" | "void"
+export type ImportKind = "leads" | "deals" | "invoices" | "subscriptions"
+export type CrmId =
+  | "zoho"
+  | "hubspot"
+  | "salesforce"
+  | "pipedrive"
+  | "odoo"
+  | "bitrix24"
+  | "dynamics"
+
+export interface BusinessRange {
+  startDate?: string
+  endDate?: string
+}
+
+interface Tally {
+  leads: number
+  // Marketing qualified or further.
+  mql: number
+  // Sales qualified or further.
+  sql: number
+  deals: number
+  won: number
+  lost: number
+  revenue: number
+  pipeline: number
+  collected: number
+}
+
+interface Rates {
+  // Clicks out of impressions, 0..1.
+  ctr: number | null
+  costPerLead: number | null
+  costPerMql: number | null
+  costPerSql: number | null
+  costPerWon: number | null
+  roas: number | null
+}
+
+// What every funnel table shows of a row: the ad numbers, the funnel, the costs.
+export interface FunnelRow extends Tally, Rates {
+  spend: number | null
+  clicks: number
+  impressions: number
+}
+
+export interface BusinessTotals extends FunnelRow {
+  spend: number
+  winRate: number | null
+}
+
+export interface BusinessCampaignRow extends FunnelRow {
+  id: string
+  platform: LeadPlatform
+  name: string
+  campaignKeys: string[]
+  inAdAccount: boolean
+  adStatus: string | null
+}
+
+export interface BusinessPlatformRow extends FunnelRow {
+  platform: LeadPlatform
+}
+
+export type Granularity = "day" | "week" | "month" | "year"
+
+export interface BusinessTimeline {
+  range: { startDate: string; endDate: string }
+  granularity: Granularity
+  currency: string
+  platforms: LeadPlatform[]
+  items: Array<FunnelRow & { period: string; spend: number }>
+  totals: FunnelRow & { spend: number }
+  spendFailed: boolean
+}
+
+export interface BusinessBreakdown {
+  level: "adGroup" | "ad"
+  items: BusinessCampaignRow[]
+}
+
+export type BusinessNote =
+  | { kind: "spend_without_leads"; name: string; platform: LeadPlatform; spend: number }
+  | { kind: "best_return"; name: string; platform: LeadPlatform; roas: number; revenue: number }
+  | {
+      kind: "cheapest_leads"
+      name: string
+      platform: LeadPlatform
+      costPerLead: number
+      leads: number
+    }
+  | { kind: "unknown_sources"; leads: number; total: number }
+
+export interface BusinessOverview {
+  range: { startDate: string; endDate: string }
+  currency: string
+  totals: BusinessTotals
+  previous: BusinessTotals
+  platforms: BusinessPlatformRow[]
+  trend: Array<{ date: string; spend: number; leads: number; revenue: number }>
+  top: BusinessCampaignRow[]
+  notes: BusinessNote[]
+  tracking: { leads: number; unknown: number; adUnmatched: number }
+  spendFailed: boolean
+  team: TeamSummary
+}
+
+export interface BusinessCampaigns {
+  range: { startDate: string; endDate: string }
+  currency: string
+  totals: BusinessTotals
+  items: BusinessCampaignRow[]
+  spendFailed: boolean
+}
+
+export interface BusinessSetup {
+  captureKey: string
+  scriptUrl: string
+  captureUrl: string
+  crmInterest: CrmId[]
+  counts: { leads: number; deals: number; invoices: number }
+  hasSample: boolean
+  adPlatforms: LeadPlatform[]
+  currency: string
+}
+
+export interface BusinessLead {
+  id: string
+  origin: string
+  externalId: string | null
+  fullName: string | null
+  company: string | null
+  email: string | null
+  phone: string | null
+  status: LeadStatus
+  statusLabel: string | null
+  owner: string | null
+  utmSource: string | null
+  utmMedium: string | null
+  utmCampaign: string | null
+  utmContent: string | null
+  utmTerm: string | null
+  clickId: string | null
+  clickIdType: string | null
+  landingPage: string | null
+  referrer: string | null
+  platform: LeadPlatform
+  notes: string | null
+  leadAt: string
+}
+
+export interface BusinessLeadListItem extends BusinessLead {
+  deals: number
+  wonAmount: number
+  openAmount: number
+}
+
+export interface BusinessDeal {
+  id: string
+  origin: string
+  leadId: string | null
+  title: string
+  company: string | null
+  stage: DealStage
+  stageLabel: string | null
+  amount: number
+  owner: string | null
+  lostReason: string | null
+  openedAt: string
+  closedAt: string | null
+}
+
+export interface BusinessDealListItem extends BusinessDeal {
+  leadName: string | null
+  platform: LeadPlatform | null
+  campaign: string | null
+}
+
+export interface BusinessInvoice {
+  id: string
+  origin: string
+  // Set when the invoice was issued in Madar's own invoicing.
+  salesInvoiceId: string | null
+  dealId: string | null
+  leadId: string | null
+  number: string | null
+  customer: string | null
+  amount: number
+  status: InvoiceStatus
+  issuedAt: string
+  paidAt: string | null
+}
+
+export interface BusinessInvoiceListItem extends BusinessInvoice {
+  dealTitle: string | null
+  platform: LeadPlatform | null
+  campaign: string | null
+}
+
+export interface BusinessLeadDetail extends BusinessLead {
+  deals: BusinessDeal[]
+  invoices: BusinessInvoice[]
+}
+
+export interface Paged<T> {
+  items: T[]
+  pagination: { page: number; pageSize: number; total: number }
+}
+
+export interface ImportResult {
+  created: number
+  updated: number
+  invalid: number
+  linked?: number
+}
+
+// ---- The company's own Google Search Console ----
+
+export interface SearchStatus {
+  available: boolean
+  connected: boolean
+  googleEmail: string | null
+  siteUrl: string | null
+  sites: string[]
+  accessLost: boolean
+}
+
+export interface SearchTotals {
+  clicks: number
+  impressions: number
+  ctr: number
+  position: number
+}
+
+export interface SearchRow extends SearchTotals {
+  key: string
+  previousPosition: number | null
+  previousClicks: number
+}
+
+export interface SearchReport {
+  siteUrl: string
+  range: { startDate: string; endDate: string }
+  totals: SearchTotals
+  previousTotals: SearchTotals
+  daily: Array<{ date: string } & SearchTotals>
+  queries: SearchRow[]
+  pages: SearchRow[]
+  tracked: Array<{
+    id: string
+    keyword: string
+    current: SearchTotals | null
+    previousPosition: number | null
+  }>
+}
+
+// ---- The subscriptions a company sells to its own customers ----
+
+export type SubscriptionStatus = "trial" | "active" | "past_due" | "paused" | "cancelled"
+export type SubscriptionInterval = "month" | "quarter" | "half" | "year"
+
+export interface BusinessSubscription {
+  id: string
+  origin: string
+  leadId: string | null
+  customer: string
+  email: string | null
+  phone: string | null
+  plan: string | null
+  amount: number
+  interval: SubscriptionInterval
+  // The amount brought down to one month.
+  monthly: number
+  status: SubscriptionStatus
+  startedAt: string
+  renewsAt: string | null
+  cancelledAt: string | null
+  cancelReason: string | null
+  notes: string | null
+  platform: LeadPlatform | null
+  campaign: string | null
+}
+
+export interface BusinessPlan {
+  id: string
+  name: string
+  amount: number
+  interval: SubscriptionInterval
+}
+
+export interface SubscriptionsOverview {
+  currency: string
+  total: number
+  mrr: number
+  arr: number
+  active: number
+  trial: number
+  pastDue: number
+  paused: number
+  average: number | null
+  added: { count: number; mrr: number }
+  churned: { count: number; mrr: number }
+  churnRate: number | null
+  renewals: {
+    count: number
+    amount: number
+    items: Array<{
+      id: string
+      customer: string
+      plan: string | null
+      amount: number
+      date: string
+    }>
+  }
+  trend: Array<{ month: string; mrr: number; active: number; added: number; churned: number }>
+  sources: Array<{ platform: LeadPlatform; subscribers: number; mrr: number; churned: number }>
+  campaigns: Array<{ platform: LeadPlatform; campaign: string; subscribers: number; mrr: number }>
+  plans: Array<{ plan: string; subscribers: number; mrr: number }>
+}
+
+// ---- The sales team ----
+
+export interface TeamMember {
+  // The name trimmed and lowercased ("" for the leads and deals that name nobody).
+  key: string
+  name: string | null
+  leads: number
+  untouched: number
+  // Still new two days or more after arriving.
+  waiting: number
+  worked: number
+  mql: number
+  sql: number
+  unqualified: number
+  converted: number
+  deals: number
+  open: number
+  won: number
+  lost: number
+  revenue: number
+  pipeline: number
+  workedRate: number | null
+  conversionRate: number | null
+  winRate: number | null
+  averageDeal: number | null
+  daysToWin: number | null
+  // Hours to the first contact (the middle value), over the leads where it is known.
+  responseHours: number | null
+  responseLeads: number
+}
+
+export interface TeamNote {
+  kind:
+    | "unassigned"
+    | "waiting"
+    | "low_win_rate"
+    | "top_closer"
+    | "lost_reason"
+    | "overloaded"
+    | "slow_follow_up"
+    | "slow_response"
+  name?: string | null
+  count?: number
+  share?: number
+  teamShare?: number
+  reason?: string
+  hours?: number
+  teamHours?: number
+}
+
+export interface TeamReport {
+  range: { startDate: string; endDate: string }
+  totals: TeamMember
+  members: TeamMember[]
+  unassigned: TeamMember | null
+  lostReasons: Array<{ reason: string | null; count: number }>
+  notes: TeamNote[]
+}
+
+export interface TeamMemberDetail {
+  range: { startDate: string; endDate: string }
+  member: TeamMember
+  team: TeamMember
+  sources: Array<{ platform: LeadPlatform; leads: number; converted: number }>
+  lostReasons: Array<{ reason: string | null; count: number }>
+  weeks: Array<{ week: string; leads: number; won: number; revenue: number }>
+  waiting: Array<{
+    id: string
+    name: string | null
+    company: string | null
+    platform: LeadPlatform
+    leadAt: string
+    days: number
+  }>
+  waitingTotal: number
+  openDeals: Array<{
+    id: string
+    title: string
+    company: string | null
+    amount: number
+    openedAt: string
+    days: number
+  }>
+}
+
+export interface TeamSummary {
+  members: Array<{
+    key: string
+    name: string | null
+    leads: number
+    won: number
+    revenue: number
+    conversionRate: number | null
+    waiting: number
+    responseHours: number | null
+  }>
+  unassignedLeads: number
+  waiting: number
+  responseHours: number | null
+}

@@ -13,6 +13,7 @@ import {
   AppButton,
   AppConfirmDialog,
   AppDialog,
+  AppFormField,
   AppInput,
   AppSelect,
   AppSelectContent,
@@ -220,21 +221,23 @@ function TeamDialog({
           onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))}
         />
 
-        <AppSelect
-          value={draft.workspaceId}
-          onValueChange={(next) => setDraft((current) => ({ ...current, workspaceId: next }))}
-        >
-          <AppSelectTrigger className="h-10">
-            <AppSelectValue placeholder={t("dialog.workspacePlaceholder")} />
-          </AppSelectTrigger>
-          <AppSelectContent position="popper" align="start">
-            {availableWorkspaces.map((workspace) => (
-              <AppSelectItem key={workspace.id} value={workspace.id}>
-                {workspace.name}
-              </AppSelectItem>
-            ))}
-          </AppSelectContent>
-        </AppSelect>
+        <AppFormField label={t("dialog.workspaceLabel")} className="md:col-span-2">
+          <AppSelect
+            value={draft.workspaceId}
+            onValueChange={(next) => setDraft((current) => ({ ...current, workspaceId: next }))}
+          >
+            <AppSelectTrigger className="h-10 w-full">
+              <AppSelectValue placeholder={t("dialog.workspacePlaceholder")} />
+            </AppSelectTrigger>
+            <AppSelectContent position="popper" align="start">
+              {availableWorkspaces.map((workspace) => (
+                <AppSelectItem key={workspace.id} value={workspace.id}>
+                  {workspace.name}
+                </AppSelectItem>
+              ))}
+            </AppSelectContent>
+          </AppSelect>
+        </AppFormField>
 
         <AppTextarea
           label={t("dialog.descriptionLabel")}

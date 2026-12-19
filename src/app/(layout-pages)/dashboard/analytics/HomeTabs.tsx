@@ -64,13 +64,17 @@ export function HomeTabs() {
   // marketplace instead of rendering an empty home page, the same destination the sidebar's own
   // "Home" link is hidden in favor of for a brand-new org (see app-sidebar.tsx's
   // ANY_APPLICATION comment).
+  const isBusinessEdition = currentOrganization?.settings?.edition === "business"
   useEffect(() => {
-    if (visibleTabs.length === 0) {
+    // A Madar Business organization has its own home.
+    if (isBusinessEdition) {
+      router.replace(ROUTES.business)
+    } else if (visibleTabs.length === 0) {
       router.replace(ROUTES.marketplace)
     }
-  }, [visibleTabs, router])
+  }, [visibleTabs, router, isBusinessEdition])
 
-  if (visibleTabs.length === 0 || !tab) {
+  if (isBusinessEdition || visibleTabs.length === 0 || !tab) {
     return null
   }
 

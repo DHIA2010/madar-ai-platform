@@ -60,15 +60,25 @@ export const APPLICATION_SETTINGS_KEY: Record<ApplicationCategoryId, keyof Organ
 export function getActiveApplications(
   settings: OrganizationSettings | undefined
 ): ApplicationCategoryId[] {
-  return (Object.keys(APPLICATION_SETTINGS_KEY) as ApplicationCategoryId[]).filter((app) => {
-    if (!settings?.[APPLICATION_SETTINGS_KEY[app]]) return false
-    const trialEndsAt = settings[APPLICATION_TRIAL_ENDS_AT_KEY[app]]
-    return !(
-      typeof trialEndsAt === "string" &&
-      trialEndsAt !== "" &&
-      new Date(trialEndsAt).getTime() <= Date.now()
-    )
-  })
+  const active = (Object.keys(APPLICATION_SETTINGS_KEY) as ApplicationCategoryId[]).filter(
+    (app) => {
+      if (!settings?.[APPLICATION_SETTINGS_KEY[app]]) return false
+      const trialEndsAt = settings[APPLICATION_TRIAL_ENDS_AT_KEY[app]]
+      return !(
+        typeof trialEndsAt === "string" &&
+        trialEndsAt !== "" &&
+        new Date(trialEndsAt).getTime() <= Date.now()
+      )
+    }
+  )
+  // A Madar Business organization has quotations, invoices and accounting with its ad
+  // campaigns (the server's app-access.ts holds the same rule).
+  if (settings?.edition === "business" && active.includes("advertising")) {
+    for (const included of ["invoicing", "accounting"] as const) {
+      if (!active.includes(included)) active.push(included)
+    }
+  }
+  return active
 }
 
 // Free 7-day trial bookkeeping -- see command-handlers.ts's startApplicationTrial (backend) for

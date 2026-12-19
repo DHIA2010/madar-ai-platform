@@ -1,0 +1,1134 @@
+// @vitest-environment node
+// Madar Business (migration 224): a company's leads, deals and invoices against its ad spend.
+// Real Postgres queries (pg-mem); the ad account is a Meta connection with two campaigns.
+
+import { randomUUID } from "node:crypto"
+import type { AddressInfo } from "node:net"
+
+import { newDb } from "pg-mem"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+
+import { createIdentityPlatform } from "../bootstrap/create-identity-platform"
+import { classifySource, dateOf, dealStageOf, leadStatusOf, phoneKey } from "../business/sources"
+import { PostgresDatabase } from "../infrastructure/postgres/database"
+import { runIdentityMigrations } from "../infrastructure/postgres/migration-runner"
+import { createIdentityApiServer } from "../interfaces/rest/server"
+
+let database: PostgresDatabase
+let server: ReturnType<typeof createIdentityApiServer>
+let baseUrl = ""
+let container: ReturnType<typeof createIdentityPlatform>
+
+beforeEach(async () => {
+  process.env.NEXT_PUBLIC_APP_URL = "http://localhost:3000"
+  process.env.IDENTITY_PLATFORM_TOKEN_HASH_SECRET = "12345678901234567890123456789012"
+  const mem = newDb({ autoCreateForeignKeyIndices: true })
+  const adapter = mem.adapters.createPg()
+  database = new PostgresDatabase(new adapter.Pool())
+  await runIdentityMigrations(database, process.cwd())
+  container = createIdentityPlatform({ mode: "memory" })
+  ;(container.infrastructure as { database?: PostgresDatabase }).database = database
+  server = createIdentityApiServer(container)
+  await new Promise<void>((resolve) => server.listen(0, resolve))
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+})
+
+afterEach(async () => {
+  await new Promise<void>((resolve, reject) => {
+    server.close((error) => (error ? reject(error) : resolve()))
+  })
+  await database.end()
+})
+
+async function call<T = Record<string, never>>(
+  method: string,
+  path: string,
+  token?: string,
+  body?: unknown
+) {
+  const response = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers: {
+      "content-type": "application/json",
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const text = await response.text()
+  return { status: response.status, body: (text ? JSON.parse(text) : null) as T }
+}
+
+async function signIn(email: string, orgName: string, advertising = true) {
+  const password = "VeryStrongPassword123!"
+  const registration = await call<{ verificationToken: string }>(
+    "POST",
+    "/v1/auth/register",
+    undefined,
+    {
+      email,
+      password,
+      fullName: `${orgName} Owner`,
+      organizationName: orgName,
+    }
+  )
+  await call("POST", "/v1/auth/verify-email", undefined, {
+    token: registration.body.verificationToken,
+  })
+  const login = await call<{ session: { accessToken: string } }>(
+    "POST",
+    "/v1/auth/login",
+    undefined,
+    {
+      email,
+      password,
+    }
+  )
+  const token = login.body.session.accessToken
+  const actor = await container.commands.resolveActorFromAccessToken(token)
+  await database.query(
+    `insert into users (id, email, password_hash, full_name, email_verified_at)
+     values ($1, $2, 'hash', 'Owner', now()) on conflict (id) do nothing`,
+    [actor.userId, email]
+  )
+  await database.query(
+    `insert into organizations (id, name, owner_user_id, status, settings)
+     values ($1, $2, $3, 'active', $4::jsonb) on conflict (id) do nothing`,
+    [
+      actor.organizationId,
+      orgName,
+      actor.userId,
+      JSON.stringify({ advertisingEnabled: advertising }),
+    ]
+  )
+  if (actor.workspaceId) {
+    await database.query(
+      `insert into workspaces (id, organization_id, name, status)
+       values ($1, $2, $3, 'active') on conflict (id) do nothing`,
+      [actor.workspaceId, actor.organizationId, `${orgName} Workspace`]
+    )
+  }
+  return { token, actor }
+}
+
+const today = new Date().toISOString().slice(0, 10)
+
+// A Meta ad account with two campaigns that spent today: 400 and 250.
+async function metaAccount(actor: {
+  organizationId: string
+  workspaceId: string | null
+  userId: string
+}) {
+  const connectionId = randomUUID()
+  await database.query(
+    `insert into meta_oauth_connections (
+       id, organization_id, workspace_id, project_id, status, created_by_user_id, updated_by_user_id, created_at, updated_at
+     ) values ($1,$2,$3,$4,'connected',$5,$5,now(),now())`,
+    [connectionId, actor.organizationId, actor.workspaceId, randomUUID(), actor.userId]
+  )
+  const record = (entityType: string, entityId: string, payload: Record<string, unknown>) =>
+    database.query(
+      `insert into meta_records (
+         id, connection_id, customer_id, entity_type, entity_id, record_date, payload, created_at, updated_at
+       ) values ($1,$2,'act_1',$3,$4,$5::date,$6::jsonb,now(),now())`,
+      [randomUUID(), connectionId, entityType, entityId, today, JSON.stringify(payload)]
+    )
+  await record("campaigns", "c-100", { name: "Lead Gen Riyadh", status: "ACTIVE" })
+  await record("campaigns", "c-200", { name: "Awareness Video", status: "ACTIVE" })
+  await record("insights", `c-100:${today}`, {
+    campaign_id: "c-100",
+    spend: "400",
+    impressions: "9000",
+    clicks: "300",
+    date_start: today,
+  })
+  // Inside the first campaign: one ad set with two ads.
+  await record("adsets", "s-1", { name: "Riyadh Managers", status: "ACTIVE", campaign_id: "c-100" })
+  await record("adset_insights", `s-1:${today}`, {
+    campaign_id: "c-100",
+    adset_id: "s-1",
+    spend: "400",
+    impressions: "9000",
+    clicks: "300",
+    date_start: today,
+  })
+  for (const [id, name, spend] of [
+    ["a-1", "Video A", "300"],
+    ["a-2", "Carousel B", "100"],
+  ]) {
+    await record("ads", id, { name, status: "ACTIVE", campaign_id: "c-100", adset_id: "s-1" })
+    await record("ad_insights", `${id}:${today}`, {
+      campaign_id: "c-100",
+      adset_id: "s-1",
+      ad_id: id,
+      spend,
+      impressions: "4500",
+      clicks: "150",
+      date_start: today,
+    })
+  }
+  await record("insights", `c-200:${today}`, {
+    campaign_id: "c-200",
+    spend: "250",
+    impressions: "20000",
+    clicks: "500",
+    date_start: today,
+  })
+}
+
+interface CampaignRow {
+  id: string
+  name: string
+  platform: string
+  inAdAccount: boolean
+  spend: number | null
+  leads: number
+  mql: number
+  sql: number
+  lost: number
+  impressions: number
+  ctr: number | null
+  costPerSql: number | null
+  deals: number
+  won: number
+  revenue: number
+  collected: number
+  costPerLead: number | null
+  roas: number | null
+  campaignKeys: string[]
+}
+
+describe("reading what arrives", () => {
+  it("names the source, the status and the date whatever way they were written", () => {
+    expect(classifySource({ clickIdType: "google" })).toBe("google_ads")
+    expect(classifySource({ utmSource: "Facebook", utmMedium: "cpc" })).toBe("meta_ads")
+    expect(classifySource({ utmSource: "snapchat" })).toBe("snapchat_ads")
+    expect(classifySource({ utmSource: "google", utmMedium: "organic" })).toBe("organic")
+    expect(classifySource({ utmSource: "instagram", utmMedium: "social" })).toBe("social")
+    expect(classifySource({ utmSource: "newsletter", utmMedium: "email" })).toBe("email")
+    expect(classifySource({ referrer: "www.google.com" })).toBe("organic")
+    expect(classifySource({ hasTracking: true })).toBe("direct")
+    expect(classifySource({})).toBe("unknown")
+
+    expect(leadStatusOf("Not Qualified")).toBe("unqualified")
+    expect(leadStatusOf("مؤهل")).toBe("sql")
+    expect(leadStatusOf("Marketing Qualified Lead")).toBe("mql")
+    expect(leadStatusOf("SQL")).toBe("sql")
+    expect(leadStatusOf("غير مؤهل")).toBe("unqualified")
+    expect(leadStatusOf("Attempted to Contact")).toBe("contacted")
+    expect(leadStatusOf("")).toBe("new")
+    expect(dealStageOf("Closed Won")).toBe("won")
+    expect(dealStageOf("Closed Lost")).toBe("lost")
+    expect(dealStageOf("Negotiation")).toBe("open")
+
+    expect(phoneKey("0551234567")).toBe("966551234567")
+    expect(phoneKey("+966 55 123 4567")).toBe("966551234567")
+    expect(dateOf("03/11/2026")?.toISOString().slice(0, 10)).toBe("2026-11-03")
+    expect(dateOf("2026-11-03")?.toISOString().slice(0, 10)).toBe("2026-11-03")
+    expect(dateOf("soon")).toBeNull()
+  })
+})
+
+describe("Madar Business", () => {
+  it("sets each campaign's spend against the leads, deals and money it brought", async () => {
+    const { token, actor } = await signIn("owner@b2b.test", "B2B Co")
+    await metaAccount(actor)
+
+    // Leads from a CRM sheet: two named after the campaign, one carrying the campaign's id,
+    // one from search, one with nothing.
+    const imported = await call<{ created: number; updated: number; invalid: number }>(
+      "POST",
+      "/v1/business/import",
+      token,
+      {
+        kind: "leads",
+        rows: [
+          {
+            externalId: "L1",
+            fullName: "سارة",
+            company: "شركة الأفق",
+            email: "sara@ofoq.test",
+            phone: "0551110001",
+            status: "Qualified",
+            utmSource: "facebook",
+            utmMedium: "cpc",
+            utmCampaign: "Lead Gen Riyadh",
+            utmContent: "Video A",
+            utmTerm: "Riyadh Managers",
+          },
+          {
+            externalId: "L2",
+            fullName: "فهد",
+            email: "fahad@x.test",
+            status: "Contacted",
+            utmSource: "instagram",
+            utmMedium: "paid_social",
+            utmCampaign: "lead-gen-riyadh",
+            utmContent: "a-2",
+          },
+          {
+            externalId: "L3",
+            fullName: "ريم",
+            phone: "0551110003",
+            clickId: "fb.1.2",
+            clickIdType: "meta",
+            utmCampaign: "c-100",
+          },
+          {
+            externalId: "L4",
+            fullName: "خالد",
+            email: "k@y.test",
+            utmSource: "google",
+            utmMedium: "organic",
+          },
+          { externalId: "L5", fullName: "منى", phone: "0551110005" },
+          { notes: "no person here" },
+        ],
+      }
+    )
+    expect(imported.body).toEqual({ created: 5, updated: 0, invalid: 1 })
+
+    // Deals: one won for سارة (by the lead's id), one open for ريم (by her phone), one that
+    // matches nobody.
+    const deals = await call<{ created: number; linked: number }>(
+      "POST",
+      "/v1/business/import",
+      token,
+      {
+        kind: "deals",
+        rows: [
+          {
+            externalId: "D1",
+            title: "اشتراك سنوي",
+            leadExternalId: "L1",
+            stage: "Closed Won",
+            amount: "12,000.00",
+          },
+          {
+            externalId: "D2",
+            title: "تجديد",
+            phone: "055 111 0003",
+            stage: "Proposal",
+            amount: "8000",
+          },
+          { externalId: "D3", title: "بلا مصدر", stage: "Closed Won", amount: "5000" },
+        ],
+      }
+    )
+    expect(deals.body).toMatchObject({ created: 3, linked: 2 })
+    const invoices = await call<{ created: number; linked: number }>(
+      "POST",
+      "/v1/business/import",
+      token,
+      {
+        kind: "invoices",
+        rows: [
+          {
+            number: "INV-1",
+            customer: "شركة الأفق",
+            dealExternalId: "D1",
+            amount: "12000",
+            status: "Paid",
+          },
+        ],
+      }
+    )
+    expect(invoices.body).toMatchObject({ created: 1, linked: 1 })
+
+    const report = await call<{ items: CampaignRow[]; totals: Record<string, number | null> }>(
+      "GET",
+      "/v1/business/campaigns",
+      token
+    )
+    expect(report.status).toBe(200)
+    const leadGen = report.body.items.find((row) => row.name === "Lead Gen Riyadh")
+    // Three leads reached it: by name, by the name's slug, and by the campaign's id.
+    expect(leadGen).toMatchObject({
+      platform: "meta_ads",
+      inAdAccount: true,
+      spend: 400,
+      leads: 3,
+      mql: 2,
+      sql: 2,
+      lost: 0,
+      impressions: 9000,
+      ctr: 0.0333,
+      deals: 2,
+      won: 1,
+      revenue: 12000,
+      collected: 12000,
+      roas: 30,
+    })
+    expect(leadGen?.costPerLead).toBeCloseTo(133.33, 2)
+    expect(leadGen?.campaignKeys.sort()).toEqual(["c-100", "lead-gen-riyadh"])
+    // Money spent, nobody came.
+    expect(report.body.items.find((row) => row.name === "Awareness Video")).toMatchObject({
+      spend: 250,
+      leads: 0,
+      costPerLead: null,
+    })
+    expect(report.body.items.find((row) => row.platform === "organic")).toMatchObject({
+      inAdAccount: false,
+      spend: null,
+      leads: 1,
+    })
+    expect(report.body.totals).toMatchObject({ spend: 650, leads: 5, won: 1, revenue: 12000 })
+    // The cost of a lead counts the ads' leads only: 650 over 3.
+    expect(report.body.totals.costPerLead).toBeCloseTo(216.67, 2)
+
+    const overview = await call<{
+      totals: { leads: number }
+      platforms: Array<{ platform: string; leads: number; spend: number | null }>
+      notes: Array<{ kind: string; name?: string }>
+      tracking: { unknown: number; adUnmatched: number }
+      trend: Array<{ leads: number; spend: number }>
+    }>("GET", "/v1/business/overview", token)
+    expect(overview.status).toBe(200)
+    expect(overview.body.platforms.find((row) => row.platform === "meta_ads")).toMatchObject({
+      leads: 3,
+      spend: 650,
+    })
+    expect(overview.body.notes.map((note) => note.kind)).toEqual(
+      expect.arrayContaining(["spend_without_leads", "best_return"])
+    )
+    expect(overview.body.notes.find((note) => note.kind === "spend_without_leads")?.name).toBe(
+      "Awareness Video"
+    )
+    expect(overview.body.tracking).toMatchObject({ unknown: 1, adUnmatched: 0 })
+    expect(overview.body.trend.reduce((sum, point) => sum + point.leads, 0)).toBe(5)
+    expect(overview.body.trend.reduce((sum, point) => sum + point.spend, 0)).toBe(650)
+
+    // Inside the campaign: its ad set, then that ad set's two ads. سارة named the ad set and
+    // the ad by name, فهد the ad by its id; ريم named neither.
+    const campaignId = encodeURIComponent(
+      report.body.items.find((row) => row.name === "Lead Gen Riyadh")!.id
+    )
+    const groups = await call<{ level: string; items: Array<CampaignRow & { id: string }> }>(
+      "GET",
+      `/v1/business/campaigns/breakdown?campaignId=${campaignId}`,
+      token
+    )
+    expect(groups.body.level).toBe("adGroup")
+    expect(groups.body.items.find((row) => row.name === "Riyadh Managers")).toMatchObject({
+      spend: 400,
+      leads: 1,
+      won: 1,
+      revenue: 12000,
+    })
+    expect(groups.body.items.find((row) => row.id === "untagged")).toMatchObject({
+      leads: 2,
+      spend: null,
+    })
+    const groupId = encodeURIComponent(
+      groups.body.items.find((row) => row.name === "Riyadh Managers")!.id
+    )
+    const ads = await call<{ level: string; items: Array<CampaignRow & { id: string }> }>(
+      "GET",
+      `/v1/business/campaigns/breakdown?campaignId=${campaignId}&adGroupId=${groupId}`,
+      token
+    )
+    expect(ads.body.level).toBe("ad")
+    expect(ads.body.items.find((row) => row.name === "Video A")).toMatchObject({
+      spend: 300,
+      leads: 1,
+      won: 1,
+    })
+    expect(ads.body.items.find((row) => row.name === "Carousel B")).toMatchObject({
+      spend: 100,
+      leads: 1,
+      won: 0,
+    })
+
+    // Period by period, for every channel and for one.
+    const months = await call<{
+      items: Array<{
+        period: string
+        spend: number
+        leads: number
+        impressions: number
+        won: number
+      }>
+      totals: { leads: number; spend: number; mql: number; costPerLead: number | null }
+      platforms: string[]
+    }>("GET", "/v1/business/timeline?granularity=month", token)
+    expect(months.status).toBe(200)
+    const thisMonth = months.body.items.find((item) => item.period === today.slice(0, 7))
+    expect(thisMonth).toMatchObject({ spend: 650, leads: 5, impressions: 29000, won: 1 })
+    expect(months.body.totals).toMatchObject({ leads: 5, spend: 650 })
+    expect(months.body.platforms).toEqual(
+      expect.arrayContaining(["meta_ads", "organic", "unknown"])
+    )
+    const metaDays = await call<{
+      items: Array<{ period: string; leads: number; spend: number }>
+      totals: { leads: number; costPerLead: number | null }
+    }>("GET", "/v1/business/timeline?granularity=day&platform=meta_ads", token)
+    expect(metaDays.body.items).toHaveLength(30)
+    expect(metaDays.body.items.at(-1)).toMatchObject({ period: today, leads: 3, spend: 650 })
+    expect(metaDays.body.totals.costPerLead).toBeCloseTo(216.67, 2)
+    const years = await call<{ items: Array<{ period: string }> }>(
+      "GET",
+      "/v1/business/timeline?granularity=year",
+      token
+    )
+    expect(years.body.items.at(-1)?.period).toBe(today.slice(0, 4))
+
+    // The same sheet again changes nothing but the rows it restates; the won deal made its
+    // lead a customer.
+    const again = await call<{ created: number; updated: number }>(
+      "POST",
+      "/v1/business/import",
+      token,
+      {
+        kind: "leads",
+        rows: [
+          { externalId: "L2", fullName: "فهد", email: "fahad@x.test", status: "Not Qualified" },
+        ],
+      }
+    )
+    expect(again.body).toMatchObject({ created: 0, updated: 1 })
+    const list = await call<{
+      items: Array<{
+        id: string
+        fullName: string
+        status: string
+        platform: string
+        wonAmount: number
+        utmCampaign: string | null
+      }>
+      pagination: { total: number }
+    }>("GET", "/v1/business/leads?platform=meta_ads&campaign=lead-gen-riyadh,c-100", token)
+    expect(list.body.pagination.total).toBe(3)
+    const byName = Object.fromEntries(list.body.items.map((lead) => [lead.fullName, lead]))
+    expect(byName["سارة"]).toMatchObject({ status: "converted", wonAmount: 12000 })
+    expect(byName["فهد"]).toMatchObject({ status: "unqualified", utmCampaign: "lead-gen-riyadh" })
+
+    const detail = await call<{
+      deals: Array<{ title: string }>
+      invoices: Array<{ number: string }>
+    }>("GET", `/v1/business/leads/${byName["سارة"].id}`, token)
+    expect(detail.body.deals.map((deal) => deal.title)).toEqual(["اشتراك سنوي"])
+    expect(detail.body.invoices.map((invoice) => invoice.number)).toEqual(["INV-1"])
+
+    const dealList = await call<{
+      items: Array<{ title: string; platform: string | null }>
+      stages: Record<string, { count: number; amount: number }>
+    }>("GET", "/v1/business/deals", token)
+    expect(dealList.body.stages.won).toEqual({ count: 2, amount: 17000 })
+    expect(dealList.body.items.find((deal) => deal.title === "بلا مصدر")?.platform).toBeNull()
+    const invoiceList = await call<{
+      items: Array<{ platform: string | null; campaign: string | null }>
+    }>("GET", "/v1/business/invoices?status=paid", token)
+    expect(invoiceList.body.items[0]).toMatchObject({
+      platform: "meta_ads",
+      campaign: "Lead Gen Riyadh",
+    })
+  })
+
+  it("takes a lead from the website form with the ad it came from", async () => {
+    const { token } = await signIn("owner@forms.test", "Forms Co")
+    const setup = await call<{ captureKey: string; counts: { leads: number } }>(
+      "GET",
+      "/v1/business/setup",
+      token
+    )
+    expect(setup.body.captureKey).toMatch(/^mbk_[0-9a-f]{24}$/)
+
+    const script = await fetch(`${baseUrl}/v1/public/business/capture.js`)
+    expect(script.headers.get("content-type")).toContain("javascript")
+    expect(await script.text()).toContain("MadarBusiness")
+
+    const sent = await call<{ ok: boolean; id: string }>(
+      "POST",
+      `/v1/public/business/leads/${setup.body.captureKey}`,
+      undefined,
+      {
+        "First Name": "Noura",
+        last_name: "Saleh",
+        Email: "noura@firm.test",
+        mobile: "0559990001",
+        utm_source: "snapchat",
+        utm_campaign: "Snap Demo",
+        sccid: "abc-123",
+        landing_page: "/pricing",
+        tracked: 1,
+        cart: { ignored: true },
+      }
+    )
+    expect(sent.status).toBe(201)
+    // The same person again, from another ad: no second lead, and the first ad keeps the credit.
+    const repeat = await call<{ id: string }>(
+      "POST",
+      `/v1/public/business/leads/${setup.body.captureKey}`,
+      undefined,
+      { email: "NOURA@firm.test", utm_source: "google", utm_medium: "cpc", company: "Firm" }
+    )
+    expect(repeat.status).toBe(200)
+    expect(repeat.body.id).toBe(sent.body.id)
+
+    const lead = await call<Record<string, string | null>>(
+      "GET",
+      `/v1/business/leads/${sent.body.id}`,
+      token
+    )
+    expect(lead.body).toMatchObject({
+      fullName: "Noura Saleh",
+      company: "Firm",
+      origin: "form",
+      platform: "snapchat_ads",
+      utmCampaign: "Snap Demo",
+      clickIdType: "snapchat",
+      landingPage: "/pricing",
+    })
+
+    expect(
+      (
+        await call("POST", `/v1/public/business/leads/mbk_${"0".repeat(24)}`, undefined, {
+          email: "a@b.test",
+        })
+      ).status
+    ).toBe(404)
+    expect(
+      (
+        await call("POST", `/v1/public/business/leads/${setup.body.captureKey}`, undefined, {
+          utm_source: "x",
+        })
+      ).status
+    ).toBe(400)
+  })
+
+  it("works a lead by hand, and loads and clears the sample data", async () => {
+    const { token } = await signIn("owner@manual.test", "Manual Co")
+    const created = await call<{ id: string; platform: string }>(
+      "POST",
+      "/v1/business/leads",
+      token,
+      {
+        fullName: "عميل يدوي",
+        phone: "0553330001",
+        utmSource: "tiktok",
+        utmCampaign: "Demo",
+      }
+    )
+    expect(created.status).toBe(201)
+    expect(created.body.platform).toBe("tiktok_ads")
+    const withDeal = await call<{ status: string; deals: Array<{ id: string; stage: string }> }>(
+      "POST",
+      "/v1/business/deals",
+      token,
+      { leadId: created.body.id, title: "عقد", amount: 9000 }
+    )
+    expect(withDeal.body.status).toBe("sql")
+    await call("PATCH", `/v1/business/deals/${withDeal.body.deals[0].id}`, token, { stage: "won" })
+    const won = await call<{
+      status: string
+      deals: Array<{ stage: string; closedAt: string | null }>
+    }>("GET", `/v1/business/leads/${created.body.id}`, token)
+    expect(won.body.status).toBe("converted")
+    expect(won.body.deals[0].closedAt).not.toBeNull()
+
+    const sample = await call<{ leads: number; deals: number }>(
+      "POST",
+      "/v1/business/sample",
+      token
+    )
+    expect(sample.body.leads).toBeGreaterThan(50)
+    const after = await call<{ hasSample: boolean; counts: { leads: number } }>(
+      "GET",
+      "/v1/business/setup",
+      token
+    )
+    expect(after.body).toMatchObject({ hasSample: true })
+    expect(after.body.counts.leads).toBe(sample.body.leads + 1)
+    const overview = await call<{ totals: { leads: number; won: number; revenue: number } }>(
+      "GET",
+      "/v1/business/overview?startDate=2020-01-01",
+      token
+    )
+    expect(overview.body.totals.won).toBeGreaterThan(3)
+    await call("DELETE", "/v1/business/sample", token)
+    const cleared = await call<{ hasSample: boolean; counts: { leads: number; deals: number } }>(
+      "GET",
+      "/v1/business/setup",
+      token
+    )
+    expect(cleared.body).toMatchObject({ hasSample: false, counts: { leads: 1, deals: 1 } })
+
+    expect((await call("DELETE", `/v1/business/leads/${created.body.id}`, token)).status).toBe(200)
+    const interest = await call<{ crmInterest: string[] }>(
+      "POST",
+      "/v1/business/crm-interest",
+      token,
+      {
+        crm: "zoho",
+        interested: true,
+      }
+    )
+    expect(interest.body.crmInterest).toEqual(["zoho"])
+  })
+
+  it("keeps the book of a company's own subscribers", async () => {
+    const { token } = await signIn("owner@subs.test", "Subs Co")
+    const lead = await call<{ id: string }>("POST", "/v1/business/leads", token, {
+      fullName: "هند",
+      email: "hind@client.test",
+      utmSource: "snapchat",
+      utmCampaign: "Snap Demo",
+    })
+    const plans = await call<{ items: Array<{ id: string; name: string; amount: number }> }>(
+      "POST",
+      "/v1/business/plans",
+      token,
+      { name: "الباقة الاحترافية", amount: 1200, interval: "month" }
+    )
+    expect(plans.body.items).toHaveLength(1)
+
+    // By hand: tied to the lead with the same email, so the ad that brought her shows.
+    const made = await call<{ id: string }>("POST", "/v1/business/subscriptions", token, {
+      customer: "شركة هند",
+      email: "HIND@client.test",
+      plan: "الباقة الاحترافية",
+      amount: 1200,
+      interval: "month",
+      renewsAt: new Date(Date.now() + 10 * 86400000).toISOString(),
+    })
+    expect(made.status).toBe(201)
+    // From a billing system's sheet: a yearly one, and one that already ended.
+    const imported = await call<{ created: number; invalid: number }>(
+      "POST",
+      "/v1/business/import",
+      token,
+      {
+        kind: "subscriptions",
+        rows: [
+          {
+            externalId: "S1",
+            customer: "مصنع الدرعية",
+            plan: "باقة الشركات",
+            amount: "12,000",
+            interval: "Annual",
+            status: "Active",
+            startedAt: "2026-03-01",
+          },
+          {
+            externalId: "S2",
+            customer: "عيادات الصفوة",
+            amount: "600",
+            interval: "monthly",
+            startedAt: "2026-01-10",
+            cancelledAt: "2026-06-10",
+            cancelReason: "السعر",
+          },
+          { plan: "no customer" },
+        ],
+      }
+    )
+    expect(imported.body).toMatchObject({ created: 2, invalid: 1 })
+
+    const book = await call<{
+      mrr: number
+      arr: number
+      active: number
+      total: number
+      average: number | null
+      sources: Array<{ platform: string; subscribers: number; mrr: number; churned: number }>
+      campaigns: Array<{ campaign: string; mrr: number }>
+      plans: Array<{ plan: string; subscribers: number }>
+      trend: Array<{ month: string; mrr: number }>
+      renewals: { count: number }
+    }>("GET", "/v1/business/subscriptions/overview", token)
+    expect(book.status).toBe(200)
+    // 1,200 a month + 12,000 a year (1,000 a month); the ended one counts for nothing now.
+    expect(book.body).toMatchObject({ mrr: 2200, arr: 26400, active: 2, total: 3, average: 1100 })
+    expect(book.body.sources.find((row) => row.platform === "snapchat_ads")).toMatchObject({
+      subscribers: 1,
+      mrr: 1200,
+    })
+    expect(book.body.sources.find((row) => row.platform === "unknown")).toMatchObject({
+      subscribers: 1,
+      churned: 1,
+    })
+    expect(book.body.campaigns[0]).toMatchObject({ campaign: "Snap Demo", mrr: 1200 })
+    expect(book.body.trend).toHaveLength(12)
+    expect(book.body.trend.at(-1)?.mrr).toBe(2200)
+    // The monthly one renews in ten days.
+    expect(book.body.renewals.count).toBeGreaterThanOrEqual(1)
+
+    const list = await call<{
+      items: Array<{
+        id: string
+        customer: string
+        status: string
+        platform: string | null
+        monthly: number
+        renewsAt: string | null
+      }>
+      pagination: { total: number }
+    }>("GET", "/v1/business/subscriptions?status=active", token)
+    expect(list.body.pagination.total).toBe(2)
+    const hind = list.body.items.find((row) => row.customer === "شركة هند")
+    expect(hind).toMatchObject({ platform: "snapchat_ads", monthly: 1200 })
+    expect(new Date(hind!.renewsAt!).getTime()).toBeGreaterThan(Date.now())
+    const yearly = list.body.items.find((row) => row.customer === "مصنع الدرعية")
+    expect(yearly?.monthly).toBe(1000)
+    // Its renewal rolled forward from March to a date still ahead.
+    expect(new Date(yearly!.renewsAt!).getTime()).toBeGreaterThan(Date.now() - 86400000)
+
+    // She cancels: out of the recurring revenue, with the reason kept.
+    await call("PATCH", `/v1/business/subscriptions/${made.body.id}`, token, {
+      status: "cancelled",
+      cancelReason: "لم تعد تحتاج الخدمة",
+    })
+    const after = await call<{
+      mrr: number
+      active: number
+      churned: { count: number; mrr: number }
+    }>("GET", "/v1/business/subscriptions/overview", token)
+    expect(after.body).toMatchObject({ mrr: 1000, active: 1, churned: { count: 1, mrr: 1200 } })
+    const cancelled = await call<{
+      items: Array<{ cancelReason: string | null; cancelledAt: string | null }>
+    }>("GET", "/v1/business/subscriptions?status=cancelled&search=هند", token)
+    expect(cancelled.body.items[0]).toMatchObject({ cancelReason: "لم تعد تحتاج الخدمة" })
+    expect(cancelled.body.items[0].cancelledAt).not.toBeNull()
+
+    expect((await call("DELETE", `/v1/business/subscriptions/${made.body.id}`, token)).status).toBe(
+      200
+    )
+    expect(
+      (await call("DELETE", `/v1/business/plans/${plans.body.items[0].id}`, token)).status
+    ).toBe(200)
+    expect(lead.status).toBe(201)
+
+    // The sample data fills this book too, and clearing it empties it again.
+    await call("POST", "/v1/business/sample", token)
+    const sample = await call<{ active: number; mrr: number; trend: Array<{ active: number }> }>(
+      "GET",
+      "/v1/business/subscriptions/overview",
+      token
+    )
+    expect(sample.body.active).toBeGreaterThan(15)
+    expect(sample.body.trend[4].active).toBeGreaterThan(0)
+    await call("DELETE", "/v1/business/sample", token)
+    const emptied = await call<{ total: number }>(
+      "GET",
+      "/v1/business/subscriptions/overview",
+      token
+    )
+    expect(emptied.body.total).toBe(2)
+  })
+
+  it("shows the invoices issued in Madar's invoicing, with the campaign that brought them", async () => {
+    const { token, actor } = await signIn("owner@mirror.test", "Mirror Co")
+    const org = actor.organizationId
+    const lead = await call<{ id: string }>("POST", "/v1/business/leads", token, {
+      fullName: "شركة النور",
+      email: "buyer@alnoor.test",
+      utmSource: "snapchat",
+      utmCampaign: "Winter",
+    })
+    type Listed = {
+      items: Array<{
+        number: string
+        amount: number
+        status: string
+        salesInvoiceId: string | null
+        leadId: string | null
+        platform: string | null
+        campaign: string | null
+        customer: string | null
+      }>
+    }
+    const list = () => call<Listed>("GET", "/v1/business/invoices", token)
+    const insert = (id: string, fields: Record<string, unknown>) => {
+      const row: Record<string, unknown> = {
+        id,
+        organization_id: org,
+        issue_date: "2026-12-01",
+        public_token: `token-${id}`,
+        ...fields,
+      }
+      const names = Object.keys(row)
+      return database.query(
+        `insert into sales_invoices (${names.join(", ")})
+         values (${names.map((_, index) => `$${index + 1}`).join(", ")})`,
+        names.map((name) => row[name])
+      )
+    }
+    const invoiceId = "11111111-1111-4111-8111-111111111111"
+    const noteId = "22222222-2222-4222-8222-222222222222"
+    const draftId = "33333333-3333-4333-8333-333333333333"
+    await insert(invoiceId, {
+      number: "INV-0001",
+      status: "issued",
+      customer: JSON.stringify({ name: "شركة النور", email: "Buyer@alnoor.test" }),
+      total_amount: 1150,
+      amount_due: 1150,
+      due_date: "2099-01-01",
+      issued_at: "2026-12-01T09:00:00Z",
+    })
+    // A draft has no number yet and is nobody's invoice.
+    await insert(draftId, { status: "draft", total_amount: 500, amount_due: 500 })
+
+    const first = await list()
+    expect(first.body.items).toHaveLength(1)
+    expect(first.body.items[0]).toMatchObject({
+      number: "INV-0001",
+      amount: 1150,
+      status: "sent",
+      salesInvoiceId: invoiceId,
+      leadId: lead.body.id,
+      platform: "snapchat_ads",
+      campaign: "Winter",
+      customer: "شركة النور",
+    })
+    // Reading again adds nothing.
+    expect((await list()).body.items).toHaveLength(1)
+
+    // A credit note takes 150 off; paying the rest settles it.
+    await insert(noteId, {
+      number: "CN-0001",
+      status: "issued",
+      document_type: "credit_note",
+      original_invoice_id: invoiceId,
+      total_amount: 150,
+    })
+    await database.query(
+      `insert into sales_invoice_payments (id, organization_id, invoice_id, amount, paid_on)
+       values ($1, $2, $3, 1000, '2026-12-05')`,
+      ["44444444-4444-4444-8444-444444444444", org, invoiceId]
+    )
+    const paid = await list()
+    expect(paid.body.items).toHaveLength(1)
+    expect(paid.body.items[0]).toMatchObject({ amount: 1000, status: "paid" })
+    const report = await call<{ totals: { collected: number } }>(
+      "GET",
+      "/v1/business/campaigns",
+      token
+    )
+    expect(report.body.totals.collected).toBe(1000)
+
+    // Removed in the invoicing app: gone from the book.
+    await database.query(`update sales_invoices set deleted_at = now() where id = $1`, [invoiceId])
+    expect((await list()).body.items).toHaveLength(0)
+  })
+
+  it("sets each salesperson's leads against what they followed up and closed", async () => {
+    const { token } = await signIn("owner@team.test", "Team Co")
+    const fiveDaysAgo = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString()
+    const leads = await call("POST", "/v1/business/import", token, {
+      kind: "leads",
+      rows: [
+        {
+          externalId: "T1",
+          fullName: "أ",
+          phone: "0552220001",
+          status: "Converted",
+          owner: "سارة",
+        },
+        {
+          externalId: "T2",
+          fullName: "ب",
+          phone: "0552220002",
+          status: "Contacted",
+          owner: " سارة ",
+          // The file says when she first called: three hours after the lead arrived.
+          createdAt: fiveDaysAgo,
+          contactedAt: new Date(new Date(fiveDaysAgo).getTime() + 3 * 60 * 60 * 1000).toISOString(),
+        },
+        {
+          externalId: "T3",
+          fullName: "ج",
+          phone: "0552220003",
+          status: "New",
+          owner: "خالد",
+          createdAt: fiveDaysAgo,
+        },
+        { externalId: "T4", fullName: "د", phone: "0552220004", status: "New", owner: "خالد" },
+        { externalId: "T5", fullName: "هـ", phone: "0552220005", status: "New" },
+      ],
+    })
+    expect(leads.status).toBe(200)
+    await call("POST", "/v1/business/import", token, {
+      kind: "deals",
+      rows: [
+        // No name on the deal: it is its lead's salesperson's.
+        {
+          externalId: "TD1",
+          title: "عقد",
+          leadExternalId: "T1",
+          stage: "Closed Won",
+          amount: "10000",
+        },
+        {
+          externalId: "TD2",
+          title: "عرض",
+          leadExternalId: "T4",
+          stage: "Closed Lost",
+          amount: "4000",
+          owner: "خالد",
+          lostReason: "السعر",
+        },
+      ],
+    })
+
+    type Member = {
+      key: string
+      name: string | null
+      leads: number
+      untouched: number
+      waiting: number
+      worked: number
+      converted: number
+      won: number
+      lost: number
+      revenue: number
+      winRate: number | null
+      conversionRate: number | null
+      responseHours: number | null
+      responseLeads: number
+    }
+    const report = await call<{
+      totals: Member
+      members: Member[]
+      unassigned: Member | null
+      lostReasons: Array<{ reason: string | null; count: number }>
+      notes: Array<{ kind: string }>
+    }>("GET", "/v1/business/team", token)
+    expect(report.status).toBe(200)
+    expect(report.body.totals).toMatchObject({ leads: 5, won: 1, lost: 1, revenue: 10000 })
+    // The best closer first; the two spellings of the same name are one person.
+    expect(report.body.members.map((member) => member.name)).toEqual(["سارة", "خالد"])
+    expect(report.body.members[0]).toMatchObject({
+      leads: 2,
+      worked: 2,
+      converted: 1,
+      won: 1,
+      revenue: 10000,
+      winRate: 1,
+      conversionRate: 0.5,
+      // Known for one of her two leads; the other came in already "converted", with no time.
+      responseHours: 3,
+      responseLeads: 1,
+    })
+    const khalid = report.body.members[1]
+    expect(khalid).toMatchObject({ responseHours: null, responseLeads: 0 })
+    expect(khalid).toMatchObject({ leads: 2, lost: 1, winRate: 0 })
+    // Only the lead that has sat untouched for days is "waiting".
+    expect(khalid.waiting).toBeLessThanOrEqual(1)
+    expect(report.body.unassigned).toMatchObject({ leads: 1, untouched: 1 })
+    expect(report.body.lostReasons).toEqual([{ reason: "السعر", count: 1 }])
+    expect(report.body.notes.map((note) => note.kind)).toContain("unassigned")
+
+    const detail = await call<{
+      member: Member
+      team: Member
+      sources: Array<{ leads: number }>
+      weeks: Array<{ leads: number; won: number }>
+    }>("GET", `/v1/business/team/member?name=${encodeURIComponent("سارة")}`, token)
+    expect(detail.status).toBe(200)
+    expect(detail.body.member).toMatchObject({ name: "سارة", leads: 2, won: 1 })
+    expect(detail.body.team.leads).toBe(5)
+    expect(detail.body.weeks.reduce((sum, week) => sum + week.leads, 0)).toBe(2)
+    expect(detail.body.weeks.reduce((sum, week) => sum + week.won, 0)).toBe(1)
+
+    const names = await call<{ items: string[] }>("GET", "/v1/business/team/names", token)
+    expect([...names.body.items].sort()).toEqual(["خالد", "سارة"].sort())
+
+    // Assigning the lead nobody had: it moves to that person's list.
+    const nobody = await call<{ items: Array<{ id: string }>; pagination: { total: number } }>(
+      "GET",
+      "/v1/business/leads?owner=",
+      token
+    )
+    expect(nobody.body.pagination.total).toBe(1)
+    const assigned = await call<{ owner: string | null }>(
+      "PATCH",
+      `/v1/business/leads/${nobody.body.items[0].id}`,
+      token,
+      { owner: "خالد" }
+    )
+    expect(assigned.body.owner).toBe("خالد")
+    const his = await call<{ pagination: { total: number } }>(
+      "GET",
+      `/v1/business/leads?owner=${encodeURIComponent("خالد")}`,
+      token
+    )
+    expect(his.body.pagination.total).toBe(3)
+    const after = await call<{ unassigned: Member | null }>("GET", "/v1/business/team", token)
+    expect(after.body.unassigned).toBeNull()
+
+    // From now on: the moment a new lead's status changes is its first contact, kept for good.
+    const leadId = nobody.body.items[0].id
+    await call("PATCH", `/v1/business/leads/${leadId}`, token, { status: "contacted" })
+    const stamped = await database.query<{ first_contact_at: Date | null }>(
+      `select first_contact_at from biz_leads where id = $1`,
+      [leadId]
+    )
+    const firstContact = stamped.rows[0].first_contact_at
+    expect(firstContact).not.toBeNull()
+    await call("PATCH", `/v1/business/leads/${leadId}`, token, { status: "mql" })
+    const again = await database.query<{ first_contact_at: Date | null }>(
+      `select first_contact_at from biz_leads where id = $1`,
+      [leadId]
+    )
+    expect(new Date(again.rows[0].first_contact_at!).getTime()).toBe(
+      new Date(firstContact!).getTime()
+    )
+    const timed = await call<{ members: Member[] }>("GET", "/v1/business/team", token)
+    expect(timed.body.members.find((member) => member.name === "خالد")).toMatchObject({
+      responseLeads: 1,
+    })
+
+    // A deal made by hand starts with its lead's salesperson; the overview carries the short list.
+    await call("POST", "/v1/business/deals", token, {
+      leadId: nobody.body.items[0].id,
+      title: "جديدة",
+      amount: 2500,
+    })
+    const overview = await call<{
+      team: { members: Array<{ name: string; won: number; leads: number }> }
+    }>("GET", "/v1/business/overview", token)
+    expect(overview.body.team.members[0]).toMatchObject({ name: "سارة", won: 1, leads: 2 })
+    const khalidNow = await call<{ member: { open: number; pipeline: number } }>(
+      "GET",
+      `/v1/business/team/member?name=${encodeURIComponent("خالد")}`,
+      token
+    )
+    expect(khalidNow.body.member).toMatchObject({ open: 1, pipeline: 2500 })
+  })
+
+  it("is for organizations with the Ad Campaigns app, and keeps each one's leads apart", async () => {
+    const without = await signIn("owner@none.test", "No Ads Co", false)
+    expect((await call("GET", "/v1/business/overview", without.token)).status).toBe(403)
+
+    const one = await signIn("owner@one.test", "One Co")
+    const two = await signIn("owner@two.test", "Two Co")
+    const lead = await call<{ id: string }>("POST", "/v1/business/leads", one.token, {
+      fullName: "خاص",
+      email: "p@one.test",
+    })
+    expect((await call("GET", `/v1/business/leads/${lead.body.id}`, two.token)).status).toBe(404)
+    const others = await call<{ pagination: { total: number } }>(
+      "GET",
+      "/v1/business/leads",
+      two.token
+    )
+    expect(others.body.pagination.total).toBe(0)
+    expect((await call("GET", "/v1/business/overview")).status).toBe(401)
+
+    // A Madar Business organization has quotations, invoices and accounting with it; any other
+    // organization with only the ad campaigns app does not.
+    expect((await call("GET", "/v1/invoicing/quotations", one.token)).status).toBe(403)
+    expect((await call("GET", "/v1/accounting/accounts", one.token)).status).toBe(403)
+    await database.query(`update organizations set settings = $2::jsonb where id = $1`, [
+      one.actor.organizationId,
+      JSON.stringify({ advertisingEnabled: true, edition: "business" }),
+    ])
+    expect((await call("GET", "/v1/invoicing/quotations", one.token)).status).not.toBe(403)
+    expect((await call("GET", "/v1/accounting/accounts", one.token)).status).not.toBe(403)
+    // The edition alone, without the subscription it runs on, opens nothing.
+    await database.query(`update organizations set settings = $2::jsonb where id = $1`, [
+      one.actor.organizationId,
+      JSON.stringify({ edition: "business" }),
+    ])
+    expect((await call("GET", "/v1/invoicing/quotations", one.token)).status).toBe(403)
+  })
+})

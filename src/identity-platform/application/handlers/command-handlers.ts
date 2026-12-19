@@ -289,6 +289,8 @@ export class IdentityCommandHandlers {
       id: organizationId,
       ownerUserId: userId,
       name: command.organizationName,
+      // Madar Business's sign-up: the app opens in that edition (its own menu and look).
+      ...(command.product === "business" ? { settings: { edition: "business" } } : {}),
       now: timestamp,
     })
     const workspace = WorkspaceEntity.create({

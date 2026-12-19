@@ -47,6 +47,7 @@ import { CrmProspectFinder } from "../../crm/prospects"
 import { handleAccountingRoute } from "./accounting-routes"
 import { handleBookingRoute, handlePublicBookingRoute } from "./booking-routes"
 import { handleLoyaltyRoute, handlePublicLoyaltyRoute } from "./loyalty-routes"
+import { handleBusinessRoute, handlePublicBusinessRoute } from "./business-routes"
 import { handleMenuRoute, handlePublicMenuRoute } from "./menu-routes"
 import { handleHomeTargetRoute } from "./home-target-routes"
 import { handleLaundryRoute } from "./laundry-routes"
@@ -75,6 +76,9 @@ import { BookingService } from "../../booking/service"
 import { LoyaltyCampaigns, registerLoyaltyCampaigns } from "../../loyalty/campaigns"
 import { LoyaltyPush, registerLoyaltyPush } from "../../loyalty/push"
 import { MenuPush, registerMenuPush } from "../../menu/push"
+import { BusinessSearchService } from "../../business/search"
+import { BusinessService } from "../../business/service"
+import { BusinessSubscriptionsService } from "../../business/subscriptions"
 import { MenuService } from "../../menu/service"
 import { LoyaltyService } from "../../loyalty/service"
 import { LoyaltyWallet, walletConfigFromEnv } from "../../loyalty/wallet"
@@ -1555,6 +1559,20 @@ export function createIdentityApiServer(
         decryptSecret
       )
     : null
+  // Madar Business: the subscriptions a company sells to its own customers.
+  const businessSubscriptionsService = container.infrastructure.database
+    ? new BusinessSubscriptionsService(container.infrastructure.database)
+    : null
+  // Madar Business: a company's own Search Console, read with its Google sign-in.
+  const businessSearchService =
+    container.infrastructure.database && seoService
+      ? new BusinessSearchService(
+          container.infrastructure.database,
+          seoService,
+          encryptSecret,
+          decryptSecret
+        )
+      : null
   const blogService = container.infrastructure.database
     ? new BlogService(container.infrastructure.database)
     : null
@@ -1653,6 +1671,15 @@ export function createIdentityApiServer(
   const channelsAggregationService = container.infrastructure.database
     ? new ChannelsAggregationService(container.infrastructure.database)
     : null
+  // Madar Business: a company's leads, deals and invoices against its ad spend.
+  const businessService = container.infrastructure.database
+    ? new BusinessService(
+        container.infrastructure.database,
+        campaignsPerformanceAggregationService,
+        channelsAggregationService
+      )
+    : null
+  if (businessService) businessService.subscriptions = businessSubscriptionsService
   const storesAggregationService = container.infrastructure.database
     ? new StoresAggregationService(container.infrastructure.database)
     : null
@@ -2148,6 +2175,9 @@ export function createIdentityApiServer(
 
     try {
       if (method === "OPTIONS" && url.pathname === "/v1/tracking/capture") {
+        return send(204, null, PUBLIC_CAPTURE_CORS_HEADERS)
+      }
+      if (method === "OPTIONS" && url.pathname.startsWith("/v1/public/business/")) {
         return send(204, null, PUBLIC_CAPTURE_CORS_HEADERS)
       }
 
@@ -2970,6 +3000,39 @@ export function createIdentityApiServer(
             send(status, body)
             return true
           },
+          limit: async (bucket, max, windowMs) => {
+            const decision = await container.infrastructure.rateLimiter?.check(
+              `${bucket}:${context.ipAddress}`,
+              max,
+              windowMs
+            )
+            return !decision || decision.allowed
+          },
+        })
+        if (handled) return
+      }
+
+      // Public: Madar Business's website script, and the address a company's form sends a
+      // lead to.
+      if (url.pathname.startsWith("/v1/public/business/")) {
+        const handled = await handlePublicBusinessRoute({
+          method,
+          url,
+          service: businessService,
+          search: businessSearchService,
+          redirect: (location) => {
+            response.writeHead(302, { location, "cache-control": "no-store" })
+            response.end()
+          },
+          send,
+          sendScript: (body, headers) => {
+            response.writeHead(200, {
+              "content-type": "application/javascript; charset=utf-8",
+              ...headers,
+            })
+            response.end(body)
+          },
+          readJsonBody: () => readJsonBody(request),
           limit: async (bucket, max, windowMs) => {
             const decision = await container.infrastructure.rateLimiter?.check(
               `${bucket}:${context.ipAddress}`,
@@ -3928,6 +3991,23 @@ export function createIdentityApiServer(
                 })
               }
             : null,
+          send,
+          readJsonBody: () => readJsonBody(request),
+        })
+      ) {
+        return
+      }
+
+      // Madar Business (business/): leads, deals and invoices against the ad spend.
+      if (
+        await handleBusinessRoute({
+          method,
+          url,
+          actor,
+          service: businessService,
+          search: businessSearchService,
+          subscriptions: businessSubscriptionsService,
+          publicOrigin: publicRequestOrigin(request),
           send,
           readJsonBody: () => readJsonBody(request),
         })

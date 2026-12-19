@@ -1,0 +1,101 @@
+"use client"
+
+import { type ReactNode, useEffect, useState } from "react"
+import Image from "next/image"
+import Link from "next/link"
+import { BadgeCheck, LineChart, Target, Users } from "lucide-react"
+import { toast } from "sonner"
+
+import { ASSETS } from "@/constants/assets"
+import { ROUTES } from "@/constants/routes"
+
+import { AppButton } from "@/components/app"
+
+import { getActiveApplications, isTrialAvailable } from "@/features/applications"
+import { useWorkspace } from "@/features/workspace"
+
+import { useBusinessShell } from "../hooks/use-business-shell"
+
+// Wraps every Madar Business page: turns its menu and look on for this device, and -- for an
+// organization that has not started the Ad Campaigns app it runs on -- shows the way in.
+export function BusinessArea({ children }: { children: ReactNode }) {
+  const { currentOrganization, startApplicationTrial } = useWorkspace()
+  const { active, enter } = useBusinessShell()
+  const [starting, setStarting] = useState(false)
+
+  useEffect(() => {
+    if (!active) enter()
+  }, [active, enter])
+
+  if (!currentOrganization) return null
+  const settings = currentOrganization.settings
+  const ready = getActiveApplications(settings).includes("advertising")
+  if (ready) {
+    return (
+      <div dir="rtl" className="biz-area mx-auto w-full max-w-[1440px] space-y-5 pb-8">
+        {children}
+      </div>
+    )
+  }
+
+  const canTry = isTrialAvailable("advertising", settings)
+  async function start() {
+    if (!currentOrganization) return
+    setStarting(true)
+    try {
+      await startApplicationTrial(currentOrganization.id, "advertising")
+      toast.success("بدأت تجربتك المجانية")
+    } catch {
+      toast.error("تعذّر بدء التجربة. حاول مرة أخرى.")
+    } finally {
+      setStarting(false)
+    }
+  }
+
+  return (
+    <div
+      dir="rtl"
+      className="biz-area mx-auto flex w-full max-w-4xl flex-col items-center py-10 text-center"
+    >
+      <Image
+        src={ASSETS.businessLogo}
+        alt="مدار للأعمال MADAR BUSINESS"
+        width={778}
+        height={372}
+        className="h-24 w-auto"
+      />
+      <h1 className="mt-6 text-3xl font-extrabold tracking-tight text-foreground md:text-4xl">
+        اعرف أي إعلان جاب لك صفقات فعلًا
+      </h1>
+      <p className="mt-3 max-w-2xl text-base leading-8 text-muted-foreground">
+        مدار للأعمال يربط إنفاقك على جوجل وميتا وسناب شات وتيك توك بالعملاء المحتملين والصفقات
+        والفواتير في نظام إدارة عملائك، فترى تكلفة كل عميل وكل صفقة والعائد الحقيقي لكل حملة.
+      </p>
+      <div className="mt-7 flex flex-wrap justify-center gap-3">
+        {canTry ? (
+          <AppButton size="lg" onClick={start} loading={starting}>
+            ابدأ التجربة المجانية
+          </AppButton>
+        ) : (
+          <AppButton size="lg" asChild>
+            <Link href={ROUTES.marketplaceDetails("advertising")}>فعّل الاشتراك</Link>
+          </AppButton>
+        )}
+      </div>
+      <div className="mt-10 grid w-full gap-3 text-start sm:grid-cols-2 lg:grid-cols-4">
+        {[
+          { icon: Target, title: "إنفاقك في مكان واحد", text: "كل منصات الإعلان في لوحة واحدة." },
+          { icon: Users, title: "كل عميل ومصدره", text: "الحملة والإعلان اللذان جاءا به." },
+          { icon: BadgeCheck, title: "من النقرة إلى الفاتورة", text: "صفقات وإيراد كل حملة." },
+          { icon: LineChart, title: "قرارات بالأرقام", text: "أوقف ما يخسر وزد ما يربح." },
+        ].map((point) => (
+          <div key={point.title} className="rounded-2xl border border-border/70 bg-card p-4">
+            <point.icon className="size-5 text-primary" />
+            <p className="mt-3 text-sm font-bold text-foreground">{point.title}</p>
+            <p className="mt-1 text-xs leading-5 text-muted-foreground">{point.text}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}

@@ -61,6 +61,8 @@ const RULES: AccessRule[] = [
   { prefix: "/v1/stores", applications: ["ecommerce"] },
   { prefix: "/v1/tracking/live-", applications: ["ecommerce"] },
   { prefix: "/v1/campaigns", applications: ["advertising"] },
+  // Madar Business reads the same ad accounts: it comes with the Ad Campaigns app.
+  { prefix: "/v1/business/", applications: ["advertising"] },
   { prefix: "/v1/campaign-links", applications: ["advertising"] },
   { prefix: "/v1/channels/", applications: ["advertising", "ecommerce"] },
   { prefix: "/v1/integrations/", applications: ["advertising", "ecommerce"] },
@@ -109,6 +111,17 @@ export class ApplicationAccessService {
     )
     const settings = result.rows[0]?.settings ?? {}
     if (applications.some((application) => isOn(settings, application))) return
+    // Madar Business (an organization that signed up to that edition) comes with quotations,
+    // invoices and accounting: they run on the same subscription as its ad campaigns.
+    if (
+      settings.edition === "business" &&
+      isOn(settings, "advertising") &&
+      applications.some(
+        (application) => application === "invoicing" || application === "accounting"
+      )
+    ) {
+      return
+    }
     if (
       applications.includes("invoicing") &&
       (await loadOrganizationEntitlements(this.db, organizationId)).invoicing
