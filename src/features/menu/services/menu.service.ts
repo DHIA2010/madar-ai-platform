@@ -5,6 +5,7 @@ import type {
   MenuLive,
   MenuOrder,
   MenuOverview,
+  MenuRatings,
   MenuSection,
   MenuSectionInput,
   MenuSettings,
@@ -122,6 +123,17 @@ export const menuService = {
     client.post<{ paymentMethodCode: string }, MenuOrder>(path("orders", id, "invoice"), {
       paymentMethodCode,
     }),
+  // The order's last step: paid. With the cashier, the method makes the tax invoice.
+  pay: (id: string, paymentMethodCode: string | null) =>
+    client.post<{ paymentMethodCode: string | null }, MenuOrder>(path("orders", id, "pay"), {
+      paymentMethodCode,
+    }),
+  alerts: () =>
+    client.get<{
+      orders: Array<{ id: string; number: number; place: string | null; total: number }>
+      calls: Array<{ id: string; tableName: string; kind: "waiter" | "bill" }>
+    }>(path("alerts")),
+  ratings: () => client.get<MenuRatings>(path("ratings")),
   paymentMethods: async () =>
     (
       await client.get<{ items: Array<{ code: string; name: string; kind: string }> }>(

@@ -115,6 +115,8 @@ export interface NativeCustomerView {
   phone: string | null
   notes: string | null
   region: string | null
+  // Which app added this customer by itself ('menu'); null when the staff did.
+  source: string | null
   createdAt: string
   updatedAt: string
   // Real unified running balance -- see migration 066_customer_unified_account.sql. Positive
@@ -189,6 +191,7 @@ interface CustomerRow {
   phone: string | null
   notes: string | null
   region: string | null
+  source?: string | null
   created_at: Date | string
   updated_at: Date | string
   account_balance: string | number
@@ -237,6 +240,7 @@ function mapRow(row: CustomerRow): NativeCustomerView {
     phone: row.phone,
     notes: row.notes,
     region: row.region,
+    source: row.source ?? null,
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),
     accountBalance: Number(row.account_balance) || 0,
@@ -276,7 +280,7 @@ const CUSTOMER_SELECT = `
   SELECT c.id, c.workspace_id, c.name, c.email, c.phone, c.notes, c.region, c.created_at,
          c.updated_at, c.account_balance, c.is_business_customer, c.vat_number,
          c.commercial_registration, c.building_number, c.secondary_number, c.street, c.city,
-         c.district, c.postal_code, c.country_code,
+         c.district, c.postal_code, c.country_code, c.source,
          count(i.id) AS total_orders,
          coalesce(sum(i.total_amount), 0) AS total_revenue,
          max(i.created_at) AS last_purchase_at
@@ -288,7 +292,7 @@ const CUSTOMER_GROUP_BY = `
   GROUP BY c.id, c.workspace_id, c.name, c.email, c.phone, c.notes, c.region, c.created_at,
            c.updated_at, c.account_balance, c.is_business_customer, c.vat_number,
            c.commercial_registration, c.building_number, c.secondary_number, c.street, c.city,
-           c.district, c.postal_code, c.country_code
+           c.district, c.postal_code, c.country_code, c.source
 `
 
 // Real totalOrders/totalRevenue/lastPurchaseAt (see NativeCustomerView's own comment on where
@@ -318,6 +322,7 @@ export function toNormalizedCustomer(customer: NativeCustomerView): CustomerSumm
     }),
     accountBalance: customer.accountBalance,
     region: customer.region,
+    source: customer.source,
     isBusinessCustomer: customer.isBusinessCustomer,
     vatNumber: customer.vatNumber,
     commercialRegistration: customer.commercialRegistration,

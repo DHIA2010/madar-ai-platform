@@ -129,6 +129,7 @@
       "menu": "المنيو الإلكتروني",
       "menuOverview": "نظرة عامة",
       "menuOrders": "الطلبات",
+      "menuRatings": "التقييمات",
       "menuItems": "المنيو",
       "menuTables": "الطاولات و QR",
       "menuDesign": "المظهر",
@@ -2743,7 +2744,8 @@
       "salla": "سلة",
       "shopify": "Shopify",
       "zid": "زد",
-      "madar": "مدار"
+      "madar": "مدار",
+      "fromMenu": "المنيو الإلكتروني"
     },
     "summary": {
       "totalTitle": "إجمالي العملاء",

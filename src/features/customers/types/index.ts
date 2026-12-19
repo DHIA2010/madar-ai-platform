@@ -30,6 +30,8 @@ export interface CustomerRecord {
   accountBalance: number | null
   // Real region/city entered at creation -- same "Madar"-only scope as accountBalance.
   region: string | null
+  // Which Madar app added this customer by itself ("menu"); absent when the staff did.
+  source?: string | null
   // B2B identity + Saudi National Address -- same "Madar"-only scope as accountBalance/region:
   // isBusinessCustomer is always false and every other field always null for a synced storefront
   // customer.

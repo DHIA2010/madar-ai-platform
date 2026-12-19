@@ -675,6 +675,80 @@ describe("electronic menu: with the cashier", () => {
     expect(twice.body.invoiceId).toBe(invoiced.body.invoiceId)
   })
 
+  it("closes an order by its payment, which makes the invoice", async () => {
+    const { token } = await signIn("owner@menu.test", "قهوة الحي")
+    const { item } = await openMenu(token)
+    const sent = await call("POST", "/v1/public/menu/pages/qahwa/orders", undefined, {
+      type: "pickup",
+      tableCode: null,
+      customerName: "سارة",
+      customerPhone: "0500000001",
+      items: tableOrder("x", item.id).items,
+    })
+    expect(sent.status).toBe(201)
+
+    // The staff's other pages hear about it.
+    const waiting = await call("GET", "/v1/menu/alerts", token)
+    expect(waiting.body.orders).toHaveLength(1)
+    expect(waiting.body.orders[0]).toMatchObject({ number: 1, place: "سارة" })
+    const id = waiting.body.orders[0].id
+
+    // The customer is in the business's customers, marked as coming from the menu.
+    const saved = await database.query<{ id: string; name: string; source: string }>(
+      `select id, name, source from customers where phone = '0500000001'`
+    )
+    expect(saved.rows).toHaveLength(1)
+    expect(saved.rows[0]).toMatchObject({ name: "سارة", source: "menu" })
+    const listed = await call("GET", "/v1/customers", token)
+    expect(JSON.stringify(listed.body)).toContain('"source":"menu"')
+
+    await call("POST", `/v1/menu/orders/${id}/status`, token, { status: "preparing" })
+    expect((await call("GET", "/v1/menu/alerts", token)).body.orders).toHaveLength(0)
+    await call("POST", `/v1/menu/orders/${id}/status`, token, { status: "ready" })
+
+    // With the cashier, a payment needs its method.
+    const bare = await call("POST", `/v1/menu/orders/${id}/pay`, token, {})
+    expect(bare.body.code).toBe("MENU_PAYMENT_METHOD_REQUIRED")
+    const paid = await call("POST", `/v1/menu/orders/${id}/pay`, token, {
+      paymentMethodCode: "cash",
+    })
+    expect(paid.status).toBe(200)
+    expect(paid.body.status).toBe("completed")
+    expect(paid.body.invoiceNumber).toBeTruthy()
+    const invoice = await database.query<{ customer_id: string }>(
+      `select customer_id from pos_invoices where id = $1`,
+      [paid.body.invoiceId]
+    )
+    expect(invoice.rows[0].customer_id).toBe(saved.rows[0].id)
+
+    // A second order with the same mobile is the same customer.
+    await call("POST", "/v1/public/menu/pages/qahwa/orders", undefined, {
+      type: "pickup",
+      tableCode: null,
+      customerName: "سارة أحمد",
+      customerPhone: "0500000001",
+      items: tableOrder("x", item.id).items,
+    })
+    const still = await database.query(`select id from customers where phone = '0500000001'`)
+    expect(still.rows).toHaveLength(1)
+
+    // Each rating with its order.
+    await call("POST", `/v1/public/menu/orders/${sent.body.token}/rating`, undefined, {
+      rating: 4,
+      feedback: "قهوة ممتازة",
+    })
+    const ratings = await call("GET", "/v1/menu/ratings", token)
+    expect(ratings.body).toMatchObject({ count: 1, average: 4, stars: [0, 0, 0, 1, 0] })
+    expect(ratings.body.items[0]).toMatchObject({
+      number: 1,
+      customerName: "سارة",
+      customerPhone: "0500000001",
+      rating: 4,
+      feedback: "قهوة ممتازة",
+    })
+    expect(ratings.body.items[0].ratedAt).not.toBeNull()
+  })
+
   it("invoices an item with no product as a plain line", async () => {
     const { token } = await signIn("owner@menu.test", "قهوة الحي")
     const { table, item } = await openMenu(token)

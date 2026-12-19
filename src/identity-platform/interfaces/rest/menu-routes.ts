@@ -8,6 +8,7 @@ import {
   menuItemSchema,
   menuOrderIdsSchema,
   menuOrderInvoiceSchema,
+  menuOrderPaySchema,
   menuOrderListSchema,
   menuOrderStatusSchema,
   menuOverviewSchema,
@@ -219,7 +220,7 @@ export async function handleMenuRoute(input: {
     const { day } = menuOrderListSchema.parse(query(url))
     return send(200, { items: await service.listDone(org, day) })
   }
-  const order = path.match(new RegExp(`^/orders/${UUID}(/(status|invoice))?$`))
+  const order = path.match(new RegExp(`^/orders/${UUID}(/(status|invoice|pay))?$`))
   if (order) {
     requireView()
     if (method === "GET" && !order[2]) return send(200, await service.getOrder(org, order[1]))
@@ -227,6 +228,15 @@ export async function handleMenuRoute(input: {
       return send(
         200,
         await service.setStatus(org, order[1], menuOrderStatusSchema.parse(await body()))
+      )
+    }
+    if (method === "POST" && order[3] === "pay") {
+      return send(
+        200,
+        await service.completePayment(org, order[1], menuOrderPaySchema.parse(await body()), {
+          userId: actor.userId,
+          workspaceId: actor.workspaceId ?? null,
+        })
       )
     }
     if (method === "POST" && order[3] === "invoice") {
@@ -238,6 +248,14 @@ export async function handleMenuRoute(input: {
         })
       )
     }
+  }
+  if (method === "GET" && path === "/alerts") {
+    requireView()
+    return send(200, await service.alerts(org))
+  }
+  if (method === "GET" && path === "/ratings") {
+    requireView()
+    return send(200, await service.ratings(org))
   }
   if (method === "GET" && path === "/payment-methods") {
     requireView()

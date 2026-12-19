@@ -57,6 +57,8 @@ type NavLeafItem = {
   title: string
   url: string
   icon?: React.ReactNode
+  // A count of what is waiting there, shown in red while above zero.
+  badge?: number
 }
 
 type NavItem = {
@@ -64,11 +66,21 @@ type NavItem = {
   url: string
   icon?: React.ReactNode
   items?: NavLeafItem[]
+  badge?: number
   // Active only on exactly this page, not the pages under it (e.g. a console's home link).
   exact?: boolean
 }
 
 type NavWithChildren = NavItem & { items: NavLeafItem[] }
+
+function NavBadge({ count }: { count?: number }) {
+  if (!count || count <= 0) return null
+  return (
+    <span className="ms-auto flex h-5 min-w-5 shrink-0 animate-pulse items-center justify-center rounded-full bg-[#e11d48] px-1.5 text-[11px] leading-none font-bold text-white tabular-nums">
+      {count > 99 ? "99+" : count}
+    </span>
+  )
+}
 
 function hasChildren(item: NavItem): item is NavWithChildren {
   return Array.isArray(item.items) && item.items.length > 0
@@ -112,6 +124,7 @@ function ParentMenuItem({ item, pathname }: { item: NavWithChildren; pathname: s
             <Link href={item.url} className="flex flex-1 items-center gap-2.5 ps-2.5 py-[9px]">
               {item.icon}
               <span>{item.title}</span>
+              <NavBadge count={item.badge} />
             </Link>
             <CollapsibleTrigger asChild>
               <button
@@ -141,6 +154,7 @@ function ParentMenuItem({ item, pathname }: { item: NavWithChildren; pathname: s
                       ) : null}
                       {subItem.icon}
                       <span>{subItem.title}</span>
+                      <NavBadge count={subItem.badge} />
                     </Link>
                   </SidebarMenuButton>
                 </SidebarMenuSubItem>

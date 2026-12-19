@@ -4,9 +4,10 @@
 // with a sound when one arrives; the tables calling for the waiter or the bill; and the day's
 // closed orders. It asks the server every few seconds while it is open.
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import Link from "next/link"
 import {
+  Banknote,
   BellRing,
   Check,
   ChefHat,
@@ -33,6 +34,7 @@ import { AppDialog, AppSwitch } from "@/components/app"
 import { useWorkspace } from "@/features/workspace"
 
 import { menuService } from "../services/menu.service"
+import { orderAlerts, useOrderAlerts } from "../services/order-alerts"
 import type { MenuCall, MenuLive, MenuOrder } from "../types/menu.types"
 import {
   CHIP,
@@ -55,27 +57,6 @@ import {
 
 const REFRESH_MS = 6000
 const PRINT_ID = "menu-order-print"
-const SOUND_KEY = "madar-menu-sound"
-
-// Two short tones, made on the spot (no sound file to load).
-function chime(context: AudioContext) {
-  const now = context.currentTime
-  for (const [offset, frequency] of [
-    [0, 880],
-    [0.18, 1174],
-  ]) {
-    const oscillator = context.createOscillator()
-    const gain = context.createGain()
-    oscillator.type = "sine"
-    oscillator.frequency.value = frequency
-    gain.gain.setValueAtTime(0.0001, now + offset)
-    gain.gain.exponentialRampToValueAtTime(0.35, now + offset + 0.02)
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.32)
-    oscillator.connect(gain).connect(context.destination)
-    oscillator.start(now + offset)
-    oscillator.stop(now + offset + 0.34)
-  }
-}
 
 export function MenuOrdersPage() {
   const { ar, tx, money, time } = useTx()
@@ -83,15 +64,16 @@ export function MenuOrdersPage() {
   const [live, setLive] = useState<MenuLive | null>(null)
   const [failed, setFailed] = useState(false)
   const [tab, setTab] = useState<"active" | "done">("active")
-  const [sound, setSound] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [rejecting, setRejecting] = useState<MenuOrder | null>(null)
   const [invoicing, setInvoicing] = useState<MenuOrder | null>(null)
   const [printing, setPrinting] = useState<MenuOrder | null>(null)
   const [now, setNow] = useState(() => Date.now())
-  const audio = useRef<AudioContext | null>(null)
-  const known = useRef<Set<string> | null>(null)
-  const soundOn = useRef(false)
+  // The ring for a new order is Madar's own, on every page; this board only feeds it what it
+  // sees, so the sound and the card arrive together.
+  const alerts = useOrderAlerts(true)
+  const sound = alerts.sound
+  const [paying, setPaying] = useState<MenuOrder | null>(null)
   const done = useLoad(
     () => (tab === "done" ? menuService.doneOrders() : Promise.resolve(null)),
     [tab]
@@ -100,15 +82,17 @@ export function MenuOrdersPage() {
   const refresh = useCallback(async () => {
     try {
       const next = await menuService.live()
-      // Anything not seen on the last look is new: ring for an order waiting or a table calling.
-      const ids = new Set([
-        ...next.orders.filter((order) => order.status === "new").map((order) => order.id),
-        ...next.calls.map((call) => call.id),
-      ])
-      if (known.current && [...ids].some((id) => !known.current?.has(id))) {
-        if (soundOn.current && audio.current) chime(audio.current)
-      }
-      known.current = ids
+      orderAlerts.feed({
+        orders: next.orders
+          .filter((order) => order.status === "new")
+          .map((order) => ({
+            id: order.id,
+            number: order.number,
+            place: order.type === "pickup" ? order.customerName : order.tableName,
+            total: order.total,
+          })),
+        calls: next.calls,
+      })
       setLive(next)
       setFailed(false)
       setNow(Date.now())
@@ -123,6 +107,14 @@ export function MenuOrdersPage() {
     return () => window.clearInterval(timer)
   }, [refresh])
 
+  // The finished list keeps itself fresh too: a rating arrives after the order is closed.
+  const reloadDone = done.reload
+  useEffect(() => {
+    if (tab !== "done") return
+    const timer = window.setInterval(reloadDone, REFRESH_MS * 2)
+    return () => window.clearInterval(timer)
+  }, [tab, reloadDone])
+
   // The number waiting shows on the browser tab, for a screen left open beside the cashier.
   const waiting =
     (live?.orders.filter((order) => order.status === "new").length ?? 0) + (live?.calls.length ?? 0)
@@ -134,21 +126,7 @@ export function MenuOrdersPage() {
     }
   }, [waiting])
 
-  const switchSound = (on: boolean) => {
-    // A browser only lets a page make sound after a press: this press is it.
-    if (on) {
-      audio.current ??= new AudioContext()
-      void audio.current.resume()
-      chime(audio.current)
-    }
-    soundOn.current = on
-    setSound(on)
-    try {
-      window.localStorage.setItem(SOUND_KEY, on ? "1" : "0")
-    } catch {
-      // Not remembered on this device; it still works for this visit.
-    }
-  }
+  const switchSound = (on: boolean) => orderAlerts.setSound(on)
 
   const act = async (id: string, work: () => Promise<unknown>, doneText?: string) => {
     setBusy(id)
@@ -298,7 +276,7 @@ export function MenuOrdersPage() {
               <FileText className="size-3.5" />
               {order.invoiceNumber}
             </Link>
-          ) : live?.invoicing && order.status !== "rejected" && order.status !== "cancelled" ? (
+          ) : live?.invoicing && order.status === "completed" ? (
             <button
               type="button"
               className="flex h-8 items-center gap-1 rounded-full border border-[#e1e7f0] px-3 text-[12px] font-bold text-[#0b1738] hover:bg-[#f7f9fc]"
@@ -365,13 +343,19 @@ export function MenuOrdersPage() {
                 className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-[12px] bg-[#0b1738] px-3 text-[13.5px] font-bold text-white transition hover:bg-[#1c2a52] disabled:opacity-60"
                 disabled={working}
                 onClick={() =>
-                  void act(order.id, () => menuService.setStatus(order.id, "completed"))
+                  // With the cashier the payment makes the invoice, so it asks how it was
+                  // paid; without it there is nothing to ask.
+                  live?.invoicing && !order.invoiceId
+                    ? setPaying(order)
+                    : void act(
+                        order.id,
+                        () => menuService.pay(order.id, null),
+                        tx("تم الدفع وأُغلق الطلب", "Paid, order closed")
+                      )
                 }
               >
-                <Check className="size-4" />
-                {order.type === "pickup"
-                  ? tx("تم التسليم للعميل", "Handed to the customer")
-                  : tx("تم التقديم", "Served")}
+                <Banknote className="size-4" />
+                {tx("إتمام الدفع", "Complete payment")}
               </button>
             )}
           </div>
@@ -405,16 +389,6 @@ export function MenuOrdersPage() {
       empty: tx("لا توجد طلبات جاهزة", "Nothing ready"),
     },
   ]
-
-  // The browser's own sound permission is asked for again on every visit.
-  const [remembered, setRemembered] = useState(false)
-  useEffect(() => {
-    try {
-      setRemembered(window.localStorage.getItem(SOUND_KEY) === "1")
-    } catch {
-      setRemembered(false)
-    }
-  }, [])
 
   return (
     <MenuPage
@@ -489,7 +463,7 @@ export function MenuOrdersPage() {
                 {tx("إعدادات الطلب", "Ordering settings")}
               </Link>
             </div>
-          ) : !sound && remembered ? (
+          ) : alerts.blocked ? (
             <button
               type="button"
               onClick={() => switchSound(true)}
@@ -497,8 +471,8 @@ export function MenuOrdersPage() {
             >
               <Volume2 className="size-4" />
               {tx(
-                "اضغط لتشغيل صوت تنبيه الطلبات الجديدة",
-                "Press to turn on the sound for new orders"
+                "الصوت مفعّل. اضغط هنا مرة واحدة ليسمح المتصفح بتشغيله",
+                "Sound is on. Press here once so the browser lets it play"
               )}
             </button>
           ) : null}
@@ -634,12 +608,17 @@ export function MenuOrdersPage() {
         />
       ) : null}
 
-      {invoicing ? (
-        <InvoiceDialog
-          order={invoicing}
-          onClose={() => setInvoicing(null)}
+      {invoicing || paying ? (
+        <PaymentDialog
+          order={(paying ?? invoicing) as MenuOrder}
+          closesOrder={paying !== null}
+          onClose={() => {
+            setInvoicing(null)
+            setPaying(null)
+          }}
           onDone={() => {
             setInvoicing(null)
+            setPaying(null)
             void refresh()
             if (tab === "done") done.reload()
           }}
@@ -769,12 +748,16 @@ function RejectDialog({
 }
 
 // The order's tax invoice through the cashier: how it was paid, then one press.
-function InvoiceDialog({
+// How the order was paid. Closing an order this way makes its tax invoice in the same step;
+// an order closed earlier without one gets only the invoice.
+function PaymentDialog({
   order,
+  closesOrder,
   onClose,
   onDone,
 }: {
   order: MenuOrder
+  closesOrder: boolean
   onClose: () => void
   onDone: () => void
 }) {
@@ -792,12 +775,19 @@ function InvoiceDialog({
     setSaving(true)
     setProblem(null)
     try {
-      const invoiced = await menuService.invoice(order.id, method)
+      const invoiced = closesOrder
+        ? await menuService.pay(order.id, method)
+        : await menuService.invoice(order.id, method)
       toast.success(
-        tx(
-          `صدرت الفاتورة ${invoiced.invoiceNumber ?? ""}`,
-          `Invoice ${invoiced.invoiceNumber ?? ""} issued`
-        )
+        closesOrder
+          ? tx(
+              `تم الدفع وصدرت الفاتورة ${invoiced.invoiceNumber ?? ""}`,
+              `Paid. Invoice ${invoiced.invoiceNumber ?? ""} issued`
+            )
+          : tx(
+              `صدرت الفاتورة ${invoiced.invoiceNumber ?? ""}`,
+              `Invoice ${invoiced.invoiceNumber ?? ""} issued`
+            )
       )
       onDone()
     } catch (error) {
@@ -811,11 +801,22 @@ function InvoiceDialog({
     <AppDialog
       open
       onOpenChange={(value) => !value && onClose()}
-      title={tx(`فاتورة الطلب رقم ${order.number}`, `Invoice for order #${order.number}`)}
-      description={tx(
-        "فاتورة ضريبية مبسطة تصدر من الكاشير وتظهر في صفحة الفواتير.",
-        "A simplified tax invoice, issued through the cashier and listed on the Invoices page."
-      )}
+      title={
+        closesOrder
+          ? tx(`إتمام الدفع للطلب رقم ${order.number}`, `Payment for order #${order.number}`)
+          : tx(`فاتورة الطلب رقم ${order.number}`, `Invoice for order #${order.number}`)
+      }
+      description={
+        closesOrder
+          ? tx(
+              "اختر طريقة الدفع. تصدر الفاتورة الضريبية تلقائيًا ويُغلق الطلب.",
+              "Choose how it was paid. The tax invoice is issued by itself and the order closes."
+            )
+          : tx(
+              "فاتورة ضريبية مبسطة تصدر من الكاشير وتظهر في صفحة الفواتير.",
+              "A simplified tax invoice, issued through the cashier and listed on the Invoices page."
+            )
+      }
       contentClassName="max-w-[30rem]"
       footer={
         <div className="flex w-full flex-col gap-2">
@@ -834,10 +835,15 @@ function InvoiceDialog({
               disabled={saving || !method}
               onClick={() => void issue()}
             >
-              {tx(
-                `إصدار الفاتورة · ${money(order.total)}`,
-                `Issue invoice · ${money(order.total)}`
-              )}
+              {closesOrder
+                ? tx(
+                    `إتمام الدفع · ${money(order.total)}`,
+                    `Complete payment · ${money(order.total)}`
+                  )
+                : tx(
+                    `إصدار الفاتورة · ${money(order.total)}`,
+                    `Issue invoice · ${money(order.total)}`
+                  )}
             </button>
           </div>
         </div>

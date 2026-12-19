@@ -141,6 +141,7 @@ export interface MenuOrder {
   tableName: string | null
   customerName: string | null
   customerPhone: string | null
+  customerId: string | null
   note: string | null
   language: MenuLanguage
   status: OrderStatus
@@ -151,11 +152,21 @@ export interface MenuOrder {
   invoiceNumber: string | null
   rating: number | null
   feedback: string | null
+  ratedAt: string | null
   createdAt: string
   acceptedAt: string | null
   readyAt: string | null
   closedAt: string | null
   items: OrderLine[]
+}
+
+export interface MenuRatings {
+  count: number
+  average: number | null
+  // How many gave one star, two, ... five.
+  stars: number[]
+  withWords: number
+  items: MenuOrder[]
 }
 
 export interface MenuCall {

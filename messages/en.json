@@ -129,6 +129,7 @@
       "menu": "Electronic menu",
       "menuOverview": "Overview",
       "menuOrders": "Orders",
+      "menuRatings": "Ratings",
       "menuItems": "Menu",
       "menuTables": "Tables & QR",
       "menuDesign": "Design",
@@ -2743,7 +2744,8 @@
       "salla": "Salla",
       "shopify": "Shopify",
       "zid": "Zid",
-      "madar": "Madar"
+      "madar": "Madar",
+      "fromMenu": "Electronic Menu"
     },
     "summary": {
       "totalTitle": "Total customers",

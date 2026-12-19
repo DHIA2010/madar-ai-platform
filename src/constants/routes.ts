@@ -85,6 +85,7 @@ export const ROUTES = {
   menu: "/menu",
   menuItems: "/menu/items",
   menuOrders: "/menu/orders",
+  menuRatings: "/menu/ratings",
   menuTables: "/menu/tables",
   menuDesign: "/menu/design",
   menuSettings: "/menu/settings",

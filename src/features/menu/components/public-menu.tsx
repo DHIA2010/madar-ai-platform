@@ -42,10 +42,12 @@ import {
 
 import { cn } from "@/lib/utils"
 
+import { type Chime, soundChannel } from "../services/chime"
 import { menuService } from "../services/menu.service"
 import type {
   MenuLanguage,
   OptionGroup,
+  OrderStatus,
   OrderType,
   PublicItem,
   PublicMenu,
@@ -269,6 +271,13 @@ function Stepper({
 
 // ---------------------------------------------------------------- the page
 
+// The sound the customer's phone makes when their order reaches a step.
+const STATUS_SOUND: Partial<Record<OrderStatus, Chime>> = {
+  preparing: "preparing",
+  ready: "ready",
+  rejected: "sorry",
+}
+
 export function PublicMenuView({ slug }: { slug: string }) {
   const [page, setPage] = useState<PublicMenu | null>(null)
   const [missing, setMissing] = useState(false)
@@ -288,6 +297,8 @@ export function PublicMenuView({ slug }: { slug: string }) {
   const [order, setOrder] = useState<PublicOrder | null>(null)
   const [orderOpen, setOrderOpen] = useState(false)
   const ready = useRef(false)
+  // The order's step as this phone last saw it, to tell a change from a repeat.
+  const lastStatus = useRef<{ token: string; status: OrderStatus } | null>(null)
 
   const ar = lang === "ar"
   const w: Words = useCallback((arabic, english) => (ar ? arabic : english), [ar])
@@ -348,7 +359,10 @@ export function PublicMenuView({ slug }: { slug: string }) {
         if (token) {
           menuService
             .publicOrderStatus(token)
-            .then(setOrder)
+            .then((found) => {
+              lastStatus.current = { token: found.token, status: found.status }
+              setOrder(found)
+            })
             .catch(() => STORE.write(orderKey, null))
         }
         try {
@@ -367,19 +381,58 @@ export function PublicMenuView({ slug }: { slug: string }) {
     if (ready.current) STORE.write(cartKey, cart)
   }, [cart, cartKey])
 
-  // An order still in the kitchen is asked about every few seconds.
+  // The phone's sound for the order moving on. A browser lets a page make sound only after it
+  // was touched, so every touch keeps the sound awake.
+  const channel = useRef<ReturnType<typeof soundChannel> | null>(null)
+  useEffect(() => {
+    const made = soundChannel()
+    channel.current = made
+    document.addEventListener("pointerdown", made.wake)
+    return () => {
+      document.removeEventListener("pointerdown", made.wake)
+      made.close()
+      channel.current = null
+    }
+  }, [])
+
+  // An order still in the kitchen is asked about every few seconds, and again the moment the
+  // customer comes back to the page. Each step it moves is told with a sound and a buzz, and
+  // the order opens by itself.
   const orderToken = order?.token ?? null
   const orderActive = order ? ["new", "preparing", "ready"].includes(order.status) : false
+  const follow = useCallback((next: PublicOrder) => {
+    const last = lastStatus.current
+    lastStatus.current = { token: next.token, status: next.status }
+    setOrder(next)
+    if (!last || last.token !== next.token || last.status === next.status) return
+    const sound = STATUS_SOUND[next.status]
+    if (!sound) return
+    channel.current?.play(sound)
+    try {
+      navigator.vibrate?.(next.status === "ready" ? [220, 120, 220, 120, 420] : [180, 90, 180])
+    } catch {
+      // A phone that doesn't buzz still rings.
+    }
+    setOrderOpen(true)
+  }, [])
   useEffect(() => {
     if (!orderToken || !orderActive) return
-    const timer = window.setInterval(() => {
+    const ask = () => {
       menuService
         .publicOrderStatus(orderToken)
-        .then(setOrder)
+        .then(follow)
         .catch(() => undefined)
-    }, 7000)
-    return () => window.clearInterval(timer)
-  }, [orderToken, orderActive])
+    }
+    const timer = window.setInterval(ask, 7000)
+    const onBack = () => {
+      if (document.visibilityState === "visible") ask()
+    }
+    document.addEventListener("visibilitychange", onBack)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener("visibilitychange", onBack)
+    }
+  }, [orderToken, orderActive, follow])
 
   const sections = useMemo(() => page?.sections ?? [], [page])
 
@@ -509,7 +562,7 @@ export function PublicMenuView({ slug }: { slug: string }) {
       dir={ar ? "rtl" : "ltr"}
       lang={lang}
       style={theme}
-      className="min-h-dvh bg-[var(--bg)] text-[var(--text)]"
+      className="min-h-dvh overflow-x-clip bg-[var(--bg)] text-[var(--text)]"
     >
       <div className="mx-auto min-h-dvh w-full max-w-[520px] bg-[var(--bg)] pb-32 shadow-[0_0_80px_rgba(0,0,0,0.08)]">
         {/* ---- The business ---- */}
@@ -688,7 +741,7 @@ export function PublicMenuView({ slug }: { slug: string }) {
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder={w("ابحث في المنيو", "Search the menu")}
-                  className="h-full min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-[var(--muted)]"
+                  className="h-full min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-[var(--muted)]"
                 />
               </div>
               <button
@@ -855,26 +908,39 @@ export function PublicMenuView({ slug }: { slug: string }) {
             <button
               type="button"
               onClick={() => setCallOpen(true)}
-              aria-label={w("استدعاء النادل", "Call the waiter")}
-              className="flex size-14 shrink-0 items-center justify-center rounded-full bg-[var(--card)] text-[var(--text)] shadow-[0_10px_30px_-8px_rgba(0,0,0,0.35)] ring-1 ring-[var(--line)]"
+              aria-label={w("النادل أو الحساب", "Waiter or bill")}
+              className={cn(
+                "flex h-14 shrink-0 items-center justify-center gap-2 rounded-full bg-[var(--card)] text-[var(--text)] shadow-[0_10px_30px_-8px_rgba(0,0,0,0.35)] ring-1 ring-[var(--line)]",
+                cartCount > 0 && canAdd ? "flex-col gap-0 px-3" : "flex-1 px-5"
+              )}
             >
-              <BellRing className="size-6" />
+              <BellRing className={cartCount > 0 && canAdd ? "size-5" : "size-[22px]"} />
+              <span
+                className={cn(
+                  "font-extrabold whitespace-nowrap",
+                  cartCount > 0 && canAdd ? "text-[10.5px] leading-4" : "text-[14.5px]"
+                )}
+              >
+                {cartCount > 0 && canAdd
+                  ? w("نادل · حساب", "Waiter · bill")
+                  : w("اطلب النادل أو الحساب", "Call the waiter or ask for the bill")}
+              </span>
             </button>
           ) : null}
           {cartCount > 0 && canAdd ? (
             <button
               type="button"
               onClick={() => setCartOpen(true)}
-              className="flex h-14 flex-1 items-center justify-between rounded-full px-5 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.45)] transition active:scale-[0.99]"
+              className="flex h-14 min-w-0 flex-1 items-center justify-between gap-2 rounded-full px-3.5 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.45)] transition active:scale-[0.99] min-[380px]:px-5"
               style={{ background: accent, color: onAccent }}
             >
-              <span className="flex items-center gap-2.5 text-[15px] font-extrabold">
+              <span className="flex items-center gap-2 text-[14px] font-extrabold min-[380px]:gap-2.5 min-[380px]:text-[15px]">
                 <span className="flex size-7 items-center justify-center rounded-full bg-black/15 text-[13px] tabular-nums">
                   {cartCount}
                 </span>
-                {w("عرض السلة", "View cart")}
+                <span className="whitespace-nowrap">{w("عرض السلة", "View cart")}</span>
               </span>
-              <span className="text-[15px] font-black">{money(cartTotal)}</span>
+              <span className="text-[15px] font-black whitespace-nowrap">{money(cartTotal)}</span>
             </button>
           ) : null}
         </div>
@@ -912,6 +978,7 @@ export function PublicMenuView({ slug }: { slug: string }) {
         accent={accent}
         onAccent={onAccent}
         onSent={(sent) => {
+          lastStatus.current = { token: sent.token, status: sent.status }
           setOrder(sent)
           STORE.write(orderKey, sent.token)
           setCart([])
@@ -925,7 +992,7 @@ export function PublicMenuView({ slug }: { slug: string }) {
         open={orderOpen && order !== null}
         order={order}
         onClose={() => setOrderOpen(false)}
-        onChange={setOrder}
+        onChange={follow}
         onForget={() => {
           STORE.write(orderKey, null)
           setOrder(null)
@@ -1437,7 +1504,7 @@ function ItemSheet({
                 maxLength={200}
                 onChange={(event) => setNote(event.target.value)}
                 placeholder={w("مثال: بدون بصل", "e.g. no onions")}
-                className="mt-1.5 h-12 w-full rounded-[14px] border border-[var(--line)] bg-transparent px-4 text-[14px] outline-none placeholder:text-[var(--muted)] focus:border-[var(--accent)]"
+                className="mt-1.5 h-12 w-full rounded-[14px] border border-[var(--line)] bg-transparent px-4 text-[16px] outline-none placeholder:text-[var(--muted)] focus:border-[var(--accent)]"
               />
             </label>
           ) : null}
@@ -1644,7 +1711,7 @@ function CartSheet({
   }
 
   const input =
-    "h-12 w-full rounded-[14px] border border-[var(--line)] bg-transparent px-4 text-[14px] outline-none placeholder:text-[var(--muted)] focus:border-[var(--accent)]"
+    "h-12 w-full rounded-[14px] border border-[var(--line)] bg-transparent px-4 text-[16px] outline-none placeholder:text-[var(--muted)] focus:border-[var(--accent)]"
 
   return (
     <Sheet open={open} onClose={onClose} label={w("السلة", "Cart")}>
@@ -1827,6 +1894,8 @@ function OrderSheet({
   const [busy, setBusy] = useState(false)
   const [stars, setStars] = useState(0)
   const [feedback, setFeedback] = useState("")
+  const [rateFailed, setRateFailed] = useState(false)
+  const [feedbackSent, setFeedbackSent] = useState(false)
   const [confirmCancel, setConfirmCancel] = useState(false)
 
   if (!order) return null
@@ -1860,17 +1929,23 @@ function OrderSheet({
     }
   }
 
-  const rate = async () => {
-    if (stars === 0) return
+  // A star is saved the moment it is tapped: nothing else to press, nothing to lose. A few
+  // words can follow it.
+  const rate = async (value: number, words: string | null) => {
+    setStars(value)
     setBusy(true)
     try {
-      onChange(await menuService.publicRate(order.token, stars, feedback.trim() || null))
+      onChange(await menuService.publicRate(order.token, value, words))
+      setRateFailed(false)
+      if (words) setFeedbackSent(true)
     } catch {
-      // A rating that didn't save is not worth an error on the customer's screen.
+      setRateFailed(true)
     } finally {
       setBusy(false)
     }
   }
+  const served = order.status === "ready" || order.status === "completed"
+  const shownStars = order.rating ?? stars
 
   return (
     <Sheet open={open} onClose={onClose} label={w("طلبك", "Your order")} tall>
@@ -1997,50 +2072,60 @@ function OrderSheet({
           </div>
         </div>
 
-        {(order.status === "ready" || order.status === "completed") && order.rating === null ? (
+        {served ? (
           <div className="mt-4 rounded-[20px] border border-[var(--line)] p-4 text-center">
-            <p className="text-[14.5px] font-extrabold">{w("كيف كانت تجربتك؟", "How was it?")}</p>
+            <p className="text-[14.5px] font-extrabold">
+              {order.rating === null
+                ? w("كيف كانت تجربتك؟", "How was it?")
+                : w("شكرًا على تقييمك", "Thanks for your rating")}
+            </p>
             <div className="mt-2 flex justify-center gap-1.5" dir="ltr">
               {[1, 2, 3, 4, 5].map((value) => (
                 <button
                   key={value}
                   type="button"
-                  onClick={() => setStars(value)}
+                  disabled={busy}
+                  onClick={() => void rate(value, null)}
                   aria-label={`${value}`}
                 >
                   <Star
-                    className="size-9 transition-colors"
-                    style={{ color: value <= stars ? "#f59e0b" : "var(--line)" }}
-                    fill={value <= stars ? "#f59e0b" : "transparent"}
+                    className="size-10 transition-colors"
+                    style={{ color: value <= shownStars ? "#f59e0b" : "var(--line)" }}
+                    fill={value <= shownStars ? "#f59e0b" : "transparent"}
                   />
                 </button>
               ))}
             </div>
-            {stars > 0 ? (
-              <>
+            {rateFailed ? (
+              <p className="mt-2 text-[12.5px] font-bold text-rose-500">
+                {w("تعذر حفظ التقييم. حاول مرة أخرى.", "The rating didn't save. Try again.")}
+              </p>
+            ) : null}
+            {order.rating !== null && !feedbackSent ? (
+              <div className="mt-3 flex gap-2">
                 <input
                   value={feedback}
                   maxLength={500}
                   onChange={(event) => setFeedback(event.target.value)}
                   placeholder={w("أخبرنا أكثر (اختياري)", "Tell us more (optional)")}
-                  className="mt-3 h-12 w-full rounded-[14px] border border-[var(--line)] bg-transparent px-4 text-[14px] outline-none placeholder:text-[var(--muted)]"
+                  className="h-12 min-w-0 flex-1 rounded-[14px] border border-[var(--line)] bg-transparent px-4 text-[16px] outline-none placeholder:text-[var(--muted)]"
                 />
                 <button
                   type="button"
-                  disabled={busy}
-                  onClick={() => void rate()}
-                  className="mt-2.5 h-12 w-full rounded-full text-[14px] font-extrabold disabled:opacity-70"
+                  disabled={busy || !feedback.trim()}
+                  onClick={() => void rate(order.rating ?? stars, feedback.trim())}
+                  className="h-12 shrink-0 rounded-[14px] px-4 text-[14px] font-extrabold disabled:opacity-50"
                   style={{ background: accent, color: onAccent }}
                 >
-                  {w("أرسل التقييم", "Send rating")}
+                  {w("إرسال", "Send")}
                 </button>
-              </>
+              </div>
+            ) : feedbackSent ? (
+              <p className="mt-2 text-[12.5px] font-bold text-[var(--muted)]">
+                {w("وصلتنا ملاحظتك، شكرًا لك.", "We got your note, thank you.")}
+              </p>
             ) : null}
           </div>
-        ) : order.rating !== null ? (
-          <p className="mt-4 rounded-[16px] bg-[var(--soft)] px-4 py-3 text-center text-[13.5px] font-bold">
-            {w("شكرًا على تقييمك", "Thanks for your rating")} {"⭐".repeat(order.rating)}
-          </p>
         ) : null}
       </div>
 

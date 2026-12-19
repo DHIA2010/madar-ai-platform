@@ -17,6 +17,7 @@ import {
   useEntitlements,
 } from "@/features/applications"
 import { usePermissions } from "@/features/authentication"
+import { useOrderAlerts } from "@/features/menu"
 import { useWorkspace } from "@/features/workspace"
 import {
   Sidebar,
@@ -69,6 +70,7 @@ import {
   Scale,
   SendIcon,
   Settings2,
+  Star,
   ShieldCheck,
   Shirt,
   ShoppingBag,
@@ -130,6 +132,10 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
     ...applicationsFromEntitlements(entitlements),
   ]
   // The sector plugins switched on (they come with the cashier app).
+  // New menu orders and calling tables, watched from every page (with their sound), so the
+  // staff see the count beside "Orders" wherever they are.
+  const menuAlerts = useOrderAlerts(activeApplications.includes("menu") && can("menu:view"))
+  const menuWaiting = menuAlerts.orders + menuAlerts.calls
   const enabledPlugins = usePlugins(activeApplications.includes("pos"))
 
   const navMain = [
@@ -357,14 +363,21 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
     {
       title: t("menu"),
       url: ROUTES.menu,
+      badge: menuWaiting,
       icon: <UtensilsCrossed className="text-orange-700" />,
       permission: "menu:view",
       applications: ["menu"],
       items: [
         { title: t("menuOverview"), url: ROUTES.menu, icon: <LayoutDashboard /> },
-        { title: t("menuOrders"), url: ROUTES.menuOrders, icon: <ClipboardList /> },
+        {
+          title: t("menuOrders"),
+          url: ROUTES.menuOrders,
+          icon: <ClipboardList />,
+          badge: menuWaiting,
+        },
         { title: t("menuItems"), url: ROUTES.menuItems, icon: <UtensilsCrossed /> },
         { title: t("menuTables"), url: ROUTES.menuTables, icon: <QrCode /> },
+        { title: t("menuRatings"), url: ROUTES.menuRatings, icon: <Star /> },
         { title: t("menuDesign"), url: ROUTES.menuDesign, icon: <Palette /> },
         { title: t("menuSettings"), url: ROUTES.menuSettings, icon: <Settings2 /> },
       ],

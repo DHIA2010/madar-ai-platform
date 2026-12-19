@@ -203,6 +203,8 @@ export interface MenuOrderView {
   itemsCount: number
   invoiceId: string | null
   invoiceNumber: string | null
+  customerId: string | null
+  ratedAt: string | null
   rating: number | null
   feedback: string | null
   createdAt: string
@@ -326,6 +328,7 @@ function orderView(row: Row, items: OrderLineView[]): MenuOrderView {
     tableName: text(row.table_name),
     customerName: text(row.customer_name),
     customerPhone: text(row.customer_phone),
+    customerId: text(row.customer_id),
     note: text(row.note),
     language: row.language === "en" ? "en" : "ar",
     status: String(row.status) as OrderStatus,
@@ -336,6 +339,7 @@ function orderView(row: Row, items: OrderLineView[]): MenuOrderView {
     invoiceNumber: text(row.invoice_number),
     rating: row.rating === null || row.rating === undefined ? null : Number(row.rating),
     feedback: text(row.feedback),
+    ratedAt: iso(row.rated_at),
     createdAt: iso(row.created_at) ?? new Date().toISOString(),
     acceptedAt: iso(row.accepted_at),
     readyAt: iso(row.ready_at),
@@ -1329,6 +1333,15 @@ export class MenuService {
       return orderNumber
     })
 
+    const customerId = await this.customerFor(
+      organizationId,
+      input.customerName,
+      input.customerPhone
+    )
+    if (customerId) {
+      await this.db.query(`UPDATE menu_orders SET customer_id = $2 WHERE id = $1`, [id, customerId])
+    }
+
     await notify(this.db, {
       organizationId,
       type: "menu_order_new",
@@ -1342,6 +1355,37 @@ export class MenuService {
       dedupeKey: `menu_order_new:${id}`,
     })
     return this.publicOrderView(token)
+  }
+
+  // The customer who gave their name and mobile, in the business's own customers: the one
+  // already there with this mobile, or a new one marked as coming from the menu. Never worth
+  // losing an order for.
+  private async customerFor(
+    organizationId: string,
+    name: string | null,
+    phone: string | null
+  ): Promise<string | null> {
+    if (!name || !phone) return null
+    try {
+      const same = await this.db.query<Row>(
+        `SELECT id FROM customers
+          WHERE organization_id = $1 AND phone = $2 AND deleted_at IS NULL LIMIT 1`,
+        [organizationId, phone]
+      )
+      if (same.rows[0]) return String(same.rows[0].id)
+      // The customers list is read a branch at a time, and the menu belongs to no branch: the
+      // customer goes to the business's first one.
+      const id = randomUUID()
+      await this.db.query(
+        `INSERT INTO customers (id, organization_id, workspace_id, name, phone, source)
+         VALUES ($1, $2, $3, $4, $5, 'menu')`,
+        [id, organizationId, await this.firstBranch(organizationId), name, phone]
+      )
+      return id
+    } catch (error) {
+      console.error("menu.customer_link_failed", { organizationId, error })
+      return null
+    }
   }
 
   private async byToken(token: string): Promise<Row> {
@@ -1390,7 +1434,8 @@ export class MenuService {
       throw refuse("MENU_ORDER_NOT_SERVED", "You can rate the order once it is served.", 409)
     }
     await this.db.query(
-      `UPDATE menu_orders SET rating = $2, feedback = $3, updated_at = now() WHERE id = $1`,
+      `UPDATE menu_orders SET rating = $2, feedback = $3, rated_at = now(), updated_at = now()
+          WHERE id = $1`,
       [row.id, input.rating, input.feedback]
     )
     return this.publicOrderView(token)
@@ -1461,6 +1506,59 @@ export class MenuService {
   }
 
   // A day's closed orders (completed, rejected, cancelled), newest first.
+  // What is waiting for the staff right now, small enough to ask for from every page: the
+  // orders not yet accepted and the tables calling.
+  async alerts(organizationId: string) {
+    const [orders, calls] = await Promise.all([
+      this.db.query<Row>(
+        `SELECT id, order_number, order_type, table_name, customer_name, total FROM menu_orders
+          WHERE organization_id = $1 AND status = 'new' ORDER BY created_at`,
+        [organizationId]
+      ),
+      this.db.query<Row>(
+        `SELECT id, table_name, kind FROM menu_calls
+          WHERE organization_id = $1 AND status = 'open' ORDER BY created_at`,
+        [organizationId]
+      ),
+    ])
+    return {
+      orders: orders.rows.map((row) => ({
+        id: String(row.id),
+        number: Number(row.order_number),
+        place: row.order_type === "pickup" ? text(row.customer_name) : text(row.table_name),
+        total: cents(row.total),
+      })),
+      calls: calls.rows.map((row) => ({
+        id: String(row.id),
+        tableName: String(row.table_name),
+        kind: row.kind === "bill" ? ("bill" as const) : ("waiter" as const),
+      })),
+    }
+  }
+
+  // Every rating, newest first, with its order: who, what they had, the stars and their words.
+  async ratings(organizationId: string) {
+    const found = await this.db.query<Row>(
+      `SELECT * FROM menu_orders
+        WHERE organization_id = $1 AND rating IS NOT NULL
+        ORDER BY coalesce(rated_at, closed_at, created_at) DESC LIMIT 500`,
+      [organizationId]
+    )
+    const items = await this.ordersFrom(found.rows)
+    const stars = [1, 2, 3, 4, 5].map(
+      (value) => items.filter((order) => order.rating === value).length
+    )
+    const sum = items.reduce((total, order) => total + (order.rating ?? 0), 0)
+    return {
+      count: items.length,
+      average: items.length > 0 ? Math.round((sum / items.length) * 10) / 10 : null,
+      // How many gave one star, two, ... five.
+      stars,
+      withWords: items.filter((order) => order.feedback).length,
+      items,
+    }
+  }
+
   async listDone(organizationId: string, day?: string): Promise<MenuOrderView[]> {
     const found = await this.db.query<Row>(
       `SELECT * FROM menu_orders
@@ -1508,6 +1606,33 @@ export class MenuService {
       ]
     )
     return this.getOrder(organizationId, id)
+  }
+
+  // The order's last step: it is paid. With the cashier, the payment makes the tax invoice
+  // first -- an invoice that cannot be made leaves the order open, so nothing is closed unpaid.
+  async completePayment(
+    organizationId: string,
+    id: string,
+    input: { paymentMethodCode: string | null; workspaceId: string | null },
+    actor: { userId: string | null; workspaceId: string | null }
+  ): Promise<MenuOrderView> {
+    const row = await this.orderRow(organizationId, id)
+    if (!ACTIVE.includes(String(row.status) as OrderStatus)) {
+      throw refuse("MENU_ORDER_CLOSED", "This order is closed.", 409)
+    }
+    const organization = await this.organization(organizationId)
+    if (this.pos && this.posOn(organization.settings) && !row.invoice_id) {
+      if (!input.paymentMethodCode) {
+        throw refuse("MENU_PAYMENT_METHOD_REQUIRED", "Choose how the order was paid.")
+      }
+      await this.issueInvoice(
+        organizationId,
+        id,
+        { paymentMethodCode: input.paymentMethodCode, workspaceId: input.workspaceId },
+        actor
+      )
+    }
+    return this.setStatus(organizationId, id, { status: "completed", reason: null })
   }
 
   async closeCall(organizationId: string, id: string): Promise<void> {
@@ -1585,6 +1710,14 @@ export class MenuService {
       })
     const workspaceId =
       input.workspaceId ?? actor.workspaceId ?? (await this.firstBranch(organizationId))
+    // The invoice is the customer's own when the order has one who is still there.
+    const customer = order.customerId
+      ? await this.db.query<Row>(
+          `SELECT id FROM customers WHERE organization_id = $1 AND id = $2 AND deleted_at IS NULL`,
+          [organizationId, order.customerId]
+        )
+      : null
+    const customerId = customer?.rows[0] ? String(customer.rows[0].id) : null
     const create = (withProducts: boolean) =>
       pos.invoices.createForApp(
         {
@@ -1593,7 +1726,7 @@ export class MenuService {
           cashierUserId: actor.userId,
           customerName: order.customerName,
           customerPhone: order.customerPhone,
-          customerId: null,
+          customerId,
           payments: [],
           discountAmount: 0,
           notes: [

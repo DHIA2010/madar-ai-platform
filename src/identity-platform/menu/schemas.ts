@@ -199,6 +199,11 @@ export const menuOrderInvoiceSchema = z.object({
   paymentMethodCode: z.string().trim().min(1).max(60),
   workspaceId: z.string().uuid().nullable().optional().default(null),
 })
+export const menuOrderPaySchema = z.object({
+  // Needed when the business has the cashier: the payment makes the invoice.
+  paymentMethodCode: z.string().trim().min(1).max(60).nullable().optional().default(null),
+  workspaceId: z.string().uuid().nullable().optional().default(null),
+})
 export const menuOverviewSchema = z.object({
   days: z.coerce.number().int().min(1).max(90).optional().default(14),
 })

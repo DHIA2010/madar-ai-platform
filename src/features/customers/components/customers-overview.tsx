@@ -960,7 +960,14 @@ function CustomerRow({
           {segmentMeta.label}
         </span>
       </td>
-      <td className={cn("px-4 py-3 text-[12px]", MUTED)}>{getPlatformLabel(t)[record.platform]}</td>
+      <td className={cn("px-4 py-3 text-[12px]", MUTED)}>
+        {getPlatformLabel(t)[record.platform]}
+        {record.source === "menu" ? (
+          <span className="mt-1 block w-fit rounded-full bg-[#fff7ed] px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-[#c2410c]">
+            {t("platform.fromMenu")}
+          </span>
+        ) : null}
+      </td>
       <td className={cn("px-4 py-3 text-[12.5px] font-bold", HEADING)}>
         {formatAmount(record.lifetimeValue, locale)}
       </td>

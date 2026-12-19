@@ -42,6 +42,8 @@ export interface CustomerSummary {
   // Real region/city entered at creation -- "Madar"-only scope, same as accountBalance
   // (a synced storefront customer's address isn't normalized into a single region here).
   region: string | null
+  // Which Madar app added this customer by itself ('menu'). Only a native customer has one.
+  source?: string | null
   // B2B identity + Saudi National Address -- see migration 075_customer_business_info.sql and
   // NativeCustomersService. Same "Madar-only" scope as accountBalance/region: a synced storefront
   // customer has no real row here to carry any of this on, so isBusinessCustomer is always false
