@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Bookmark, Check, Filter, Plus, Trash2, X } from "lucide-react"
 import type { DateRange } from "react-day-picker"
 import { toast } from "sonner"
@@ -478,12 +478,60 @@ export function SavedViews<T extends Record<string, unknown>>({
   const [naming, setNaming] = useState(false)
   const [name, setName] = useState("")
 
+  // The page stays as this person left it (the view they chose, or the filters they set by
+  // hand) across a refresh or a closed tab, on this device, until they change it themselves.
+  // The search box is left out: a forgotten search would quietly hide most of the list.
+  const memoryKey = `madar-crm-view:${page}`
+  const apply = useRef(onApply)
+  useEffect(() => {
+    apply.current = onApply
+  })
+  const remembered = useRef<string | null>(null)
+  useEffect(() => {
+    try {
+      const kept = JSON.parse(window.localStorage.getItem(memoryKey) ?? "null") as {
+        activeId?: string | null
+        state?: T
+      } | null
+      if (!kept?.state || typeof kept.state !== "object") return
+      remembered.current = kept.activeId ?? null
+      apply.current(kept.state)
+    } catch {
+      // Nothing usable was kept: the page opens as usual.
+    }
+  }, [memoryKey])
+
   useEffect(() => {
     crmService
       .listViews(page)
-      .then(setViews)
+      .then((loaded) => {
+        setViews(loaded)
+        // The chosen view's name comes back with it, while that view still exists.
+        if (remembered.current && loaded.some((view) => view.id === remembered.current)) {
+          setActiveId(remembered.current)
+        }
+        remembered.current = null
+      })
       .catch(() => undefined)
   }, [page])
+
+  const keep = JSON.stringify({ ...current, search: undefined })
+  const opened = useRef(false)
+  useEffect(() => {
+    // The first look is the page's own starting state, before what was kept is put back.
+    if (!opened.current) {
+      opened.current = true
+      return
+    }
+    try {
+      window.localStorage.setItem(
+        memoryKey,
+        JSON.stringify({ activeId: activeId ?? remembered.current, state: JSON.parse(keep) })
+      )
+    } catch {
+      // Not kept on this device; the page still works.
+    }
+  }, [memoryKey, keep, activeId])
 
   async function save() {
     if (!name.trim()) return
