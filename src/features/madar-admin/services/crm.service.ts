@@ -9,6 +9,7 @@ import type {
   CrmLeadDetail,
   CrmLeadFilters,
   CrmLeadInput,
+  CrmLeadInsights,
   CrmLoggableActivity,
   CrmPerson,
   CrmPlacesOverview,
@@ -83,6 +84,13 @@ export const crmService = {
   },
   leadSources(): Promise<string[]> {
     return client.get(`${ENDPOINT}/lead-sources`)
+  },
+  // The form leads sorted by priority, and "analyze now".
+  leadInsights(): Promise<CrmLeadInsights> {
+    return client.get(`${ENDPOINT}/insights`)
+  },
+  runLeadInsights(): Promise<{ started: boolean }> {
+    return client.post(`${ENDPOINT}/insights/run`, {})
   },
   dashboard(rangeDays: number): Promise<CrmDashboard> {
     return client.get(`${ENDPOINT}/dashboard${toQuery({ rangeDays })}`)

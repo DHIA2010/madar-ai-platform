@@ -66,6 +66,7 @@ import type { SalesDocumentsService } from "../../crm/sales-documents"
 import type { CrmPlacesDirectory } from "../../crm/places"
 import type { CrmProspectFinder } from "../../crm/prospects"
 import { crmLeadImportSchema } from "../../crm/import-schema"
+import type { LeadInsightsService } from "../../crm/lead-insights"
 import type { CrmOutreach } from "../../crm/outreach"
 import type { CrmService } from "../../crm/service"
 import { handleCrmOutreachRoute } from "./crm-outreach-routes"
@@ -129,6 +130,8 @@ export async function handlePlatformAdminRoute(input: {
   operations: PlatformOperationsService | null
   governance: PlatformGovernanceService | null
   crm: CrmService | null
+  // What the model read in the form leads (Madar Admin -> تحليل العملاء المحتملين).
+  leadInsights?: LeadInsightsService | null
   // The CRM's WhatsApp messages sent by hand, and where their picture is kept.
   outreach?: CrmOutreach | null
   uploadOutreachImage?: ((body: Buffer, contentType: string) => Promise<string>) | null
@@ -185,6 +188,14 @@ export async function handlePlatformAdminRoute(input: {
       send,
       readJsonBody,
     })
+  }
+
+  // Madar Admin -> تحليل العملاء المحتملين: the form leads as the model read them.
+  if (path === "/crm/insights" && method === "GET" && input.leadInsights) {
+    return send(200, await input.leadInsights.report(actor))
+  }
+  if (path === "/crm/insights/run" && method === "POST" && input.leadInsights) {
+    return send(200, await input.leadInsights.start(actor))
   }
 
   if (path.startsWith("/crm"))

@@ -217,6 +217,7 @@ export const ROUTES = {
   madarAdminCrmOutreach: "/madar-admin/crm/outreach",
   madarAdminCrmProspects: "/madar-admin/crm/prospects",
   madarAdminCrmDashboard: "/madar-admin/crm/dashboard",
+  madarAdminCrmInsights: "/madar-admin/crm/insights",
   madarAdminCrmQuotes: "/madar-admin/crm/quotes",
   madarAdminCrmQuote: (quoteId: string) => `/madar-admin/crm/quote?id=${quoteId}`,
   madarAdminCrmNewQuote: (leadId: string) => `/madar-admin/crm/quote?leadId=${leadId}`,

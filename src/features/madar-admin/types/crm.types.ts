@@ -402,3 +402,67 @@ export interface PublicCrmQuote {
   customer: SalesParty
   seller: SellerInfo
 }
+
+// ---- تحليل العملاء المحتملين (the form leads as the model read them) ----
+
+export type CrmInsightCategory =
+  | "hot_ready"
+  | "wants_demo"
+  | "in_trial"
+  | "needs_quote"
+  | "thinking"
+  | "price_objection"
+  | "no_answer"
+  | "call_later"
+  | "wrong_number"
+  | "not_interested"
+  | "not_qualified"
+  | "has_system"
+  | "untouched"
+  | "subscribed"
+  | "other"
+
+// 1: act now ... 4: low. 0: won.
+export type CrmInsightPriority = 0 | 1 | 2 | 3 | 4
+
+export interface CrmLeadInsight {
+  leadId: string
+  companyName: string
+  contactName: string | null
+  phone: string | null
+  stage: CrmStage
+  stageLabel: string
+  leadSource: string | null
+  campaign: string | null
+  createdAt: string
+  lastActivityAt: string | null
+  touches: number
+  priority: CrmInsightPriority
+  category: CrmInsightCategory
+  summary: string
+  nextStep: string | null
+  byAi: boolean
+  stale: boolean
+}
+
+export interface CrmLeadInsights {
+  total: number
+  waiting: number
+  aiAvailable: boolean
+  run: {
+    status: "idle" | "running" | "failed"
+    startedAt: string | null
+    finishedAt: string | null
+    done: number
+    total: number
+    error: string | null
+  }
+  headline: string | null
+  priorities: Array<{
+    priority: CrmInsightPriority
+    count: number
+    description: string
+    categories: Array<{ category: CrmInsightCategory; count: number }>
+  }>
+  leads: CrmLeadInsight[]
+}

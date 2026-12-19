@@ -202,6 +202,12 @@ export function MadarAdminSidebar({ onHoverChange, ...props }: MadarAdminSidebar
       permission: "crm:manage",
     },
     {
+      title: "تحليل العملاء المحتملين",
+      url: ROUTES.madarAdminCrmInsights,
+      icon: <Sparkles />,
+      permission: "crm:manage",
+    },
+    {
       title: "المدونة",
       url: ROUTES.madarAdminBlog,
       icon: <Newspaper />,

@@ -31,6 +31,11 @@ import { runBillingMaintenance } from "../../subscriptions/maintenance"
 import { toPublicPlatformSettings } from "../../platform-settings/types"
 import { handlePlatformAdminRoute } from "./platform-admin-routes"
 import { handlePublicOutreachRoute } from "./crm-outreach-routes"
+import {
+  ClaudeLeadAnalyst,
+  LeadInsightsService,
+  registerLeadInsights,
+} from "../../crm/lead-insights"
 import { CrmOutreach } from "../../crm/outreach"
 import {
   CrmPlacesDirectory,
@@ -959,6 +964,19 @@ export function createIdentityApiServer(
   const crmPlacesDirectory = container.infrastructure.database
     ? new CrmPlacesDirectory(container.infrastructure.database)
     : null
+  // What the model reads in the leads that came through the website's form.
+  const leadInsights = container.infrastructure.database
+    ? new LeadInsightsService(
+        container.infrastructure.database,
+        container.config.anthropicApiKey
+          ? new ClaudeLeadAnalyst(
+              container.config.anthropicApiKey,
+              process.env.CRM_ANALYST_MODEL ?? container.config.invoiceReaderModel
+            )
+          : null
+      )
+    : null
+  registerLeadInsights(leadInsights)
   // WhatsApp messages the sales team sends by hand from the CRM, with a counted link in each.
   const crmOutreach = container.infrastructure.database
     ? new CrmOutreach(container.infrastructure.database)
@@ -3712,6 +3730,7 @@ export function createIdentityApiServer(
         operations: platformOperationsService,
         governance: platformGovernanceService,
         crm: crmService,
+        leadInsights,
         outreach: crmOutreach,
         // Kept beside the campaign creatives, a folder the live storage already accepts.
         uploadOutreachImage: container.infrastructure.objectStorage
