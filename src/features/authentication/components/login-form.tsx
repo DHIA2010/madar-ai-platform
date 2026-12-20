@@ -1,7 +1,6 @@
 "use client"
 
 import { useState } from "react"
-import Image from "next/image"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useTranslations } from "next-intl"
@@ -11,10 +10,11 @@ import { Controller, useForm } from "react-hook-form"
 import { toast } from "sonner"
 
 import { cn } from "@/lib/utils"
-import { ASSETS } from "@/constants/assets"
 import { ROUTES } from "@/constants/routes"
 
 import { AppButton, AppCheckbox, AppForm, AppInput, AppPasswordInput } from "@/components/app"
+
+import { BrandLogo, useBusinessDoor } from "@/features/business"
 
 import { useAuth } from "../hooks"
 import { safeNextPath } from "../utils/safe-next-path"
@@ -107,19 +107,17 @@ export function LoginForm({ className, ...props }: React.ComponentPropsWithoutRe
     }
   })
 
+  // Madar Business's own visitors are welcomed by its name.
+  const businessDoor = useBusinessDoor()
+
   return (
     <div className={cn("flex w-full max-w-lg flex-col gap-4", className)} {...props}>
       <div className="flex flex-col items-center gap-2 text-center">
-        <Image
-          src={ASSETS.logo}
-          alt="مدار MADAR"
-          width={778}
-          height={325}
-          priority
-          className="h-9 w-auto"
-        />
+        <BrandLogo className="h-9 w-auto" />
         <div className="space-y-0.5">
-          <h1 className="text-lg font-bold text-slate-900">{t("heading")}</h1>
+          <h1 className="text-lg font-bold text-slate-900">
+            {businessDoor ? "مرحباً بك في مدار للأعمال" : t("heading")}
+          </h1>
           <p className="text-[12.5px] text-slate-500">{t("subheading")}</p>
         </div>
       </div>

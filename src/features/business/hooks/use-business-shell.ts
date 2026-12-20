@@ -49,6 +49,8 @@ export function useBusinessShell() {
     active: edition || device === "business",
     // The organization itself is a Madar Business one (it cannot leave).
     edition,
+    // The organization is known (before that, `edition` says nothing yet).
+    loaded: Boolean(currentOrganization),
     enter,
     leave,
   }

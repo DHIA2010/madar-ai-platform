@@ -68,6 +68,33 @@ export function BusinessSidebar({ onHoverChange, ...props }: BusinessSidebarProp
     return () => document.documentElement.classList.remove("madar-business")
   }, [])
 
+  // The browser tab carries Madar Business's own name and icon. Pages set the title as they
+  // open, so it is put right each time it changes.
+  React.useEffect(() => {
+    const home = "Madar Business | مدار للأعمال"
+    const rename = () => {
+      const page = document.title
+        .replace(home, "")
+        .replace(/^MADAR\s*\|\s*Madar One$/, "")
+        .replace(/\s*\|\s*(MADAR|Madar Business)\s*$/, "")
+        .trim()
+      const wanted = page ? `${page} | Madar Business` : home
+      if (document.title !== wanted) document.title = wanted
+    }
+    rename()
+    const watcher = new MutationObserver(rename)
+    watcher.observe(document.head, { childList: true, subtree: true, characterData: true })
+
+    // The tab's icon: Madar Business's ring in place of Madar One's.
+    const icons = [...document.querySelectorAll<HTMLLinkElement>('link[rel="icon"]')]
+    const before = icons.map((icon) => icon.href)
+    for (const icon of icons) icon.href = ASSETS.businessMark
+    return () => {
+      watcher.disconnect()
+      icons.forEach((icon, index) => (icon.href = before[index]))
+    }
+  }, [])
+
   const groups = [
     {
       label: "الأداء",

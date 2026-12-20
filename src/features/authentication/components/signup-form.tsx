@@ -1,7 +1,6 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import Image from "next/image"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useLocale, useTranslations } from "next-intl"
@@ -12,10 +11,11 @@ import { toast } from "sonner"
 
 import { pushDataLayerEvent } from "@/lib/data-layer"
 import { cn } from "@/lib/utils"
-import { ASSETS } from "@/constants/assets"
 import { ROUTES } from "@/constants/routes"
 
 import { AppButton, AppForm, AppInput, AppPasswordInput } from "@/components/app"
+
+import { BrandLogo, useBusinessDoor } from "@/features/business"
 
 import { useAuth } from "../hooks"
 import { safeNextPath } from "../utils/safe-next-path"
@@ -159,23 +159,22 @@ export function SignupForm({ className, ...props }: React.ComponentPropsWithoutR
       ? `${ROUTES.login}?zidInstall=${encodeURIComponent(zidInstallToken)}`
       : ROUTES.login
   const errors = form.formState.errors
+  // Google's button opens a Madar One account, so Madar Business's sign-up leaves it out.
+  const businessDoor = useBusinessDoor()
 
   return (
     <div className={cn("flex w-full max-w-[34rem] flex-col gap-6", className)} {...props}>
       <div className="flex flex-col items-center gap-4 text-center">
-        <Image
-          src={ASSETS.logo}
-          alt="مدار MADAR"
-          width={778}
-          height={325}
-          priority
-          className="h-11 w-auto"
-        />
+        <BrandLogo className="h-11 w-auto" />
         <div className="space-y-1.5">
           <h1 className="text-[26px] leading-tight font-bold tracking-tight text-slate-900">
             {t("heading")}
           </h1>
-          <p className="text-[15px] text-slate-500">{t("subheading")}</p>
+          <p className="text-[15px] text-slate-500">
+            {businessDoor
+              ? "أنشئ حساب شركتك وابدأ باستخدام مدار للأعمال خلال دقيقة واحدة."
+              : t("subheading")}
+          </p>
         </div>
       </div>
 
@@ -191,7 +190,7 @@ export function SignupForm({ className, ...props }: React.ComponentPropsWithoutR
         </div>
       ) : null}
 
-      {isInvitationMode ? null : (
+      {isInvitationMode || businessDoor ? null : (
         <div className="flex flex-col gap-4 [&_a]:h-12 [&_a]:rounded-xl [&_a]:text-[15px]">
           <GoogleSignInButton />
           <div className="flex items-center gap-3 text-xs font-medium text-slate-400">
@@ -221,7 +220,7 @@ export function SignupForm({ className, ...props }: React.ComponentPropsWithoutR
           {isInvitationMode ? null : (
             <AppInput
               label={t("companyNameLabel")}
-              placeholder={t("companyNamePlaceholder")}
+              placeholder={businessDoor ? "أدخل اسم شركتك" : t("companyNamePlaceholder")}
               autoComplete="organization"
               startIcon={<Building2 className="size-4" />}
               errorText={errors.companyName?.message}

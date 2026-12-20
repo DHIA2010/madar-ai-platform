@@ -1,16 +1,16 @@
 "use client"
 
 import { useEffect } from "react"
-import Image from "next/image"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useLocale, useTranslations } from "next-intl"
 import { ArrowLeft, ArrowRight, Check } from "lucide-react"
 
 import { pushDataLayerEvent } from "@/lib/data-layer"
-import { ASSETS } from "@/constants/assets"
 import { ROUTES } from "@/constants/routes"
 
 import { AppButton } from "@/components/app"
+
+import { BrandLogo } from "@/features/business"
 
 import { useAuth } from "../hooks"
 
@@ -60,14 +60,7 @@ export function WelcomeScreen() {
       </div>
 
       <div className="relative flex w-full max-w-lg flex-col items-center gap-6">
-        <Image
-          src={ASSETS.logo}
-          alt="مدار MADAR"
-          width={778}
-          height={325}
-          priority
-          className="h-20 w-auto"
-        />
+        <BrandLogo className="h-20 w-auto" />
 
         <div className="w-full max-w-md rounded-3xl border border-white/60 bg-white/90 p-8 text-center shadow-xl backdrop-blur">
           {/* Success badge with a loose "radar ping" dot accent on either side, echoing the

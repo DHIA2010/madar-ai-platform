@@ -13,7 +13,7 @@ import { NotificationDropdown } from "@/components/notification-dropdown"
 import { GlobalSearch } from "@/components/global-search"
 import { NavUser } from "@/components/nav-user"
 import { Button } from "@/components/ui/button"
-import { useBusinessShell } from "@/features/business"
+import { rememberBusinessDoor, useBusinessShell } from "@/features/business"
 import { WorkspaceSelector } from "@/features/workspace"
 
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar"
@@ -47,6 +47,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const isExpanded = open || hovered
   // Madar Business: the same pages under its own menu and look.
   const business = useBusinessShell()
+  // The sign-in page this device shows next wears the brand of the account last used on it.
+  useEffect(() => {
+    if (business.loaded) rememberBusinessDoor(business.edition)
+  }, [business.loaded, business.edition])
 
   // Content now scrolls inside its own container (see the content div below) instead of the
   // document, so the header's scroll-shadow reads that container's scrollTop directly.

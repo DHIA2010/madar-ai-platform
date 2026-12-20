@@ -1,10 +1,8 @@
 "use client"
 
-import Image from "next/image"
-
 import { cn } from "@/lib/utils"
-import { ASSETS } from "@/constants/assets"
 import { VerifyEmailPanel } from "@/features/authentication/components"
+import { BrandLogo } from "@/features/business"
 
 export function VerifyEmailForm({ className, ...props }: React.ComponentPropsWithoutRef<"div">) {
   return (
@@ -13,14 +11,7 @@ export function VerifyEmailForm({ className, ...props }: React.ComponentPropsWit
         <div className="flex flex-col gap-6">
           {/* Logo */}
           <div className="flex items-center justify-center gap-2 font-medium">
-            <Image
-              src={ASSETS.logo}
-              alt="مدار MADAR"
-              width={778}
-              height={325}
-              priority
-              className="h-14 w-auto"
-            />
+            <BrandLogo className="h-14 w-auto" />
           </div>
 
           {/* Card */}

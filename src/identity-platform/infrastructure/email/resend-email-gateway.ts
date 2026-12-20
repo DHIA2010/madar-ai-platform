@@ -11,6 +11,9 @@ import { storeWelcomeSubject, storeWelcomeText } from "./store-welcome-copy"
 import type { IdentityPlatformConfig } from "../../configuration"
 
 const BRAND_COLOR = "#7C3AED"
+// Madar Business: its green button on its dark header.
+const BUSINESS_COLOR = "#059669"
+const BUSINESS_HEADER = "#070b12"
 
 function escapeHtml(value: string) {
   return value
@@ -26,11 +29,14 @@ function renderLayout(input: {
   bodyHtml: string
   ctaLabel?: string
   ctaUrl?: string
+  // Madar Business's own customers: its name and colour, not Madar One's.
+  business?: boolean
 }) {
+  const color = input.business ? BUSINESS_COLOR : BRAND_COLOR
   const cta =
     input.ctaLabel && input.ctaUrl
       ? `<tr><td style="padding:28px 0 4px;">
-           <a href="${input.ctaUrl}" style="background:${BRAND_COLOR};color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 24px;border-radius:8px;display:inline-block;">${escapeHtml(input.ctaLabel)}</a>
+           <a href="${input.ctaUrl}" style="background:${color};color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 24px;border-radius:8px;display:inline-block;">${escapeHtml(input.ctaLabel)}</a>
          </td></tr>`
       : ""
 
@@ -43,8 +49,8 @@ function renderLayout(input: {
         <td align="center">
           <table role="presentation" width="480" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:12px;overflow:hidden;max-width:480px;width:100%;">
             <tr>
-              <td style="background:${BRAND_COLOR};padding:20px 32px;">
-                <span style="color:#ffffff;font-size:16px;font-weight:700;letter-spacing:0.02em;">MADAR</span>
+              <td style="background:${input.business ? BUSINESS_HEADER : BRAND_COLOR};padding:20px 32px;">
+                <span style="color:#ffffff;font-size:16px;font-weight:700;letter-spacing:0.02em;">${input.business ? "MADAR BUSINESS" : "MADAR"}</span>
               </td>
             </tr>
             <tr>
@@ -58,7 +64,7 @@ function renderLayout(input: {
             </tr>
             <tr>
               <td style="padding:20px 32px;background:#fafafa;border-top:1px solid #eee;">
-                <span style="font-size:12px;color:#9ca3af;">Madar One &mdash; Madar Business Solutions</span>
+                <span style="font-size:12px;color:#9ca3af;">${input.business ? "Madar Business" : "Madar One &mdash; Madar Business Solutions"}</span>
               </td>
             </tr>
           </table>
@@ -117,16 +123,22 @@ export class ResendEmailGateway implements EmailGateway {
     }
   }
 
-  async sendVerificationEmail(input: { email: string; token: string }) {
-    const url = `${this.config.appUrl.replace(/\/$/, "")}/auth/basic/verify-email?token=${encodeURIComponent(input.token)}`
+  async sendVerificationEmail(input: { email: string; token: string; product?: "business" }) {
+    const business = input.product === "business"
+    // The link carries the product, so the page it opens wears the same brand.
+    const url =
+      `${this.config.appUrl.replace(/\/$/, "")}/auth/basic/verify-email?token=${encodeURIComponent(input.token)}` +
+      (business ? "&product=business" : "")
+    const account = business ? "Madar Business" : "MADAR"
     await this.send({
       to: input.email,
       subject: "Verify your email",
       text: `Verify your email by visiting: ${url}`,
       html: renderLayout({
-        preheader: "Confirm your email address to finish setting up your MADAR account.",
+        business,
+        preheader: `Confirm your email address to finish setting up your ${account} account.`,
         heading: "Verify your email",
-        bodyHtml: "Confirm this is your email address to finish setting up your MADAR account.",
+        bodyHtml: `Confirm this is your email address to finish setting up your ${account} account.`,
         ctaLabel: "Verify email",
         ctaUrl: url,
       }),

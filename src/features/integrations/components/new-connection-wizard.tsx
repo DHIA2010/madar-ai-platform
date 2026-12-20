@@ -63,6 +63,7 @@ import {
 } from "@/components/app"
 
 import { getActiveApplications } from "@/features/applications"
+import { useBusinessShell } from "@/features/business"
 import { useWorkspace, WorkspaceSelector } from "@/features/workspace"
 
 import { useConnectionsCenter } from "../hooks"
@@ -759,7 +760,29 @@ const HERO_ORBIT: Array<{ platform: string; x: number; y: number }> = [
   { platform: "Snapchat Ads", x: 50, y: 92 },
 ]
 
+// The product's own logo: Madar Business has its own, and no store among its platforms.
+function ProductLogo({ width }: { width: number }) {
+  const business = useBusinessShell().active
+  return business ? (
+    <Image
+      src={ASSETS.businessLogo}
+      alt="Madar Business"
+      width={width}
+      height={Math.round(width * 0.48)}
+      className="h-8 w-auto"
+    />
+  ) : (
+    <Image src={ASSETS.logo} alt="MADAR" width={width} height={22} className="h-5 w-auto" />
+  )
+}
+
 function HeroConstellation({ t }: { t: NewConnectionWizardTranslator }) {
+  const business = useBusinessShell().active
+  const orbit = business
+    ? HERO_ORBIT.map((node) =>
+        node.platform === "Salla" ? { ...node, platform: "Google Analytics 4" } : node
+      )
+    : HERO_ORBIT
   return (
     <div
       className="relative h-[210px] w-full max-w-[320px] shrink-0"
@@ -767,7 +790,7 @@ function HeroConstellation({ t }: { t: NewConnectionWizardTranslator }) {
       aria-label={t("heroConstellationAriaLabel")}
     >
       <svg className="absolute inset-0 size-full" viewBox="0 0 100 100" preserveAspectRatio="none">
-        {HERO_ORBIT.map((node) => (
+        {orbit.map((node) => (
           <line
             key={node.platform}
             x1="50"
@@ -783,10 +806,10 @@ function HeroConstellation({ t }: { t: NewConnectionWizardTranslator }) {
       </svg>
 
       <div className="absolute left-1/2 top-1/2 flex h-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-[#dbe6f8] bg-white px-4 shadow-[0_6px_18px_rgba(40,120,255,0.14)]">
-        <Image src={ASSETS.logo} alt="MADAR" width={78} height={22} className="h-5 w-auto" />
+        <ProductLogo width={78} />
       </div>
 
-      {HERO_ORBIT.map((node) => (
+      {orbit.map((node) => (
         <div
           key={node.platform}
           className="absolute -translate-x-1/2 -translate-y-1/2"
@@ -845,7 +868,7 @@ function SyncingHandshake({ platformName }: { platformName: string }) {
   return (
     <div className="flex shrink-0 items-center gap-0">
       <div className="flex h-11 shrink-0 items-center justify-center rounded-full border border-[#dbe6f8] bg-white px-3.5">
-        <Image src={ASSETS.logo} alt="MADAR" width={64} height={20} className="h-5 w-auto" />
+        <ProductLogo width={64} />
       </div>
       <span aria-hidden className="h-px w-7 border-t-2 border-dashed border-[#c3d3e8]" />
       <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[#3fb37f] text-white">
@@ -885,7 +908,7 @@ function SuccessHandshake({
         </span>
         <span aria-hidden className="h-px w-9 border-t-2 border-dashed border-[#c3d3e8]" />
         <div className="flex size-16 shrink-0 items-center justify-center rounded-full border border-[#dbe6f8] bg-white shadow-[0_6px_18px_rgba(11,23,56,0.08)]">
-          <Image src={ASSETS.logo} alt="MADAR" width={64} height={20} className="h-5 w-auto" />
+          <ProductLogo width={64} />
         </div>
       </div>
     </div>
@@ -1005,18 +1028,31 @@ export function NewConnectionWizard() {
   // a connector to list -- so an e-commerce-only account's "Marketing" tab holds Google Analytics
   // alone -- and "All" always shows. Mirrors connections-overview.tsx's own gating and the
   // sidebar's.
+  // Madar Business has no stores: its companies connect ad platforms and their website's
+  // analytics only.
+  const inBusiness = useBusinessShell().active
   const activeApplicationsKey = getActiveApplications(currentOrganization?.settings).join(",")
   const visibleConnectors = useMemo(() => {
     const active = activeApplicationsKey.split(",")
     const advertisingActive = active.includes("advertising")
-    const ecommerceActive = active.includes("ecommerce")
+    const ecommerceActive = !inBusiness && active.includes("ecommerce")
     return CONNECTOR_CATALOG.filter((connector) => {
       const category = getCategoryForConnector(connector.displayName)
       if (category === "Ecommerce") return ecommerceActive
       if (category === "Analytics") return advertisingActive || ecommerceActive
       return advertisingActive
     })
-  }, [activeApplicationsKey])
+  }, [activeApplicationsKey, inBusiness])
+
+  // The first step opens on a platform this account can connect (the list starts with a
+  // store, which Madar Business does not have).
+  useEffect(() => {
+    if (!inBusiness || stepIndex !== 0 || visibleConnectors.length === 0) return
+    const listed = visibleConnectors.some(
+      (connector) => connector.connectorDefinitionId === selectedConnectorDefinitionId
+    )
+    if (!listed) setSelectedConnectorDefinitionId(visibleConnectors[0].connectorDefinitionId)
+  }, [inBusiness, stepIndex, visibleConnectors, selectedConnectorDefinitionId])
   const visibleCategories = useMemo(
     () =>
       PLATFORM_CATEGORIES.filter(
@@ -1918,7 +1954,13 @@ export function NewConnectionWizard() {
 
     const hero = isSuccess
       ? successHero(selectedConnector?.displayName ?? "", t)
-      : heroCopySteps[stepIndex]
+      : inBusiness && stepIndex === 0
+        ? {
+            ...heroCopySteps[0],
+            // Madar Business has no stores to speak of.
+            subtitle: "اربط منصاتك الإعلانية وتحليلات موقعك لترى إنفاقك بجانب عملائك وصفقاتك.",
+          }
+        : heroCopySteps[stepIndex]
     const isFinalStep = stepIndex === 3 && !isSuccess
 
     return (
@@ -2049,7 +2091,19 @@ export function NewConnectionWizard() {
 
       {filteredConnectors.length === 0 ? (
         <div className={cn(PANEL_CLASS, "px-5 py-10 text-center text-[13px]", MUTED_TEXT)}>
-          {t("platformStep.noResults")}
+          {inBusiness && visibleConnectors.length === 0 ? (
+            <span className="flex flex-col items-center gap-3">
+              ابدأ تجربتك في مدار للأعمال أولاً، ثم اربط منصاتك الإعلانية من هنا.
+              <Link
+                href={ROUTES.business}
+                className="rounded-[10px] bg-emerald-600 px-4 py-2 text-[13px] font-bold text-white"
+              >
+                بدء التجربة
+              </Link>
+            </span>
+          ) : (
+            t("platformStep.noResults")
+          )}
         </div>
       ) : (
         <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -3264,6 +3318,7 @@ export function NewConnectionWizard() {
 
   const footerPrimaryDisabled =
     flowStatus !== "idle" ||
+    (stepIndex === 0 && visibleConnectors.length === 0) ||
     isContinueDisabled ||
     isSuccess ||
     (stepIndex === 1 && !selectedConnector) ||

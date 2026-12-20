@@ -1,7 +1,6 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import Image from "next/image"
 import Link from "next/link"
 import { useTranslations } from "next-intl"
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -9,10 +8,11 @@ import { Mail } from "lucide-react"
 import { useForm } from "react-hook-form"
 
 import { cn } from "@/lib/utils"
-import { ASSETS } from "@/constants/assets"
 import { ROUTES } from "@/constants/routes"
 
 import { AppButton, AppForm, AppInput } from "@/components/app"
+
+import { BrandLogo } from "@/features/business"
 
 import { useAuthRecovery } from "../hooks"
 import { type ForgotPasswordFormValues, forgotPasswordSchema } from "../validators"
@@ -79,14 +79,7 @@ export function ForgotPasswordForm({ className, ...props }: React.ComponentProps
   return (
     <div className={cn("flex w-full max-w-md flex-col gap-8", className)} {...props}>
       <div className="flex flex-col items-center gap-6 text-center">
-        <Image
-          src={ASSETS.logo}
-          alt="مدار MADAR"
-          width={778}
-          height={325}
-          priority
-          className="h-14 w-auto"
-        />
+        <BrandLogo className="h-14 w-auto" />
         <div className="space-y-1.5">
           <h1 className="text-2xl font-bold text-slate-900">{t("heading")}</h1>
           <p className="text-sm text-slate-500">

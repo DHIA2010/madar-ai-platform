@@ -44,7 +44,12 @@ export interface RateLimiter {
 }
 
 export interface EmailGateway {
-  sendVerificationEmail(input: { email: string; token: string }): Promise<void>
+  // `product` is set for a Madar Business sign-up: the email then wears that brand.
+  sendVerificationEmail(input: {
+    email: string
+    token: string
+    product?: "business"
+  }): Promise<void>
   sendPasswordResetEmail(input: { email: string; token: string }): Promise<void>
   sendInvitationEmail(input: {
     email: string

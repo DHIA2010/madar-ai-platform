@@ -334,6 +334,7 @@ export class IdentityCommandHandlers {
     await this.deps.emailGateway.sendVerificationEmail({
       email: user.email,
       token: verificationToken,
+      ...(command.product === "business" ? { product: "business" as const } : {}),
     })
 
     await this.audit(

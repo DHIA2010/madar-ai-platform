@@ -8,6 +8,7 @@ import {
   AuthTrustBadge,
   ResetPasswordForm as AuthResetPasswordForm,
 } from "@/features/authentication/components"
+import { BrandSwitch, BusinessAuthPanel } from "@/features/business"
 
 const FEATURE_ICONS = [Lock, KeyRound, ShieldCheck]
 
@@ -22,16 +23,18 @@ export default async function ResetPasswordPage() {
         <AuthResetPasswordForm />
       </div>
 
-      <AuthShowcasePanel
-        eyebrow={t("eyebrow")}
-        heading={t("heading")}
-        description={t("description")}
-        features={features.map((feature, index) => ({
-          ...feature,
-          icon: FEATURE_ICONS[index] ?? ShieldCheck,
-        }))}
-        footer={<AuthTrustBadge />}
-      />
+      <BrandSwitch business={<BusinessAuthPanel />}>
+        <AuthShowcasePanel
+          eyebrow={t("eyebrow")}
+          heading={t("heading")}
+          description={t("description")}
+          features={features.map((feature, index) => ({
+            ...feature,
+            icon: FEATURE_ICONS[index] ?? ShieldCheck,
+          }))}
+          footer={<AuthTrustBadge />}
+        />
+      </BrandSwitch>
     </div>
   )
 }
