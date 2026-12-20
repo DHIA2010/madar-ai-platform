@@ -221,6 +221,7 @@ export interface AdminPlatformSettings {
   quoteTerms: string
   invoiceTerms: string
   metaManageAdsEmails: string
+  metaLeadFormsEmails: string
   googlePlacesApiKey: string
 }
 

@@ -9,6 +9,8 @@ import { newDb } from "pg-mem"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { createIdentityPlatform } from "../bootstrap/create-identity-platform"
+import { BusinessMetaLeadsService } from "../business/meta-leads"
+import { BusinessService } from "../business/service"
 import { classifySource, dateOf, dealStageOf, leadStatusOf, phoneKey } from "../business/sources"
 import { PostgresDatabase } from "../infrastructure/postgres/database"
 import { runIdentityMigrations } from "../infrastructure/postgres/migration-runner"
@@ -173,6 +175,7 @@ async function metaAccount(actor: {
     clicks: "500",
     date_start: today,
   })
+  return connectionId
 }
 
 interface CampaignRow {
@@ -1093,6 +1096,220 @@ describe("Madar Business", () => {
       token
     )
     expect(khalidNow.body.member).toMatchObject({ open: 1, pipeline: 2500 })
+  })
+
+  it("reads the leads of Meta's instant forms, each with the ad that brought it", async () => {
+    const { token, actor } = await signIn("owner@forms.test", "Forms Co")
+    type Status = { connected: boolean; permitted: boolean; leads: number; problem: string | null }
+    const status = () => call<Status>("GET", "/v1/business/meta-leads", token)
+    expect((await status()).body).toMatchObject({ connected: false, permitted: false, leads: 0 })
+
+    const connectionId = await metaAccount(actor)
+    await database.query(
+      `insert into meta_ads_accounts (id, connection_id, account_id, account_name, currency_code,
+         status, is_selected) values ($1, $2, 'act_1', 'Account', 'SAR', 'active', true)`,
+      [randomUUID(), connectionId]
+    )
+    // Connected for reading ads only: the forms cannot be read.
+    expect((await status()).body).toMatchObject({ connected: true, permitted: false })
+
+    // What Meta answers: two ads, one of a leads campaign; that ad has two leads.
+    const asked: string[] = []
+    const meta = (async (input: Parameters<typeof fetch>[0]) => {
+      const url = new URL(String(input))
+      asked.push(`${url.pathname}?${url.searchParams.get("filtering") ?? ""}`)
+      const answer = url.pathname.endsWith("/act_1/ads")
+        ? {
+            data: [
+              {
+                id: "ad-1",
+                name: "Video - Offer",
+                adset: { name: "Decision Makers" },
+                campaign: { name: "Lead Gen Riyadh", objective: "OUTCOME_LEADS" },
+              },
+              {
+                id: "ad-2",
+                name: "Reach",
+                adset: { name: "Broad" },
+                campaign: { name: "Awareness Video", objective: "OUTCOME_AWARENESS" },
+              },
+            ],
+          }
+        : url.pathname.endsWith("/ad-1/leads")
+          ? {
+              data: [
+                {
+                  id: "9001",
+                  created_time: new Date().toISOString(),
+                  field_data: [
+                    { name: "full_name", values: ["نورة السالم"] },
+                    { name: "phone_number", values: ["+966551112233"] },
+                    { name: "work_email", values: ["noura@forms.test"] },
+                    { name: "company_name", values: ["شركة السالم"] },
+                    { name: "job_title", values: ["مديرة التسويق"] },
+                  ],
+                },
+                {
+                  id: "9002",
+                  created_time: new Date().toISOString(),
+                  field_data: [
+                    { name: "first_name", values: ["فهد"] },
+                    { name: "last_name", values: ["العلي"] },
+                    { name: "email", values: ["fahad@forms.test"] },
+                  ],
+                },
+              ],
+            }
+          : { data: [] }
+      return new Response(JSON.stringify(answer), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
+    }) as typeof fetch
+    const book = new BusinessService(database, null, null)
+    const reader = new BusinessMetaLeadsService(
+      database,
+      { resolveAccessToken: async () => "token" },
+      (organizationId, rows) => book.importMetaLeads(organizationId, rows),
+      { fetchFn: meta, apiBaseUrl: "https://meta.test/v21.0" }
+    )
+
+    expect(await reader.sync(actor.organizationId)).toMatchObject({ problem: "no_permission" })
+    await database.query(`update meta_oauth_connections set scopes = $2::jsonb where id = $1`, [
+      connectionId,
+      JSON.stringify(["ads_read", "ads_management", "leads_retrieval"]),
+    ])
+    const first = await reader.sync(actor.organizationId)
+    expect(first).toMatchObject({ ads: 1, fetched: 2, created: 2, problem: null })
+    // The awareness campaign's ad was not asked for leads.
+    expect(asked.some((line) => line.includes("/ad-2/leads"))).toBe(false)
+
+    const leads = await call<{
+      items: Array<{
+        id: string
+        fullName: string | null
+        company: string | null
+        platform: string
+        utmCampaign: string | null
+      }>
+    }>("GET", "/v1/business/leads?platform=meta_ads", token)
+    expect(leads.body.items).toHaveLength(2)
+    const noura = leads.body.items.find((lead) => lead.fullName === "نورة السالم")
+    expect(noura).toMatchObject({
+      company: "شركة السالم",
+      platform: "meta_ads",
+      utmCampaign: "Lead Gen Riyadh",
+    })
+    expect(leads.body.items.some((lead) => lead.fullName === "فهد العلي")).toBe(true)
+    const detail = await call<{
+      origin: string
+      utmContent: string | null
+      utmTerm: string | null
+      notes: string | null
+    }>("GET", `/v1/business/leads/${noura!.id}`, token)
+    expect(detail.body).toMatchObject({
+      origin: "meta_form",
+      utmContent: "Video - Offer",
+      utmTerm: "Decision Makers",
+    })
+    expect(detail.body.notes).toContain("job_title: مديرة التسويق")
+
+    // The campaign's own line counts them, against its spend.
+    const report = await call<{ items: Array<{ name: string; leads: number; spend: number }> }>(
+      "GET",
+      "/v1/business/campaigns",
+      token
+    )
+    expect(report.body.items.find((row) => row.name === "Lead Gen Riyadh")).toMatchObject({
+      leads: 2,
+      spend: 400,
+    })
+
+    // Reading again brings no second copy, and asks Meta only for what is new.
+    const again = await reader.sync(actor.organizationId)
+    expect(again).toMatchObject({ fetched: 2, created: 0 })
+    expect(asked.at(-1)).toContain("GREATER_THAN")
+    expect((await status()).body).toMatchObject({ connected: true, permitted: true, leads: 2 })
+
+    // When Meta lists the Pages the account advertises for, the leads are read form by form with
+    // each Page's own token -- so a lead that came without an ad (Meta's test-lead tool, or the
+    // form opened from the Page) is read too, and one already known through its ad is not doubled.
+    const tokens: string[] = []
+    const byForm = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const url = new URL(String(input))
+      const path = url.pathname
+      tokens.push(`${path} ${new Headers(init?.headers).get("authorization")}`)
+      const data = path.endsWith("/act_1/ads")
+        ? [
+            {
+              id: "ad-1",
+              name: "Video - Offer",
+              adset: { name: "Decision Makers" },
+              campaign: { name: "Lead Gen Riyadh", objective: "OUTCOME_LEADS" },
+            },
+          ]
+        : path.endsWith("/act_1/promote_pages")
+          ? [{ id: "page-1", name: "Forms Co" }]
+          : path.endsWith("/me/accounts")
+            ? [
+                { id: "page-1", access_token: "page-token" },
+                { id: "someone-elses-page", access_token: "other-token" },
+              ]
+            : path.endsWith("/page-1/leadgen_forms")
+              ? [{ id: "form-1", name: "Demo request" }]
+              : path.endsWith("/form-1/leads")
+                ? [
+                    {
+                      id: "9001",
+                      ad_id: "ad-1",
+                      created_time: new Date().toISOString(),
+                      field_data: [{ name: "full_name", values: ["نورة السالم"] }],
+                    },
+                    {
+                      id: "9003",
+                      created_time: new Date().toISOString(),
+                      field_data: [
+                        { name: "full_name", values: ["عميل تجريبي"] },
+                        { name: "email", values: ["test@forms.test"] },
+                      ],
+                    },
+                  ]
+                : []
+      return new Response(JSON.stringify({ data }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
+    }) as typeof fetch
+    const formReader = new BusinessMetaLeadsService(
+      database,
+      { resolveAccessToken: async () => "token" },
+      (organizationId, rows) => book.importMetaLeads(organizationId, rows),
+      { fetchFn: byForm, apiBaseUrl: "https://meta.test/v21.0" }
+    )
+    expect(await formReader.sync(actor.organizationId)).toMatchObject({
+      fetched: 2,
+      created: 1,
+      problem: null,
+    })
+    // The form's leads were asked for with the Page's token; a Page that is not this ad
+    // account's is never touched.
+    expect(tokens).toContain("/v21.0/form-1/leads Bearer page-token")
+    expect(tokens.some((line) => line.includes("someone-elses-page/"))).toBe(false)
+    const organic = await call<{ items: Array<{ id: string; utmCampaign: string | null }> }>(
+      "GET",
+      `/v1/business/leads?search=${encodeURIComponent("عميل تجريبي")}`,
+      token
+    )
+    expect(organic.body.items).toHaveLength(1)
+    expect(organic.body.items[0].utmCampaign).toBeNull()
+    const organicDetail = await call<{ notes: string | null; origin: string }>(
+      "GET",
+      `/v1/business/leads/${organic.body.items[0].id}`,
+      token
+    )
+    expect(organicDetail.body).toMatchObject({ origin: "meta_form" })
+    expect(organicDetail.body.notes).toContain("form: Demo request")
+    expect((await status()).body).toMatchObject({ leads: 3 })
   })
 
   it("is for organizations with the Ad Campaigns app, and keeps each one's leads apart", async () => {

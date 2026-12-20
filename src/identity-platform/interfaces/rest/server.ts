@@ -78,6 +78,7 @@ import { LoyaltyPush, registerLoyaltyPush } from "../../loyalty/push"
 import { MenuPush, registerMenuPush } from "../../menu/push"
 import { BusinessSearchService } from "../../business/search"
 import { BusinessService } from "../../business/service"
+import { BusinessMetaLeadsService } from "../../business/meta-leads"
 import { BusinessSubscriptionsService } from "../../business/subscriptions"
 import { MenuService } from "../../menu/service"
 import { LoyaltyService } from "../../loyalty/service"
@@ -1680,6 +1681,14 @@ export function createIdentityApiServer(
       )
     : null
   if (businessService) businessService.subscriptions = businessSubscriptionsService
+  // Leads from Meta's instant forms, read with the organization's own Meta connection.
+  if (businessService && container.infrastructure.database) {
+    businessService.metaLeads = new BusinessMetaLeadsService(
+      container.infrastructure.database,
+      new MetaOAuthService(new MetaOAuthRepository(container.infrastructure.database)),
+      (organizationId, rows) => businessService.importMetaLeads(organizationId, rows)
+    )
+  }
   const storesAggregationService = container.infrastructure.database
     ? new StoresAggregationService(container.infrastructure.database)
     : null

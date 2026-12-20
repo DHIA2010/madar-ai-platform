@@ -32,6 +32,7 @@ type GeneralSettings = Pick<
   | "quoteTerms"
   | "invoiceTerms"
   | "metaManageAdsEmails"
+  | "metaLeadFormsEmails"
   | "googlePlacesApiKey"
 >
 
@@ -61,6 +62,7 @@ export function MadarAdminSettings() {
           quoteTerms: loaded.quoteTerms ?? "",
           invoiceTerms: loaded.invoiceTerms ?? "",
           metaManageAdsEmails: loaded.metaManageAdsEmails ?? "",
+          metaLeadFormsEmails: loaded.metaLeadFormsEmails ?? "",
           googlePlacesApiKey: loaded.googlePlacesApiKey ?? "",
         })
       )
@@ -317,6 +319,26 @@ export function MadarAdminSettings() {
           className="mt-3 w-full rounded-[10px] border border-border bg-white px-3 py-2.5 text-sm outline-none focus:border-[#1d4fd8]"
           value={settings?.metaManageAdsEmails ?? ""}
           onChange={(event) => update("metaManageAdsEmails", event.target.value)}
+        />
+      </AppCard>
+
+      <AppCard className="rounded-[14px] border-border bg-white p-5 shadow-none">
+        <h2 className="text-base font-bold text-foreground">نماذج ميتا الفورية (مدار للأعمال)</h2>
+        <p className="mt-1 text-sm leading-6 text-muted-foreground">
+          الحسابات المكتوبة هنا يُطلب لها عند ربط ميتا إذن قراءة عملاء النماذج الفورية مع إذن إدارة
+          الإعلانات، فيجلب مدار للأعمال عملاء نماذج فيسبوك وإنستغرام تلقائيًا. اكتب بريد الدخول إلى
+          مدار، بريدًا في كل سطر. بعد موافقة ميتا على الأذونات للتطبيق اكتب * ليشمل الجميع. من كان
+          مربوطًا من قبل يعيد ربط ميتا مرة واحدة.
+        </p>
+        <textarea
+          dir="ltr"
+          rows={3}
+          spellCheck={false}
+          placeholder="name@example.com"
+          aria-label="حسابات نماذج ميتا الفورية"
+          className="mt-3 w-full rounded-[10px] border border-border bg-white px-3 py-2.5 text-sm outline-none focus:border-[#1d4fd8]"
+          value={settings?.metaLeadFormsEmails ?? ""}
+          onChange={(event) => update("metaLeadFormsEmails", event.target.value)}
         />
       </AppCard>
 

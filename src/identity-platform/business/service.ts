@@ -11,6 +11,7 @@ import type { ChannelsAggregationService } from "../channels/channels-service"
 import type { PostgresDatabase } from "../infrastructure/postgres/database"
 import { riyadhToday, toDateString } from "../invoicing/shared"
 import { normalizeUtmValue } from "../tracking/utm"
+import { type BusinessMetaLeadsService, META_LEADS_ORIGIN } from "./meta-leads"
 import { sampleBook } from "./sample"
 import type { BusinessSubscriptionsService } from "./subscriptions"
 import { BusinessTeamService } from "./team"
@@ -433,6 +434,13 @@ interface LeadIndex {
 export class BusinessService {
   // The subscriptions book: the sample data fills and clears it with the rest.
   subscriptions: BusinessSubscriptionsService | null = null
+  // The reader of Meta's instant-form leads, when the server has Meta set up.
+  metaLeads: BusinessMetaLeadsService | null = null
+
+  // Saves what that reader found: one lead per Meta lead, with its campaign, ad set and ad.
+  importMetaLeads(organizationId: string, rows: BusinessLeadRow[]) {
+    return this.importLeads(organizationId, rows, META_LEADS_ORIGIN)
+  }
 
   constructor(
     private readonly db: PostgresDatabase,
@@ -559,6 +567,7 @@ export class BusinessService {
   // The leads of a range, each with its deals and what was collected from it.
   private async facts(organizationId: string, range: Range): Promise<LeadFact[]> {
     await this.mirrorSalesInvoices(organizationId)
+    this.metaLeads?.syncIfDue(organizationId)
     const [leads, deals, invoices] = await Promise.all([
       this.db.query<{
         id: string
@@ -1076,6 +1085,7 @@ export class BusinessService {
       endDate?: string
     }
   ) {
+    this.metaLeads?.syncIfDue(organizationId)
     const where = ["organization_id = $1"]
     const values: unknown[] = [organizationId]
     const add = (clause: (index: number) => string, value: unknown) => {

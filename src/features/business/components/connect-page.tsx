@@ -11,6 +11,7 @@ import {
   FlaskConical,
   Handshake,
   Receipt,
+  RefreshCw,
   Users,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -27,6 +28,7 @@ import { businessService } from "../services/business.service"
 import type { CrmId, ImportKind, LeadPlatform } from "../types/business.types"
 import {
   AD_PLATFORMS,
+  formatFullDay,
   formatNumber,
   PageHeader,
   Panel,
@@ -100,6 +102,107 @@ function Step({ number, children }: { number: number; children: React.ReactNode 
       </span>
       <span>{children}</span>
     </li>
+  )
+}
+
+// Leads from Meta's instant forms (the form that opens inside Facebook or Instagram): read from
+// Meta itself, because they never pass by the company's website.
+function MetaFormsPanel({ canManage, onRead }: { canManage: boolean; onRead: () => void }) {
+  const status = useLoad(() => businessService.metaLeads(), [])
+  const [reading, setReading] = useState(false)
+  const data = status.data
+  // The server has no Meta set up, or the answer failed: nothing to offer.
+  if (!data) return null
+
+  async function read() {
+    setReading(true)
+    try {
+      const result = await businessService.syncMetaLeads()
+      status.setData(result)
+      if (result.problem === "meta_refused") {
+        toast.error("رفضت ميتا القراءة. التفاصيل في البطاقة.")
+      } else if (result.created > 0) {
+        toast.success(`جلبنا ${formatNumber(result.created)} من العملاء الجدد`)
+        onRead()
+      } else {
+        toast.success("لا عملاء جدد في النماذج منذ آخر قراءة")
+      }
+    } catch {
+      toast.error("تعذّرت القراءة الآن. حاول بعد قليل.")
+    } finally {
+      setReading(false)
+    }
+  }
+
+  return (
+    <Panel
+      title="نماذج ميتا الفورية"
+      hint="العملاء الذين يعبّئون النموذج داخل فيسبوك أو إنستغرام دون زيارة موقعك، مع الحملة والمجموعة والإعلان الذي جاء بكل واحد."
+      action={
+        data.permitted && canManage ? (
+          <AppButton
+            size="sm"
+            variant="outline"
+            icon={<RefreshCw />}
+            loading={reading}
+            onClick={read}
+          >
+            جلب الآن
+          </AppButton>
+        ) : !data.connected ? (
+          <AppButton size="sm" asChild>
+            <Link href={ROUTES.integrationsNew}>ربط ميتا</Link>
+          </AppButton>
+        ) : null
+      }
+    >
+      {!data.connected ? (
+        <p className="text-[13px] leading-7 text-muted-foreground">
+          اربط حساب ميتا الإعلاني أولًا، ثم يجلب مدار عملاء النماذج الفورية تلقائيًا.
+        </p>
+      ) : !data.permitted ? (
+        <div className="rounded-xl bg-amber-500/10 px-3.5 py-3 text-[13px] leading-7 text-amber-800 dark:text-amber-200">
+          حساب ميتا مربوط لقراءة الإعلانات فقط. جلب عملاء النماذج يحتاج إذنًا إضافيًا من ميتا لم
+          يُمنح لهذا الربط بعد. عند تفعيله لحسابك أعد ربط ميتا مرة واحدة من{" "}
+          <Link href={ROUTES.integrations} className="font-bold underline underline-offset-2">
+            الحسابات المرتبطة
+          </Link>
+          . حتى ذلك الحين: نزّل ملف العملاء من ميتا واستورده من «استيراد ملف من نظامك».
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-x-8 gap-y-2 text-[13px]">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-300">
+              <CheckCircle2 className="size-4" />
+              مفعّل: يُقرأ تلقائيًا كل ربع ساعة عند فتح الصفحات
+            </span>
+            <span className="text-muted-foreground">
+              عملاء من النماذج:{" "}
+              <span className="font-bold text-foreground tabular-nums">
+                {formatNumber(data.leads)}
+              </span>
+            </span>
+            <span className="text-muted-foreground">
+              آخر قراءة:{" "}
+              <span className="font-bold text-foreground">
+                {data.syncedAt ? formatFullDay(data.syncedAt) : "لم تتم بعد"}
+              </span>
+            </span>
+          </div>
+          {data.problem === "meta_refused" ? (
+            <p className="rounded-xl bg-rose-500/10 px-3.5 py-2.5 text-xs leading-6 text-rose-800 dark:text-rose-200">
+              رفضت ميتا آخر قراءة. الأسباب المعتادة: صاحب الربط ليس له صلاحية العملاء على الصفحة
+              (Leads Access)، أو لا يستطيع الإعلان عليها.
+              {data.detail ? (
+                <span className="mt-1 block opacity-80" dir="ltr">
+                  {data.detail}
+                </span>
+              ) : null}
+            </p>
+          ) : null}
+        </div>
+      )}
+    </Panel>
   )
 }
 
@@ -249,6 +352,8 @@ export function BusinessConnectPage() {
           </Link>
         </p>
       </Panel>
+
+      <MetaFormsPanel canManage={canManage} onRead={() => void setup.reload()} />
 
       <Panel
         title="نظام إدارة العملاء (CRM)"

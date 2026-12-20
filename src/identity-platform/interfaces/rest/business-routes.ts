@@ -176,6 +176,19 @@ export async function handleBusinessRoute(input: {
     return send(200, await service.campaigns(actor, businessRangeSchema.parse(query(url))))
   }
 
+  // Leads from Meta's instant forms: where it stands, and "read now".
+  if (path === "/meta-leads" || path === "/meta-leads/sync") {
+    if (!service.metaLeads) return send(503, unavailable)
+    if (method === "GET" && path === "/meta-leads") {
+      return send(200, await service.metaLeads.status(org))
+    }
+    if (method === "POST" && path === "/meta-leads/sync") {
+      requireManage()
+      const result = await service.metaLeads.sync(org)
+      return send(200, { ...result, ...(await service.metaLeads.status(org)) })
+    }
+  }
+
   // The sales team: everyone's numbers, one person in detail, and the names in use.
   if (method === "GET" && path === "/team") {
     return send(200, await service.teamReport(org, businessRangeSchema.parse(query(url))))

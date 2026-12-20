@@ -62,14 +62,28 @@ export class MetaOAuthRepository
   // Whether this Madar login is one whose Meta connection asks for the permission to manage ads
   // (platform setting metaManageAdsEmails: emails one per line, or "*" for everyone).
   async mayManageAds(userId: string): Promise<boolean> {
+    return this.listedIn("metaManageAdsEmails", userId)
+  }
+
+  // Whether this Madar login's Meta connection also asks for the permissions to read the leads
+  // of instant forms (platform setting metaLeadFormsEmails, written the same way).
+  async mayReadLeadForms(userId: string): Promise<boolean> {
+    return this.listedIn("metaLeadFormsEmails", userId)
+  }
+
+  private async listedIn(
+    setting: "metaManageAdsEmails" | "metaLeadFormsEmails",
+    userId: string
+  ): Promise<boolean> {
     const stored = await this.db.query<{ settings: unknown }>(
       "SELECT settings FROM platform_settings WHERE id = 1"
     )
     const raw = stored.rows[0]?.settings
-    const settings = (typeof raw === "string" ? JSON.parse(raw) : (raw ?? {})) as {
-      metaManageAdsEmails?: unknown
-    }
-    const allowed = String(settings.metaManageAdsEmails ?? "")
+    const settings = (typeof raw === "string" ? JSON.parse(raw) : (raw ?? {})) as Record<
+      string,
+      unknown
+    >
+    const allowed = String(settings[setting] ?? "")
       .split(/[\s,;]+/)
       .map((entry) => entry.trim().toLowerCase())
       .filter(Boolean)

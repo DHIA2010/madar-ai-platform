@@ -347,6 +347,24 @@ describe("meta oauth http flow", () => {
         { permission: "ads_management", status: "declined" },
       ])
     ).toEqual({ asked: "ads_read,ads_management", kept: ["ads_read"] })
+
+    // A login named for the instant forms is asked for the lead and Page permissions as well,
+    // and for "manage ads" with them (Meta reads form leads only with it).
+    await database.query(`update platform_settings set settings = $1::jsonb where id = 1`, [
+      JSON.stringify({ metaLeadFormsEmails: "meta-manage@madar.test" }),
+    ])
+    const forms = await connect([
+      { permission: "ads_read", status: "granted" },
+      { permission: "ads_management", status: "granted" },
+      { permission: "leads_retrieval", status: "granted" },
+      { permission: "pages_show_list", status: "granted" },
+      { permission: "pages_read_engagement", status: "granted" },
+      { permission: "pages_manage_ads", status: "granted" },
+    ])
+    expect(forms.asked).toBe(
+      "ads_read,ads_management,leads_retrieval,pages_show_list,pages_read_engagement,pages_manage_ads"
+    )
+    expect(forms.kept).toContain("leads_retrieval")
   })
 
   it("workspace isolation: a connection created in one workspace is not accessible from a different workspace in the same organization", async () => {

@@ -437,3 +437,23 @@ export interface TeamSummary {
   waiting: number
   responseHours: number | null
 }
+
+// ---- Leads from Meta's instant forms ----
+
+export interface MetaLeadsStatus {
+  // A Meta connection exists / it was granted the permission to read form leads.
+  connected: boolean
+  permitted: boolean
+  syncedAt: string | null
+  problem: "not_connected" | "no_permission" | "meta_refused" | null
+  detail: string | null
+  // Leads that came in this way, in all.
+  leads: number
+}
+
+export interface MetaLeadsSyncResult extends MetaLeadsStatus {
+  ads: number
+  fetched: number
+  created: number
+  updated: number
+}

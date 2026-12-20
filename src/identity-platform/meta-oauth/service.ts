@@ -50,6 +50,14 @@ const DEFAULT_SCOPES = ["ads_read"]
 // Asked for on top of the above for the logins allowed to manage ads from Madar (see
 // MetaOAuthRepository.mayManageAds); campaigns/control-service.ts needs it to switch or delete.
 export const META_MANAGE_ADS_SCOPE = "ads_management"
+// And these, for the logins allowed to read the leads of Meta's instant forms (Madar
+// Business, business/meta-leads.ts reads with them).
+const META_LEAD_FORM_SCOPES = [
+  "leads_retrieval",
+  "pages_show_list",
+  "pages_read_engagement",
+  "pages_manage_ads",
+]
 const META_GRAPH_API_VERSION = "v21.0"
 const META_AUTHORIZATION_URL = `https://www.facebook.com/${META_GRAPH_API_VERSION}/dialog/oauth`
 const META_TOKEN_URL = `https://graph.facebook.com/${META_GRAPH_API_VERSION}/oauth/access_token`
@@ -404,11 +412,15 @@ export class MetaOAuthService {
       resolvedProject.projectId
     )
     const connectionId = existingConnection?.id ?? randomUUID()
-    const scopes =
-      !config.scopes.includes(META_MANAGE_ADS_SCOPE) &&
-      (await this.repository.mayManageAds(actor.userId))
-        ? [...config.scopes, META_MANAGE_ADS_SCOPE]
-        : config.scopes
+    // Reading form leads needs "manage ads" as well (Meta's rule), so that login gets both.
+    const readsLeadForms = await this.repository.mayReadLeadForms(actor.userId)
+    const extra = [
+      ...(readsLeadForms || (await this.repository.mayManageAds(actor.userId))
+        ? [META_MANAGE_ADS_SCOPE]
+        : []),
+      ...(readsLeadForms ? META_LEAD_FORM_SCOPES : []),
+    ]
+    const scopes = [...new Set([...config.scopes, ...extra])]
     const state = createStateToken()
     const now = new Date()
     const expiresAt = new Date(now.getTime() + 10 * 60 * 1000).toISOString()

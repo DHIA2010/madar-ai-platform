@@ -57,6 +57,7 @@ const HEAD = "whitespace-nowrap px-4 py-3 text-start text-xs font-semibold text-
 const ORIGIN_LABEL: Record<string, string> = {
   import: "ملف مستورد",
   form: "نموذج الموقع",
+  meta_form: "نموذج ميتا الفوري",
   manual: "إضافة يدوية",
   sample: "بيانات تجريبية",
   zoho: "Zoho CRM",

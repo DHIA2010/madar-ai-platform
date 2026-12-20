@@ -19,6 +19,8 @@ import type {
   InvoiceStatus,
   LeadPlatform,
   LeadStatus,
+  MetaLeadsStatus,
+  MetaLeadsSyncResult,
   Paged,
   SearchReport,
   SearchStatus,
@@ -107,6 +109,11 @@ export const businessService = {
   // Inside a campaign: its ad groups, or one ad group's ads.
   breakdown: (query: BusinessRange & { campaignId: string; adGroupId?: string }) =>
     client.get<BusinessBreakdown>(withQuery(path("campaigns", "breakdown"), query)),
+
+  // Leads from Meta's instant forms.
+  metaLeads: () => client.get<MetaLeadsStatus>(path("meta-leads")),
+  syncMetaLeads: () =>
+    client.post<Record<string, never>, MetaLeadsSyncResult>(path("meta-leads", "sync"), {}),
 
   // The sales team: everyone's numbers, one person in detail, and the names in use.
   team: (range: BusinessRange) => client.get<TeamReport>(withQuery(path("team"), range)),
