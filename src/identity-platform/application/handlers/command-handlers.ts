@@ -110,7 +110,11 @@ import {
   trialEndFromSettings,
 } from "../../subscriptions/lifecycle"
 import { findBillingSettingsViolations } from "../../subscriptions/billing-controlled-settings"
-import { MADAR_COMPLETE, type SubscriptionApplication } from "../../subscriptions/types"
+import {
+  BUSINESS_TRIAL_DAYS,
+  MADAR_COMPLETE,
+  type SubscriptionApplication,
+} from "../../subscriptions/types"
 
 // Approving/rejecting a request someone already reviewed (two staff at once, or a double click)
 // is a 409, not the 500 the entity's own plain Error used to surface as.
@@ -1600,7 +1604,12 @@ export class IdentityCommandHandlers {
     }
 
     const now = this.now
-    const { trialDays } = await this.deps.repositories.platformSettings.get()
+    const settings = await this.deps.repositories.platformSettings.get()
+    // Madar Business (its trial is of the Ad Campaigns application it runs on) has its own trial length.
+    const trialDays =
+      organizationState.settings.edition === "business" && command.application === "advertising"
+        ? BUSINESS_TRIAL_DAYS
+        : settings.trialDays
     const trialEndsAt = new Date(
       new Date(now).getTime() + trialDays * 24 * 60 * 60 * 1000
     ).toISOString()

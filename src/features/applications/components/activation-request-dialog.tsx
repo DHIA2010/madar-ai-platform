@@ -46,6 +46,8 @@ export interface ActivationRequestTarget {
   // Whether this application hasn't used its one-time free trial yet (and isn't already active/
   // pending) -- shows the free-trial option above the packages when true.
   trialAvailable?: boolean
+  // The trial's length when it is not the platform's usual one (Madar Business: 14 days).
+  trialDays?: number
 }
 
 const ACCEPTED_CONTENT_TYPES = ["image/png", "image/jpeg", "image/webp", "application/pdf"]
@@ -92,7 +94,7 @@ export function ActivationRequestDialog({
   const router = useRouter()
   const catalog = usePricingCatalog()
   const platformSettings = usePublicPlatformSettings()
-  const trialDays = platformSettings?.trialDays ?? FALLBACK_TRIAL_DAYS
+  const trialDays = target?.trialDays ?? platformSettings?.trialDays ?? FALLBACK_TRIAL_DAYS
 
   const pricing = catalog?.find((entry) => entry.application === target?.category)
   const packages = useMemo(() => purchasablePackages(pricing), [pricing])

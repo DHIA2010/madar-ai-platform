@@ -29,6 +29,9 @@ export interface PackageEntitlements {
   invoicing?: boolean
   // WhatsApp campaigns (the WhatsApp messaging app's advanced package).
   whatsappCampaigns?: boolean
+  // Madar Business's own plan: shown to and bought by Madar Business only, never Madar One
+  // (see PricingService.getCatalog).
+  businessEdition?: boolean
   // How many ad platforms (Meta, Google Ads, TikTok, Snapchat) can be connected.
   maxAdPlatforms?: number
   // How many stores (Salla, Zid, Shopify) can be connected.

@@ -891,3 +891,14 @@
 .madar-business a[class~="text-blue-600"] {
   color: #059669;
 }
+
+/* The account button in the page header is drawn with the menu's colours. Madar Business's menu
+   is dark while its header is light, so there the button takes the page's own light surface. */
+.madar-business:not(.dark) [data-slot="header-user"] {
+  background-color: var(--card);
+  border-color: var(--border);
+}
+.madar-business:not(.dark) [data-slot="header-user"]:hover,
+.madar-business:not(.dark) [data-slot="header-user"][data-state="open"] {
+  background-color: var(--muted);
+}

@@ -71,17 +71,19 @@ async function call<T = Record<string, unknown>>(
   return { status: response.status, body: (await response.json()) as T }
 }
 
-async function register(email: string, orgName: string) {
+async function register(email: string, orgName: string, product?: "business") {
   return call<{ verificationToken: string }>("POST", "/v1/auth/register", null, {
     email,
     password: PASSWORD,
     fullName: `${orgName} Owner`,
     organizationName: orgName,
+    ...(product ? { product } : {}),
   })
 }
 
-async function signIn(email: string, orgName: string) {
-  const registration = await register(email, orgName)
+// `product` = signed up through Madar Business's page.
+async function signIn(email: string, orgName: string, product?: "business") {
+  const registration = await register(email, orgName, product)
   await call("POST", "/v1/auth/verify-email", null, { token: registration.body.verificationToken })
   const login = await call<{ session: { accessToken: string } }>("POST", "/v1/auth/login", null, {
     email,
@@ -833,6 +835,81 @@ describe("platform settings", () => {
       null
     )
     expect(publicSettings.body.trialDays).toBe(14)
+  })
+
+  it("sells Madar Business as its own single monthly plan with its own 14-day trial, apart from Madar One", async () => {
+    const staff = await signIn(STAFF_EMAIL, "Madar HQ")
+    const shop = await signIn("owner@shop.test", "Shop")
+    const company = await signIn("owner@company.test", "Company", "business")
+    // (pg-mem cannot merge JSON in SQL, so the settings are written whole.)
+    const before = await database.query<{ settings: Record<string, unknown> }>(
+      `select settings from organizations where id = $1`,
+      [company.actor.organizationId]
+    )
+    await database.query(`update organizations set settings = $2::jsonb where id = $1`, [
+      company.actor.organizationId,
+      JSON.stringify({ ...before.rows[0].settings, edition: "business" }),
+    ])
+    const ads = async (token: string | null, path = "/v1/pricing") =>
+      (await call<PricingEntry[]>("GET", path, token)).body.find(
+        (entry) => entry.application === "advertising"
+      )!.packages
+
+    // Madar One never sees the plan -- signed in or on the public site.
+    const one = await ads(shop.token)
+    expect(one.length).toBeGreaterThan(0)
+    expect(one.some((pkg) => pkg.name === "مدار للأعمال")).toBe(false)
+    expect((await ads(null, "/v1/public/pricing")).some((pkg) => pkg.name === "مدار للأعمال")).toBe(
+      false
+    )
+
+    // Madar Business sees only it: 9,000 SAR a month, no yearly price.
+    const business = await ads(company.token)
+    expect(business).toHaveLength(1)
+    expect(business[0]).toMatchObject({
+      name: "مدار للأعمال",
+      monthlyPriceHalalas: 900_000,
+      yearlyPriceHalalas: null,
+    })
+    // So does a Madar One account that opened Madar Business's pages on its device.
+    expect(await ads(shop.token, "/v1/pricing?edition=business")).toHaveLength(1)
+    // Madar Admin sees every package.
+    expect((await ads(staff.token, "/v1/platform-admin/pricing")).length).toBe(one.length + 1)
+
+    const checkout = (packageId: string, interval: string) =>
+      call<{ amount: number; code?: string }>(
+        "POST",
+        "/v1/billing/moyasar/checkout",
+        company.token,
+        { application: "advertising", packageId, interval }
+      )
+    const paid = await checkout(business[0].id, "monthly")
+    expect(paid.status).toBe(201)
+    expect(paid.body.amount).toBe(900_000)
+    expect((await checkout(business[0].id, "yearly")).status).toBe(409)
+    // Not through Madar One's cheaper Ad Campaigns packages.
+    const cheap = await checkout(one[0].id, "monthly")
+    expect(cheap.status).toBe(409)
+    expect(cheap.body.code).toBe("PACKAGE_NOT_PURCHASABLE")
+
+    // Its free trial is 14 days, whatever the platform's own trial length is.
+    expect(
+      (await call("PATCH", "/v1/platform-admin/settings", staff.token, { trialDays: 7 })).status
+    ).toBe(200)
+    const trialOf = async (who: typeof shop) => {
+      const trial = await call<{ settings: Record<string, string> }>(
+        "POST",
+        `/v1/organizations/${who.actor.organizationId}/application-trials`,
+        who.token,
+        { application: "advertising" }
+      )
+      expect(trial.status).toBe(201)
+      return Math.round(
+        (new Date(trial.body.settings.advertisingTrialEndsAt).getTime() - Date.now()) / 86_400_000
+      )
+    }
+    expect(await trialOf(company)).toBe(14)
+    expect(await trialOf(shop)).toBe(7)
   })
 
   it("starts a Madar Complete trial that opens every application, once", async () => {

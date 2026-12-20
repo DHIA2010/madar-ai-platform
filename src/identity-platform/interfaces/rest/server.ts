@@ -4085,8 +4085,15 @@ export function createIdentityApiServer(
         if (!pricingService) {
           return send(503, { code: "PRICING_UNAVAILABLE", message: "Pricing is unavailable." })
         }
-        // An offer past its last day isn't shown to customers.
-        const catalog = await pricingService.getCatalog({ includeInactive: false })
+        // An offer past its last day isn't shown to customers. Madar Business (the organization's
+        // own edition, or its pages opened on this device) is shown its own plan.
+        const business =
+          url.searchParams.get("edition") === "business" ||
+          (await pricingService.isBusinessOrganization(actor.organizationId))
+        const catalog = await pricingService.getCatalog({
+          includeInactive: false,
+          audience: business ? "business" : "one",
+        })
         return send(
           200,
           catalog.map((entry) => ({
@@ -5910,6 +5917,7 @@ export function createIdentityApiServer(
           packageId: payload.packageId,
           interval: payload.interval,
         })
+        await pricingService.assertPurchaseAllowed(organizationId, purchase)
         const buffer = Buffer.from(payload.attachmentDataBase64, "base64")
         const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
         if (buffer.length === 0 || buffer.length > MAX_ATTACHMENT_BYTES) {

@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils"
 import { ROUTES } from "@/constants/routes"
 
 import { getActiveApplications, type ApplicationCategoryId } from "@/features/applications"
+import { useBusinessShell } from "@/features/business"
 import { useWorkspace } from "@/features/workspace"
 
 import PosSummaryDashboard from "./PosSummaryDashboard"
@@ -64,17 +65,21 @@ export function HomeTabs() {
   // marketplace instead of rendering an empty home page, the same destination the sidebar's own
   // "Home" link is hidden in favor of for a brand-new org (see app-sidebar.tsx's
   // ANY_APPLICATION comment).
-  const isBusinessEdition = currentOrganization?.settings?.edition === "business"
+  // Madar Business is its own product, with its own home and no link back to Madar One. A
+  // Madar One account that opened it on this device (by its address, /business) goes back the
+  // same way: by this page's address with ?one.
+  const { active: inBusiness, edition: isBusinessEdition, leave } = useBusinessShell()
   useEffect(() => {
-    // A Madar Business organization has its own home.
-    if (isBusinessEdition) {
-      router.replace(ROUTES.business)
+    if (inBusiness) {
+      const back = !isBusinessEdition && new URLSearchParams(window.location.search).has("one")
+      if (back) leave()
+      else router.replace(ROUTES.business)
     } else if (visibleTabs.length === 0) {
       router.replace(ROUTES.marketplace)
     }
-  }, [visibleTabs, router, isBusinessEdition])
+  }, [visibleTabs, router, inBusiness, isBusinessEdition, leave])
 
-  if (isBusinessEdition || visibleTabs.length === 0 || !tab) {
+  if (inBusiness || visibleTabs.length === 0 || !tab) {
     return null
   }
 

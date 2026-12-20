@@ -85,6 +85,7 @@ export function NavUser({ variant = "sidebar" }: NavUserProps) {
     variant === "header" ? (
       <button
         type="button"
+        data-slot="header-user"
         className="flex w-[220px] max-w-full cursor-pointer items-center gap-2 rounded-xl border border-sidebar-border bg-sidebar-accent/60 px-3 py-2 text-start transition-colors hover:bg-sidebar-accent data-[state=open]:bg-sidebar-accent"
       >
         <Avatar className="h-9 w-9 rounded-xl shrink-0">

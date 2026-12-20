@@ -2,12 +2,15 @@
 
 import { notFound, useParams } from "next/navigation"
 
+import { ROUTES } from "@/constants/routes"
+
 import {
   ApplicationDetailScreen,
   getApplicationById,
   isMadarCompleteBundle,
   useApplicationsCatalog,
 } from "@/features/applications"
+import { NotInBusiness, useBusinessShell } from "@/features/business"
 
 export default function Page() {
   const params = useParams<{ appId: string }>()
@@ -22,6 +25,12 @@ export default function Page() {
     activateFreeApplication,
   } = useApplicationsCatalog()
   const entry = getApplicationById(params.appId, catalog, bundle)
+
+  // Madar Business has no apps pages (it subscribes from its billing page), whatever the id.
+  const inBusiness = useBusinessShell().active
+  if (inBusiness) {
+    return <NotInBusiness to={ROUTES.accountBilling}>{null}</NotInBusiness>
+  }
 
   if (!entry) {
     notFound()

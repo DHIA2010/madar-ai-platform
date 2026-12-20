@@ -99,6 +99,8 @@ export const packageInputSchema = z.object({
       customReports: z.boolean().optional(),
       invoicing: z.boolean().optional(),
       whatsappCampaigns: z.boolean().optional(),
+      // Madar Business's own plan (kept as it is when the package is edited).
+      businessEdition: z.boolean().optional(),
       // Absent = no limit.
       maxAdPlatforms: z.number().int().min(0).max(100).optional(),
       maxStores: z.number().int().min(0).max(1000).optional(),

@@ -6,7 +6,8 @@ import { useWorkspace } from "@/features/workspace"
 
 // Madar Business is the same app under its own menu and look. An organization that signed up
 // to it (settings.edition = "business") always opens that way. Any other organization opens it
-// on this device by visiting a Madar Business page, and goes back with "مدار ون" in its menu.
+// on this device by visiting a Madar Business page (/business), and goes back by opening
+// /dashboard?one -- there is no link between the two products on screen.
 
 const KEY = "madar-shell"
 const listeners = new Set<() => void>()

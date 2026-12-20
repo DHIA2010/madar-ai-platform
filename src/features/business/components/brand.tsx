@@ -2,12 +2,26 @@
 
 import { type ReactNode, useEffect } from "react"
 import Image from "next/image"
+import { useRouter } from "next/navigation"
 import { ChartNoAxesCombined, Handshake, ShieldCheck, Target, Users } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { ASSETS } from "@/constants/assets"
 
 import { useBusinessDoor } from "../hooks/use-business-door"
+
+import { useBusinessShell } from "@/hooks/use-business-shell"
+
+// Madar Business has no apps page: it is one product, subscribed to from its billing page.
+// Wraps a Madar One page so that Madar Business is sent to `to` instead of seeing it.
+export function NotInBusiness({ children, to }: { children: ReactNode; to: string }) {
+  const { active } = useBusinessShell()
+  const router = useRouter()
+  useEffect(() => {
+    if (active) router.replace(to)
+  }, [active, router, to])
+  return active ? null : children
+}
 
 // The logo on the pages before sign-in: Madar Business's for its own visitors.
 export function BrandLogo({ className }: { className?: string }) {

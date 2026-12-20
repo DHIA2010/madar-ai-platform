@@ -26,6 +26,10 @@ export const MADAR_COMPLETE = "madarComplete"
 export const PURCHASABLE_APPLICATIONS = [...SUBSCRIPTION_APPLICATIONS, MADAR_COMPLETE] as const
 export type PurchasableApplication = (typeof PURCHASABLE_APPLICATIONS)[number]
 
+// Madar Business's free trial is 14 days (decided 20 December 2026), whatever Madar Admin's
+// platform-wide trialDays says for Madar One's applications.
+export const BUSINESS_TRIAL_DAYS = 14
+
 // Applications that come with another application's subscription, at no extra charge: Booking
 // is sold as one package that also opens Loyalty. It is switched on with it, tried with its free
 // trial, and switched off when it ends unless the customer also has it some other way.

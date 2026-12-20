@@ -187,6 +187,8 @@ export function PackageEditorDialog({
               true,
             ])
           ),
+          // Madar Business's plan stays Madar Business's plan.
+          ...(initial?.entitlements?.businessEdition ? { businessEdition: true } : {}),
           ...(maxAdPlatforms.trim() === "" ? {} : { maxAdPlatforms: Number(maxAdPlatforms) }),
           ...(maxStores.trim() === "" ? {} : { maxStores: Number(maxStores) }),
         },

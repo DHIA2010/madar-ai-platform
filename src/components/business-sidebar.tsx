@@ -3,13 +3,12 @@
 import * as React from "react"
 import Image from "next/image"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
 import {
-  ArrowLeftRight,
   Blocks,
   ChartNoAxesCombined,
   BookText,
   Cable,
+  CreditCard,
   FileSignature,
   FileText,
   Globe,
@@ -29,7 +28,6 @@ import {
   ShieldCheck,
   Target,
   TrendingUp,
-  Tv,
   Users,
   Wallet,
 } from "lucide-react"
@@ -40,14 +38,12 @@ import { NavMain } from "@/components/nav-main"
 import {
   Sidebar,
   SidebarContent,
-  SidebarFooter,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar"
 import { usePermissions } from "@/features/authentication"
-import { useBusinessShell } from "@/features/business"
 
 import { ScrollArea } from "./ui/scroll-area"
 
@@ -58,9 +54,7 @@ type BusinessSidebarProps = React.ComponentProps<typeof Sidebar> & {
 // Madar Business's own menu (see features/business use-business-shell): the money pages first,
 // then the ad pages Madar already has, then where the data comes from.
 export function BusinessSidebar({ onHoverChange, ...props }: BusinessSidebarProps) {
-  const router = useRouter()
   const { can } = usePermissions()
-  const { edition, leave } = useBusinessShell()
 
   // The edition's look rides on <html>, so dialogs and menus drawn outside the page wear it too.
   React.useEffect(() => {
@@ -149,10 +143,7 @@ export function BusinessSidebar({ onHoverChange, ...props }: BusinessSidebarProp
     },
     {
       label: "الإعلانات",
-      items: [
-        { title: "القنوات الإعلانية", url: ROUTES.channels, icon: <Tv /> },
-        { title: "إدارة الحملات", url: ROUTES.campaigns, icon: <Megaphone /> },
-      ],
+      items: [{ title: "إدارة الحملات", url: ROUTES.campaigns, icon: <Megaphone /> }],
     },
     {
       label: "الموقع",
@@ -176,6 +167,7 @@ export function BusinessSidebar({ onHoverChange, ...props }: BusinessSidebarProp
     {
       label: "الحساب",
       items: [
+        { title: "الاشتراك والفوترة", url: ROUTES.accountBilling, icon: <CreditCard /> },
         {
           title: "فريق العمل",
           url: ROUTES.administration,
@@ -243,21 +235,6 @@ export function BusinessSidebar({ onHoverChange, ...props }: BusinessSidebarProp
             </div>
           </ScrollArea>
         </SidebarContent>
-        {edition ? null : (
-          <SidebarFooter className="px-3 pb-4 group-data-[collapsible=icon]:hidden" dir="rtl">
-            <button
-              type="button"
-              onClick={() => {
-                leave()
-                router.push(ROUTES.dashboard)
-              }}
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-sidebar-border bg-sidebar-accent px-3 py-2.5 text-xs font-bold text-sidebar-accent-foreground transition-colors hover:border-emerald-400/40"
-            >
-              <ArrowLeftRight className="size-3.5" />
-              الانتقال إلى مدار ون
-            </button>
-          </SidebarFooter>
-        )}
       </Sidebar>
     </div>
   )

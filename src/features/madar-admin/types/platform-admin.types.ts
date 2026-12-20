@@ -133,6 +133,8 @@ export interface PackageEntitlements {
   customReports?: boolean
   invoicing?: boolean
   whatsappCampaigns?: boolean
+  // Madar Business's own plan.
+  businessEdition?: boolean
   maxAdPlatforms?: number
   maxStores?: number
 }

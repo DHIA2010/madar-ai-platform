@@ -64,6 +64,7 @@ export class MoyasarBillingService {
     // The amount comes from the package's current price in Madar Admin -- never from the client.
     // A "contact us" application, an inactive package, or a period with no price is refused here.
     const purchase = await this.pricing.resolvePurchase(input)
+    await this.pricing.assertPurchaseAllowed(actor.organizationId, purchase)
     // An offer is already a reduced price: no coupon on top of it.
     if (purchase.offerYears && input.couponCode) {
       throw ERRORS.conflict(

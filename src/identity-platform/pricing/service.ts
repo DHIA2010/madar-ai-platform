@@ -40,6 +40,7 @@ export function parseEntitlements(value: unknown): PackageEntitlements {
     "customReports",
     "invoicing",
     "whatsappCampaigns",
+    "businessEdition",
   ] as const) {
     if (raw[key] === true) entitlements[key] = true
   }
@@ -168,7 +169,20 @@ export class PricingService {
     this.seeded = true
   }
 
-  async getCatalog(options: { includeInactive: boolean }): Promise<ApplicationPricing[]> {
+  // Madar Business is sold apart from Madar One: its plan (a package marked businessEdition)
+  // is the only Ad Campaigns package Madar Business sees, and Madar One never sees it.
+  // `audience` says who is looking -- "all" for Madar Admin and for pricing a purchase.
+  async getCatalog(options: {
+    includeInactive: boolean
+    audience?: "one" | "business" | "all"
+  }): Promise<ApplicationPricing[]> {
+    const audience = options.audience ?? (options.includeInactive ? "all" : "one")
+    const shown = (pkg: PlatformPackage) => {
+      if (audience === "all") return true
+      const business = pkg.entitlements.businessEdition === true
+      if (audience === "one") return !business
+      return pkg.application === "advertising" ? business : true
+    }
     await this.ensureSeeded()
     const modes = await this.db.query<{
       application: string
@@ -188,8 +202,27 @@ export class PricingService {
       packages: packages.rows
         .map(mapPackage)
         .filter((pkg) => pkg.application === application)
-        .filter((pkg) => options.includeInactive || pkg.isActive),
+        .filter((pkg) => options.includeInactive || pkg.isActive)
+        .filter(shown),
     }))
+  }
+
+  async isBusinessOrganization(organizationId: string): Promise<boolean> {
+    const result = await this.db.query<{ edition: string | null }>(
+      `select settings->>'edition' as edition from organizations where id = $1`,
+      [organizationId]
+    )
+    return result.rows[0]?.edition === "business"
+  }
+
+  // A Madar Business organization subscribes to Madar Business's plan, not to Madar One's
+  // cheaper Ad Campaigns packages (the application underneath is the same).
+  async assertPurchaseAllowed(organizationId: string, purchase: ResolvedPurchase) {
+    if (purchase.application !== "advertising") return
+    if (purchase.package.entitlements.businessEdition === true) return
+    if (await this.isBusinessOrganization(organizationId)) {
+      throw purchaseUnavailable("Madar Business is sold as its own plan.")
+    }
   }
 
   async getPackage(packageId: string): Promise<PlatformPackage> {
@@ -210,7 +243,7 @@ export class PricingService {
     // true = buy the package's multi-year offer instead of one ordinary period.
     offer?: boolean
   }): Promise<ResolvedPurchase> {
-    const pricing = (await this.getCatalog({ includeInactive: false })).find(
+    const pricing = (await this.getCatalog({ includeInactive: false, audience: "all" })).find(
       (entry) => entry.application === input.application
     )
     if (!pricing || !pricing.visible || pricing.mode === "contact") {

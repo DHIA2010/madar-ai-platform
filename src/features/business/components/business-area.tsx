@@ -14,7 +14,7 @@ import { AppButton } from "@/components/app"
 import { getActiveApplications, isTrialAvailable } from "@/features/applications"
 import { useWorkspace } from "@/features/workspace"
 
-import { useBusinessShell } from "../hooks/use-business-shell"
+import { useBusinessShell } from "@/hooks/use-business-shell"
 
 // Wraps every Madar Business page: turns its menu and look on for this device, and -- for an
 // organization that has not started the Ad Campaigns app it runs on -- shows the way in.
@@ -74,11 +74,11 @@ export function BusinessArea({ children }: { children: ReactNode }) {
       <div className="mt-7 flex flex-wrap justify-center gap-3">
         {canTry ? (
           <AppButton size="lg" onClick={start} loading={starting}>
-            ابدأ التجربة المجانية
+            ابدأ تجربتك المجانية لمدة 14 يومًا
           </AppButton>
         ) : (
           <AppButton size="lg" asChild>
-            <Link href={ROUTES.marketplaceDetails("advertising")}>فعّل الاشتراك</Link>
+            <Link href={ROUTES.accountBilling}>فعّل الاشتراك</Link>
           </AppButton>
         )}
       </div>

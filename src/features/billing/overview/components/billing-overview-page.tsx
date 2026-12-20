@@ -14,6 +14,7 @@ import {
   Loader2,
   Printer,
   Receipt,
+  Target,
   Wallet,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -32,6 +33,13 @@ import {
   AppTableHeader,
   AppTableRow,
 } from "@/components/app"
+
+import {
+  ActivationRequestDialog,
+  type ActivationRequestTarget,
+  useApplicationsCatalog,
+} from "@/features/applications"
+import { useBusinessShell } from "@/features/business"
 
 import {
   type BillingOverview,
@@ -171,6 +179,21 @@ export function BillingOverviewPage() {
   // When the data arrived: "days left" counts from here.
   const [loadedAt, setLoadedAt] = useState(0)
   const receiptRef = useRef<HTMLDivElement>(null)
+  // Madar Business is one product with no apps page: it is subscribed to and renewed here.
+  const business = useBusinessShell().active
+  const { trialAvailableByCategory, submitActivationRequest, startTrial, activateFreeApplication } =
+    useApplicationsCatalog()
+  const [subscribing, setSubscribing] = useState<ActivationRequestTarget | null>(null)
+  const subscribeToBusiness = () =>
+    setSubscribing({
+      applicationId: "advertising-campaigns",
+      category: "advertising",
+      name: "مدار للأعمال",
+      icon: Target,
+      iconWrapperClassName: "bg-emerald-50 text-emerald-600",
+      trialAvailable: trialAvailableByCategory.advertising,
+      trialDays: 14,
+    })
 
   useEffect(() => {
     let cancelled = false
@@ -206,7 +229,11 @@ export function BillingOverviewPage() {
     `${new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount)} ${currency === "SAR" ? t("sar") : currency}`
 
   const appName = (application: string) =>
-    t.has(`applications.${application}`) ? t(`applications.${application}`) : application
+    business && application === "advertising"
+      ? "مدار للأعمال"
+      : t.has(`applications.${application}`)
+        ? t(`applications.${application}`)
+        : application
   const intervalLabel = (interval: string | null) => (interval ? t(`intervals.${interval}`) : "—")
   const daysLeft = (endsAt: string | null) =>
     endsAt ? Math.max(0, Math.ceil((new Date(endsAt).getTime() - loadedAt) / DAY_MS)) : null
@@ -237,7 +264,11 @@ export function BillingOverviewPage() {
     <div dir={dir} className="flex flex-col gap-4">
       <div>
         <h1 className={cn("text-2xl font-bold", HEADING)}>{t("heading")}</h1>
-        <p className={cn("mt-1 text-sm", MUTED)}>{t("subheading")}</p>
+        <p className={cn("mt-1 text-sm", MUTED)}>
+          {business
+            ? "اشتراكك في مدار للأعمال وكل فواتيرك ومدفوعاتك في مكان واحد."
+            : t("subheading")}
+        </p>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -263,9 +294,9 @@ export function BillingOverviewPage() {
           <AppButton
             variant="outline"
             className="h-10 rounded-full border-[#c4d5f0] px-4 text-[13px] font-semibold text-[#2878ff] hover:bg-[#eef4ff]"
-            onClick={() => router.push(ROUTES.marketplace)}
+            onClick={() => (business ? subscribeToBusiness() : router.push(ROUTES.marketplace))}
           >
-            {t("subscriptions.browse")}
+            {business ? "اشترك في مدار للأعمال" : t("subscriptions.browse")}
           </AppButton>
         </div>
 
@@ -278,8 +309,22 @@ export function BillingOverviewPage() {
           </div>
         ) : subscriptions.length === 0 ? (
           <div className={cn(PANEL, "p-8 text-center")}>
-            <p className={cn("text-[14px] font-bold", HEADING)}>{t("subscriptions.emptyTitle")}</p>
-            <p className={cn("mt-1 text-[13px]", MUTED)}>{t("subscriptions.emptyDescription")}</p>
+            <p className={cn("text-[14px] font-bold", HEADING)}>
+              {business ? "لا يوجد اشتراك بعد" : t("subscriptions.emptyTitle")}
+            </p>
+            <p className={cn("mt-1 text-[13px]", MUTED)}>
+              {business
+                ? "اشترك في مدار للأعمال لتربط منصاتك الإعلانية بعملائك المحتملين وصفقاتك."
+                : t("subscriptions.emptyDescription")}
+            </p>
+            {business ? (
+              <AppButton
+                className="mt-4 h-10 rounded-[10px] bg-emerald-600 px-5 text-[13px] font-semibold text-white hover:bg-emerald-700"
+                onClick={subscribeToBusiness}
+              >
+                اشترك الآن
+              </AppButton>
+            ) : null}
           </div>
         ) : (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -351,6 +396,7 @@ export function BillingOverviewPage() {
                     <AppButton
                       className="h-10 rounded-full bg-[#2878ff] text-[13px] font-semibold text-white hover:bg-[#1f63d6]"
                       onClick={() => {
+                        if (business) return subscribeToBusiness()
                         const appId = MARKETPLACE_ID[subscription.application]
                         router.push(appId ? ROUTES.marketplaceDetails(appId) : ROUTES.marketplace)
                       }}
@@ -606,6 +652,16 @@ export function BillingOverviewPage() {
           </div>
         ) : null}
       </AppDialog>
+      <ActivationRequestDialog
+        key={subscribing?.applicationId ?? "none"}
+        target={subscribing}
+        onOpenChange={(open) => {
+          if (!open) setSubscribing(null)
+        }}
+        onSubmit={submitActivationRequest}
+        onStartTrial={startTrial}
+        onActivateFree={activateFreeApplication}
+      />
     </div>
   )
 }

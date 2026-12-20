@@ -67,8 +67,9 @@ const sessionManager = createSessionManager()
 const client = createHttpDataClient({ getSession: () => sessionManager.restore() })
 
 export const pricingService = {
-  getCatalog(): Promise<ApplicationPricing[]> {
-    return client.get(PRICING_ENDPOINT)
+  // `business` = the prices of Madar Business (its one plan) instead of Madar One's.
+  getCatalog(business = false): Promise<ApplicationPricing[]> {
+    return client.get(business ? `${PRICING_ENDPOINT}?edition=business` : PRICING_ENDPOINT)
   },
   getPublicSettings(): Promise<PublicPlatformSettings> {
     return client.get(PUBLIC_SETTINGS_ENDPOINT)
