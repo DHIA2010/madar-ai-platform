@@ -1876,6 +1876,13 @@ export const salesLeadSchema = z.object({
   // What kind of business it is, asked so the team can tell a merchant from someone who isn't
   // one before calling. Optional: a page loaded before the question existed doesn't send it.
   businessType: z.enum(SALES_LEAD_BUSINESS_TYPES).optional(),
+  // The person's own name, on forms that ask for it (Madar Business's contact page).
+  contactName: z
+    .string()
+    .trim()
+    .max(160)
+    .optional()
+    .transform((value) => (value ? value : null)),
 })
 
 // The form's last step: which Madar apps the lead is interested in, and anything else in words.

@@ -19,6 +19,8 @@ export interface SalesLeadInput {
   attribution?: LeadAttribution | null
   // The kind of business they said they run.
   businessType?: SalesLeadBusinessType | null
+  // The person who filled the form, when it asked.
+  contactName?: string | null
 }
 
 // As the team reads it, on the lead and in the WhatsApp alert.
@@ -111,6 +113,7 @@ export class SalesLeadService {
       email: input.email,
       attribution: input.attribution ?? null,
       businessTypeLabel: input.businessType ? BUSINESS_TYPE_LABEL[input.businessType] : null,
+      contactName: input.contactName ?? null,
     })
     // Not awaited: the form doesn't wait for WhatsApp.
     void this.leadAlerts?.notify({

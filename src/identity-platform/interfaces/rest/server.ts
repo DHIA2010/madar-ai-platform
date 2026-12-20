@@ -2741,6 +2741,7 @@ export function createIdentityApiServer(
                 email: body.email,
                 attribution: body.attribution ?? null,
                 businessType: body.businessType ?? null,
+                contactName: body.contactName ?? null,
               },
               { ipAddress: context.ipAddress, userAgent: context.userAgent }
             )

@@ -188,6 +188,7 @@ export function MadarBusinessContactPage({ topic }: { topic?: string | null }) {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           companyName: values.companyName.trim(),
+          contactName: values.fullName.trim(),
           phone: normalizePhone(values.phone.trim()),
           email: values.email.trim(),
           website,
@@ -204,7 +205,6 @@ export function MadarBusinessContactPage({ topic }: { topic?: string | null }) {
       setStatus("details")
       // For Google Tag Manager: the form was sent and saved (no personal data).
       pushDataLayerEvent("generate_lead", { form_name: FORM_NAME, lead_id: body.id ?? null })
-      if (body.id) void addNote(body.id, `الاسم: ${values.fullName.trim()}`)
     } catch {
       setStatus("failed")
     }

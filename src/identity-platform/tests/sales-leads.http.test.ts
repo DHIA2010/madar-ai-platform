@@ -178,16 +178,19 @@ describe("sales leads", () => {
       companyName: "شركة النور للبرمجيات",
       phone: "0555556666",
       businessType: "b2b",
+      contactName: "  سارة الأحمد ",
     })
     expect(business.status).toBe(201)
-    const tagged = await database.query<{ tags: unknown }>(
-      "SELECT tags FROM crm_leads WHERE company_name = $1",
+    const tagged = await database.query<{ tags: unknown; contact_name: string | null }>(
+      "SELECT tags, contact_name FROM crm_leads WHERE company_name = $1",
       ["شركة النور للبرمجيات"]
     )
     const businessTags = tagged.rows[0]?.tags
     expect(typeof businessTags === "string" ? JSON.parse(businessTags) : businessTags).toEqual([
       "مدار للأعمال",
     ])
+    // The person's name is the lead's contact name, not a tag.
+    expect(tagged.rows[0]?.contact_name).toBe("سارة الأحمد")
 
     const unknown = await submitLead({
       companyName: "شركة",
