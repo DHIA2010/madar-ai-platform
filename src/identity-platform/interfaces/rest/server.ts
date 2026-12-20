@@ -78,6 +78,8 @@ import { LoyaltyPush, registerLoyaltyPush } from "../../loyalty/push"
 import { MenuPush, registerMenuPush } from "../../menu/push"
 import { BusinessSearchService } from "../../business/search"
 import { BusinessService } from "../../business/service"
+import { BusinessCrmService } from "../../business/crm/service"
+import { ZohoCrmConnector } from "../../business/crm/zoho"
 import { BusinessMetaLeadsService } from "../../business/meta-leads"
 import { BusinessSubscriptionsService } from "../../business/subscriptions"
 import { MenuService } from "../../menu/service"
@@ -1681,6 +1683,35 @@ export function createIdentityApiServer(
       )
     : null
   if (businessService) businessService.subscriptions = businessSubscriptionsService
+  // The company's CRM: Madar's own by default, or Zoho read with the company's sign-in.
+  let zohoAccountsUrl = "https://accounts.zoho.com"
+  if (businessService && container.infrastructure.database) {
+    const settings = container.platformSettings
+    businessService.crm = new BusinessCrmService(
+      container.infrastructure.database,
+      encryptSecret,
+      decryptSecret,
+      async (provider) => {
+        if (provider !== "zoho") return null
+        const { zohoClientId, zohoClientSecret } = await settings.get()
+        return zohoClientId && zohoClientSecret
+          ? { clientId: zohoClientId, clientSecret: zohoClientSecret }
+          : null
+      },
+      { zoho: new ZohoCrmConnector(() => zohoAccountsUrl) },
+      businessService
+    )
+    // The Zoho region of Madar's registration, kept fresh from the settings.
+    const refreshZoho = () =>
+      settings
+        .get()
+        .then((loaded) => {
+          zohoAccountsUrl = loaded.zohoAccountsUrl || "https://accounts.zoho.com"
+        })
+        .catch(() => {})
+    void refreshZoho()
+    setInterval(refreshZoho, 60_000).unref()
+  }
   // Leads from Meta's instant forms, read with the organization's own Meta connection.
   if (businessService && container.infrastructure.database) {
     businessService.metaLeads = new BusinessMetaLeadsService(

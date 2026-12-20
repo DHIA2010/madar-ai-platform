@@ -3,7 +3,6 @@
 import { useMemo, useState } from "react"
 import Link from "next/link"
 import {
-  BellRing,
   Check,
   CheckCircle2,
   Copy,
@@ -36,17 +35,8 @@ import {
   SkeletonBlock,
   SourceIcon,
 } from "./business-ui"
+import { CrmPanel } from "./crm-panel"
 import { ImportDialog } from "./import-dialog"
-
-const CRMS: Array<{ id: CrmId; name: string; mark: string; color: string }> = [
-  { id: "zoho", name: "Zoho CRM", mark: "Z", color: "#e42527" },
-  { id: "hubspot", name: "HubSpot", mark: "H", color: "#ff7a59" },
-  { id: "salesforce", name: "Salesforce", mark: "S", color: "#00a1e0" },
-  { id: "pipedrive", name: "Pipedrive", mark: "P", color: "#017737" },
-  { id: "odoo", name: "Odoo", mark: "O", color: "#714b67" },
-  { id: "bitrix24", name: "Bitrix24", mark: "B", color: "#0b9fd8" },
-  { id: "dynamics", name: "Microsoft Dynamics", mark: "D", color: "#0b53ce" },
-]
 
 // What each ad platform fills in by itself when the ad is clicked: the campaign and the ad.
 const LINK_TAGS: Partial<Record<LeadPlatform, string>> = {
@@ -355,48 +345,12 @@ export function BusinessConnectPage() {
 
       <MetaFormsPanel canManage={canManage} onRead={() => void setup.reload()} />
 
-      <Panel
-        title="نظام إدارة العملاء (CRM)"
-        hint="الربط المباشر قادم: سيقرأ مدار العملاء والصفقات والفواتير من نظامك تلقائيًا. اختر نظامك لنبلغك عند توفره."
-      >
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {CRMS.map((crm) => {
-            const on = data.crmInterest.includes(crm.id)
-            return (
-              <div key={crm.id} className="rounded-2xl border border-border/70 bg-background p-4">
-                <div className="flex items-center justify-between">
-                  <span
-                    className="flex size-10 items-center justify-center rounded-xl text-lg font-black text-white"
-                    style={{ background: crm.color }}
-                    aria-hidden
-                  >
-                    {crm.mark}
-                  </span>
-                  <span className="rounded-full bg-muted px-2 py-0.5 text-[10.5px] font-bold text-muted-foreground">
-                    قريبًا
-                  </span>
-                </div>
-                <p className="mt-3 text-[13px] font-bold text-foreground" dir="ltr">
-                  {crm.name}
-                </p>
-                <AppButton
-                  variant={on ? "secondary" : "outline"}
-                  size="sm"
-                  className="mt-3 w-full"
-                  disabled={!canManage}
-                  icon={on ? <Check /> : <BellRing />}
-                  onClick={() => interest(crm.id, !on)}
-                >
-                  {on ? "سنبلغك" : "أبلغني عند توفره"}
-                </AppButton>
-              </div>
-            )
-          })}
-        </div>
-        <p className="mt-3 text-xs leading-6 text-muted-foreground">
-          حتى ذلك الحين يعمل كل شيء بطريقتين: استيراد ملف من نظامك، أو كود الموقع أدناه.
-        </p>
-      </Panel>
+      <CrmPanel
+        canManage={canManage}
+        interested={data.crmInterest}
+        onInterest={interest}
+        onChanged={() => void setup.reload()}
+      />
 
       <Panel
         title="استيراد ملف من نظامك"

@@ -9,6 +9,9 @@ import { newDb } from "pg-mem"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { createIdentityPlatform } from "../bootstrap/create-identity-platform"
+import { FlowReader } from "../business/crm/flow"
+import { BusinessCrmService } from "../business/crm/service"
+import { ZohoCrmConnector } from "../business/crm/zoho"
 import { BusinessMetaLeadsService } from "../business/meta-leads"
 import { BusinessService } from "../business/service"
 import { classifySource, dateOf, dealStageOf, leadStatusOf, phoneKey } from "../business/sources"
@@ -1310,6 +1313,439 @@ describe("Madar Business", () => {
     expect(organicDetail.body).toMatchObject({ origin: "meta_form" })
     expect(organicDetail.body.notes).toContain("form: Demo request")
     expect((await status()).body).toMatchObject({ leads: 3 })
+  })
+
+  it("reads every CRM's own stage names into one flow", () => {
+    const zoho = new FlowReader("zoho")
+    expect(zoho.lead("Not Contacted")).toBe("new")
+    expect(zoho.lead("Attempted to Contact")).toBe("contacted")
+    expect(zoho.lead("Pre-Qualified")).toBe("mql")
+    expect(zoho.lead("Junk Lead")).toBe("unqualified")
+    // Turned into a contact with a deal: qualified, not yet a customer.
+    expect(zoho.lead("Converted")).toBe("sql")
+    expect(zoho.deal("Needs Analysis")).toEqual({ stage: "open", step: "qualification" })
+    expect(zoho.deal("Proposal/Price Quote")).toEqual({ stage: "open", step: "proposal" })
+    expect(zoho.deal("Negotiation/Review")).toEqual({ stage: "open", step: "negotiation" })
+    expect(zoho.deal("Closed-Lost to Competition")).toEqual({ stage: "lost", step: null })
+
+    // HubSpot keeps one contact moving through lifecycle stages.
+    const hubspot = new FlowReader("hubspot")
+    expect(hubspot.lead("Marketing Qualified Lead")).toBe("mql")
+    expect(hubspot.lead("Opportunity")).toBe("sql")
+    expect(hubspot.lead("Customer")).toBe("converted")
+    expect(hubspot.deal("Contract Sent")).toEqual({ stage: "open", step: "negotiation" })
+
+    const salesforce = new FlowReader("salesforce")
+    expect(salesforce.lead("Open - Not Contacted")).toBe("new")
+    expect(salesforce.lead("Closed - Not Converted")).toBe("unqualified")
+    expect(salesforce.deal("Prospecting")).toEqual({ stage: "open", step: "qualification" })
+
+    const dynamics = new FlowReader("dynamics")
+    expect(dynamics.lead("Cannot Contact")).toBe("unqualified")
+    expect(dynamics.deal("Propose")).toEqual({ stage: "open", step: "proposal" })
+    expect(dynamics.deal("Won")).toEqual({ stage: "won", step: null })
+
+    // A stage the company invented is read from the word itself...
+    expect(zoho.deal("Legal Sign-off")).toEqual({ stage: "open", step: "negotiation" })
+    expect(zoho.deal("عرض سعر مرسل")).toEqual({ stage: "open", step: "proposal" })
+    // ...unless the company said what it means.
+    const chosen = new FlowReader("zoho", {
+      lead: { contacted: "sql" },
+      deal: { "legal sign-off": { stage: "won", step: null } },
+    })
+    expect(chosen.lead("Contacted")).toBe("sql")
+    expect(chosen.deal("Legal  Sign-Off")).toEqual({ stage: "won", step: null })
+  })
+
+  it("reads a company's Zoho CRM into the same leads and deals, joined to the ad that brought them", async () => {
+    const { token, actor } = await signIn("owner@zoho.test", "Zoho Co")
+    const setup = await call<{ captureKey: string }>("GET", "/v1/business/setup", token)
+    // Madar's website code caught this person first, from a Snapchat ad.
+    const caught = await call<{ id: string }>(
+      "POST",
+      `/v1/public/business/leads/${setup.body.captureKey}`,
+      undefined,
+      { email: "Sara@Firm.test", name: "Sara", utm_source: "snapchat", sccid: "click-1" }
+    )
+    expect(caught.status).toBe(201)
+
+    // What Zoho answers.
+    const asked: Array<{ path: string; since: string | null; auth: string | null }> = []
+    let modified = "2026-12-20T09:00:00+03:00"
+    let saraStatus = "Contacted"
+    const zoho = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const url = new URL(String(input))
+      const headers = new Headers(init?.headers)
+      asked.push({
+        path: `${url.host}${url.pathname}?${url.searchParams.get("module") ?? ""}`,
+        since: headers.get("if-modified-since"),
+        auth: headers.get("authorization"),
+      })
+      const answer = (body: unknown, status = 200) =>
+        new Response(status === 204 ? null : JSON.stringify(body), {
+          status,
+          headers: { "content-type": "application/json" },
+        })
+      if (url.pathname === "/oauth/v2/token") {
+        const form = new URLSearchParams(String(init?.body))
+        if (form.get("client_secret") !== "zoho-secret") return answer({ error: "invalid_client" })
+        return answer({
+          access_token: "access-1",
+          ...(form.get("grant_type") === "authorization_code"
+            ? { refresh_token: "refresh-1" }
+            : {}),
+          api_domain: "https://www.zohoapis.sa",
+          expires_in: 3600,
+        })
+      }
+      if (url.pathname === "/oauth/v2/token/revoke") return answer({ status: "success" })
+      if (url.pathname.endsWith("/users"))
+        return answer({ users: [{ email: "admin@zoho-co.test" }] })
+      if (url.pathname.endsWith("/settings/fields")) {
+        const zohoModule = url.searchParams.get("module")
+        if (zohoModule === "Leads") {
+          return answer({
+            fields: [
+              ...["First_Name", "Last_Name", "Full_Name", "Company", "Email", "Phone", "Mobile"],
+              ...["Lead_Source", "Owner", "Created_Time", "Modified_Time", "Converted__s"],
+              ...["Converted_Deal", "GCLID", "UTM_Campaign__c"],
+            ]
+              .map((api_name) => ({ api_name, field_label: api_name }) as Record<string, unknown>)
+              .concat({
+                api_name: "Lead_Status",
+                pick_list_values: ["Not Contacted", "Contacted", "Pre-Qualified", "Junk Lead"].map(
+                  (display_value) => ({ display_value, type: "used" })
+                ),
+              }),
+          })
+        }
+        if (zohoModule === "Deals") {
+          return answer({
+            fields: [
+              ...["Deal_Name", "Amount", "Closing_Date", "Account_Name", "Contact_Name"],
+              ...["Owner", "Created_Time", "Modified_Time", "Reason_For_Loss__s"],
+            ]
+              .map((api_name) => ({ api_name, field_label: api_name }) as Record<string, unknown>)
+              .concat({
+                api_name: "Stage",
+                pick_list_values: [
+                  { display_value: "Qualification", deal_category: "Open" },
+                  { display_value: "Negotiation/Review", deal_category: "Open" },
+                  // The company's own word for a signed deal: Zoho says it closes one as won.
+                  { display_value: "تم التوريد", deal_category: "Closed Won" },
+                  { display_value: "Closed Lost", deal_category: "Closed Lost" },
+                ].map((value) => ({ ...value, type: "used" })),
+              }),
+          })
+        }
+        // This plan has no Invoices module.
+        return answer(
+          { code: "INVALID_MODULE", message: "the module name given seems to be invalid" },
+          400
+        )
+      }
+      if (url.pathname.endsWith("/Invoices")) {
+        return answer(
+          { code: "INVALID_MODULE", message: "the module name given seems to be invalid" },
+          400
+        )
+      }
+      // Nothing changed since the last read.
+      if (headers.get("if-modified-since") && saraStatus === "Contacted") return answer(null, 204)
+      if (url.pathname.endsWith("/Leads")) {
+        expect(url.searchParams.get("converted")).toBe("both")
+        expect(url.searchParams.get("fields")).toContain("UTM_Campaign__c")
+        return answer({
+          data: [
+            {
+              id: "100",
+              Full_Name: "Sara Al-Ahmad",
+              Company: "Firm",
+              Email: "sara@firm.test",
+              Lead_Status: saraStatus,
+              Owner: { name: "فهد", id: "9" },
+              Created_Time: "2026-12-18T10:00:00+03:00",
+              Modified_Time: modified,
+            },
+            {
+              id: "101",
+              First_Name: "Omar",
+              Last_Name: "Saleh",
+              Mobile: "0551234567",
+              Lead_Status: "Pre-Qualified",
+              Lead_Source: "Google AdWords",
+              GCLID: "gclid-7",
+              UTM_Campaign__c: "Search - Brand",
+              Created_Time: "2026-12-19T10:00:00+03:00",
+              Modified_Time: modified,
+            },
+            {
+              id: "102",
+              Full_Name: "Huda Nasser",
+              Email: "huda@other.test",
+              Lead_Status: "Contacted",
+              Converted__s: true,
+              Converted_Deal: { name: "Huda deal", id: "500" },
+              Created_Time: "2026-12-10T10:00:00+03:00",
+              Modified_Time: modified,
+            },
+          ],
+          info: { more_records: false },
+        })
+      }
+      if (url.pathname.endsWith("/Deals")) {
+        return answer({
+          data: [
+            {
+              id: "500",
+              Deal_Name: "Huda deal",
+              Stage: "Negotiation/Review",
+              Amount: 40000,
+              Account_Name: { name: "Other Co", id: "70" },
+              Contact_Name: { name: "Huda Nasser", id: "80" },
+              Owner: { name: "فهد", id: "9" },
+              Created_Time: "2026-12-12T10:00:00+03:00",
+              Modified_Time: modified,
+            },
+            {
+              // No converted lead points at this one: found through its contact's email.
+              id: "501",
+              Deal_Name: "Sara deal",
+              Stage: "تم التوريد",
+              Amount: "12,000",
+              Closing_Date: "2026-12-19",
+              Contact_Name: { name: "Sara", id: "81" },
+              Created_Time: "2026-12-18T12:00:00+03:00",
+              Modified_Time: modified,
+            },
+          ],
+          info: { more_records: false },
+        })
+      }
+      if (url.pathname.endsWith("/Contacts")) {
+        expect(url.searchParams.get("ids")?.split(",").sort()).toEqual(["80", "81"])
+        return answer({
+          data: [
+            { id: "80", Email: "huda@other.test" },
+            { id: "81", Email: "sara@firm.test" },
+          ],
+          info: { more_records: false },
+        })
+      }
+      return answer({ code: "NOT_FOUND" }, 404)
+    }) as typeof fetch
+
+    const book = new BusinessService(database, null, null)
+    const crm = new BusinessCrmService(
+      database,
+      (plain) => `sealed:${plain}`,
+      (sealed) => sealed.replace(/^sealed:/, ""),
+      async () => ({ clientId: "zoho-id", clientSecret: "zoho-secret" }),
+      { zoho: new ZohoCrmConnector(() => "https://accounts.zoho.com", zoho) },
+      book
+    )
+
+    // Before anything: Madar's own CRM, and Zoho on offer.
+    expect(await crm.status(actor.organizationId)).toMatchObject({
+      provider: "madar",
+      connected: false,
+      available: ["zoho"],
+    })
+
+    const start = await crm.start(actor.organizationId, actor.userId, "zoho", "https://api.test")
+    const sent = new URL(start.url)
+    expect(sent.origin).toBe("https://accounts.zoho.com")
+    expect(sent.searchParams.get("redirect_uri")).toBe(
+      "https://api.test/v1/public/business/crm/callback"
+    )
+    expect(sent.searchParams.get("scope")).toContain("ZohoCRM.modules.leads.READ")
+    const state = sent.searchParams.get("state") as string
+
+    // A made-up answer is turned away; Zoho's own lands on the page as connected. The company
+    // is in Zoho's Saudi region, which is where the sign-in is finished.
+    expect(await crm.callback({ state: "nope", code: "x" })).toContain("crm=expired")
+    const landed = await crm.callback({
+      state,
+      code: "code-1",
+      location: "sa",
+      "accounts-server": "https://accounts.zoho.sa",
+    })
+    expect(landed).toContain("/business/connect/?crm=connected")
+    expect(asked.some((entry) => entry.path.startsWith("accounts.zoho.sa/oauth/v2/token"))).toBe(
+      true
+    )
+    // The same answer cannot be used twice.
+    expect(await crm.callback({ state, code: "code-1" })).toContain("crm=expired")
+
+    const first = await crm.sync(actor.organizationId)
+    // Invoices are not in this company's plan: said, and the rest is read.
+    expect(first.problem).toBe("partial")
+    expect(
+      asked.every(
+        (entry) => !entry.path.includes("zohoapis") || entry.auth === "Zoho-oauthtoken access-1"
+      )
+    ).toBe(true)
+
+    const leads = await call<{
+      items: Array<{
+        id: string
+        fullName: string | null
+        status: string
+        platform: string
+        owner: string | null
+        utmCampaign: string | null
+      }>
+    }>("GET", "/v1/business/leads", token)
+    // Three people, not four: Sara is the lead Madar caught, now joined to her Zoho record.
+    expect(leads.body.items).toHaveLength(3)
+    const sara = leads.body.items.find((lead) => lead.id === caught.body.id)
+    expect(sara).toMatchObject({
+      fullName: "Sara Al-Ahmad",
+      // Her deal was won in Zoho, so she is a customer; the Snapchat ad keeps the credit.
+      status: "converted",
+      platform: "snapchat_ads",
+      owner: "فهد",
+    })
+    const omar = leads.body.items.find((lead) => lead.fullName === "Omar Saleh")
+    expect(omar).toMatchObject({
+      status: "mql",
+      platform: "google_ads",
+      utmCampaign: "Search - Brand",
+    })
+    // Converted in Zoho, with an open deal: sales qualified.
+    expect(leads.body.items.find((lead) => lead.fullName === "Huda Nasser")?.status).toBe("sql")
+
+    const deals = await call<{
+      items: Array<{
+        title: string
+        stage: string
+        step: string | null
+        amount: number
+        leadId: string | null
+        origin: string
+      }>
+    }>("GET", "/v1/business/deals", token)
+    expect(deals.body.items).toHaveLength(2)
+    expect(deals.body.items.find((deal) => deal.title === "Huda deal")).toMatchObject({
+      stage: "open",
+      step: "negotiation",
+      amount: 40000,
+      origin: "zoho",
+    })
+    // The company's own word for "won", as Zoho itself marks it; tied to Sara by her email.
+    expect(deals.body.items.find((deal) => deal.title === "Sara deal")).toMatchObject({
+      stage: "won",
+      step: null,
+      amount: 12000,
+      leadId: caught.body.id,
+    })
+
+    const status = await crm.status(actor.organizationId)
+    expect(status).toMatchObject({
+      provider: "zoho",
+      connected: true,
+      account: "admin@zoho-co.test",
+      counts: { leads: 2, deals: 2, invoices: 0 },
+    })
+    expect(status.stages.lead.map((stage) => stage.label)).toEqual([
+      "Not Contacted",
+      "Contacted",
+      "Pre-Qualified",
+      "Junk Lead",
+    ])
+    expect(status.stages.deal.find((stage) => stage.label === "تم التوريد")).toMatchObject({
+      stage: "won",
+    })
+
+    // A second read asks Zoho only for what changed, and brings no second copy.
+    const again = await crm.sync(actor.organizationId)
+    expect(again.leads).toMatchObject({ created: 0, updated: 0 })
+    expect(asked.at(-1)?.since).toMatch(/^2026-12-20T05:5\d:00\+00:00$/)
+
+    // The company says its "Pre-Qualified" means sales accepted the lead: read again that way.
+    const matched = await crm.saveStages(actor.organizationId, {
+      lead: { "Pre-Qualified": "sql" },
+      deal: { "Negotiation/Review": { stage: "open", step: "proposal" } },
+    })
+    expect(matched.stages.lead.find((stage) => stage.label === "Pre-Qualified")?.status).toBe("sql")
+    const after = await call<{ items: Array<{ fullName: string | null; status: string }> }>(
+      "GET",
+      "/v1/business/leads",
+      token
+    )
+    expect(after.body.items.find((lead) => lead.fullName === "Omar Saleh")?.status).toBe("sql")
+    const moved = await call<{ items: Array<{ title: string; step: string | null }> }>(
+      "GET",
+      "/v1/business/deals",
+      token
+    )
+    expect(moved.body.items.find((deal) => deal.title === "Huda deal")?.step).toBe("proposal")
+
+    // Zoho changes Sara's record: the change arrives, her source and her won deal stay.
+    saraStatus = "Junk Lead"
+    modified = "2026-12-20T11:00:00+03:00"
+    const third = await crm.sync(actor.organizationId)
+    expect(third.leads.updated).toBeGreaterThan(0)
+    const kept = await call<{ status: string; platform: string }>(
+      "GET",
+      `/v1/business/leads/${caught.body.id}`,
+      token
+    )
+    expect(kept.body.platform).toBe("snapchat_ads")
+
+    // Back to Madar's own CRM: the sign-in is dropped, what was read stays.
+    const madar = await crm.useMadar(actor.organizationId)
+    expect(madar).toMatchObject({ provider: "madar", connected: false })
+    expect(
+      asked.some((entry) => entry.path.startsWith("accounts.zoho.sa/oauth/v2/token/revoke"))
+    ).toBe(true)
+    expect((await crm.sync(actor.organizationId)).leads).toMatchObject({ created: 0, updated: 0 })
+    expect(
+      (await call<{ items: unknown[] }>("GET", "/v1/business/leads", token)).body.items
+    ).toHaveLength(3)
+  })
+
+  it("lets Madar's own CRM move a deal through the flow's steps", async () => {
+    const { token } = await signIn("owner@own-crm.test", "Own CRM Co")
+    const lead = await call<{ id: string }>("POST", "/v1/business/leads", token, {
+      fullName: "خالد",
+      phone: "0557770001",
+    })
+    const made = await call<{ deals: Array<{ id: string; step: string | null }> }>(
+      "POST",
+      "/v1/business/deals",
+      token,
+      { leadId: lead.body.id, title: "عقد سنوي", amount: 5000 }
+    )
+    expect(made.body.deals[0]).toMatchObject({ step: "qualification" })
+    const dealId = made.body.deals[0].id
+    const list = async () =>
+      (
+        await call<{ items: Array<{ id: string; stage: string; step: string | null }> }>(
+          "GET",
+          "/v1/business/deals",
+          token
+        )
+      ).body.items.find((deal) => deal.id === dealId)
+
+    await call("PATCH", `/v1/business/deals/${dealId}`, token, { step: "negotiation" })
+    expect(await list()).toMatchObject({ stage: "open", step: "negotiation" })
+    await call("PATCH", `/v1/business/deals/${dealId}`, token, { stage: "won" })
+    expect(await list()).toMatchObject({ stage: "won", step: null })
+    // Reopened: back at the start of the flow.
+    await call("PATCH", `/v1/business/deals/${dealId}`, token, { stage: "open" })
+    expect(await list()).toMatchObject({ stage: "open", step: "qualification" })
+
+    // The CRM page answers for a company that connected nothing: Madar's own.
+    const status = await call<{ provider: string; connected: boolean; available: string[] }>(
+      "GET",
+      "/v1/business/crm",
+      token
+    )
+    expect(status.body).toMatchObject({ provider: "madar", connected: false, available: [] })
+    expect(
+      (await call("POST", "/v1/business/crm/connect", token, { provider: "zoho" })).status
+    ).toBe(400)
   })
 
   it("is for organizations with the Ad Campaigns app, and keeps each one's leads apart", async () => {

@@ -33,6 +33,7 @@ import type {
 } from "../types/business.types"
 import { BizDialog, BizSelect, Field as FormField } from "./biz-dialog"
 import {
+  CRM_NAME,
   DealStagePill,
   formatDay,
   formatFullDay,
@@ -69,6 +70,9 @@ export function BusinessLeadsPage() {
   const params = useSearchParams()
   const { can } = usePermissions()
   const canManage = can("campaigns:manage")
+  // The outside CRM the company's leads are read from, if any.
+  const crm = useLoad(() => businessService.crm(), [])
+  const outside = crm.data && crm.data.provider !== "madar" ? crm.data.provider : null
   // Opened from a campaign's row: that campaign's leads, in the range it was read by.
   const campaign = params.get("campaign") ?? undefined
   const campaignName = params.get("name")
@@ -134,6 +138,14 @@ export function BusinessLeadsPage() {
           </>
         ) : null}
       </PageHeader>
+
+      {outside ? (
+        <p className="rounded-2xl border border-border/70 bg-muted/40 px-4 py-3 text-[13px] leading-6 text-muted-foreground">
+          عملاؤكم المحتملون يُقرؤون من{" "}
+          <span className="font-bold text-foreground">{CRM_NAME[outside]}</span>، وكل واحد مربوط
+          بالإعلان الذي جاء به. تغيير الحالة يتم هناك، ويظهر هنا خلال ربع ساعة.
+        </p>
+      ) : null}
 
       {owner !== undefined ? (
         <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-primary/25 bg-accent/60 px-4 py-2.5 text-sm">

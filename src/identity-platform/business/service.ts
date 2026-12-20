@@ -1,3 +1,5 @@
+import { type CrmProvider, type DealStep, FlowReader, PLAIN_FLOW, type StageMap } from "./crm/flow"
+import type { BusinessCrmService } from "./crm/service"
 import { randomBytes, randomUUID } from "node:crypto"
 
 import type { AuthenticatedActor } from "../application/dto/identity-dtos"
@@ -22,10 +24,8 @@ import {
   classifySource,
   CLICK_ID_FIELDS,
   dateOf,
-  dealStageOf,
   emailKey,
   invoiceStatusOf,
-  leadStatusOf,
   phoneKey,
   type DealStage,
   type InvoiceStatus,
@@ -322,6 +322,8 @@ type DealRecord = {
   title: string
   company: string | null
   stage: DealStage
+  // Where an open deal stands (null on a closed one, and on deals from before steps).
+  step?: string | null
   stage_label: string | null
   amount: string | number
   owner_name: string | null
@@ -334,6 +336,8 @@ function dealView(row: DealRecord) {
   return {
     id: row.id,
     origin: row.origin,
+    externalId: row.external_id,
+    step: row.stage === "open" ? ((row.step ?? "qualification") as DealStep) : null,
     leadId: row.lead_id,
     title: row.title,
     company: row.company,
@@ -429,11 +433,15 @@ interface LeadIndex {
   byExternal: Map<string, string>
   byEmail: Map<string, string>
   byPhone: Map<string, string>
+  // The leads that already carry a CRM's own id.
+  linked: Set<string>
 }
 
 export class BusinessService {
   // The subscriptions book: the sample data fills and clears it with the rest.
   subscriptions: BusinessSubscriptionsService | null = null
+  // The company's CRM (Madar's own or one outside it), see crm/service.ts.
+  crm: BusinessCrmService | null = null
   // The reader of Meta's instant-form leads, when the server has Meta set up.
   metaLeads: BusinessMetaLeadsService | null = null
 
@@ -568,6 +576,7 @@ export class BusinessService {
   private async facts(organizationId: string, range: Range): Promise<LeadFact[]> {
     await this.mirrorSalesInvoices(organizationId)
     this.metaLeads?.syncIfDue(organizationId)
+    this.crm?.syncIfDue(organizationId)
     const [leads, deals, invoices] = await Promise.all([
       this.db.query<{
         id: string
@@ -1086,6 +1095,7 @@ export class BusinessService {
     }
   ) {
     this.metaLeads?.syncIfDue(organizationId)
+    this.crm?.syncIfDue(organizationId)
     const where = ["organization_id = $1"]
     const values: unknown[] = [organizationId]
     const add = (clause: (index: number) => string, value: unknown) => {
@@ -1336,7 +1346,7 @@ export class BusinessService {
 
   async createDeal(
     organizationId: string,
-    input: { leadId: string; title: string; amount: number; stage: DealStage }
+    input: { leadId: string; title: string; amount: number; stage: DealStage; step?: DealStep }
   ) {
     const lead = await this.db.query<{
       company: string | null
@@ -1351,8 +1361,8 @@ export class BusinessService {
     const now = this.now()
     await this.db.query(
       `insert into biz_deals (id, organization_id, origin, lead_id, title, company, contact_email,
-         contact_phone, stage, amount, opened_at, closed_at, owner_name)
-       values ($1, $2, 'manual', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+         contact_phone, stage, amount, opened_at, closed_at, owner_name, step)
+       values ($1, $2, 'manual', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
       [
         randomUUID(),
         organizationId,
@@ -1367,6 +1377,7 @@ export class BusinessService {
         input.stage === "open" ? null : now,
         // The deal starts with the lead's salesperson.
         lead.rows[0].owner_name,
+        input.stage === "open" ? (input.step ?? "qualification") : null,
       ]
     )
     await this.liftLead(organizationId, input.leadId, input.stage, true)
@@ -1378,6 +1389,7 @@ export class BusinessService {
     id: string,
     patch: {
       stage?: DealStage
+      step?: DealStep
       amount?: number
       lostReason?: string | null
       owner?: string | null
@@ -1393,13 +1405,15 @@ export class BusinessService {
     const closedAt = stage === "open" ? null : deal.stage === stage ? deal.closed_at : this.now()
     await this.db.query(
       `update biz_deals set stage = $3, stage_label = $4, amount = $5, lost_reason = $6,
-         closed_at = $7, owner_name = $8, updated_at = now()
+         closed_at = $7, owner_name = $8, step = $9, updated_at = now()
        where organization_id = $1 and id = $2`,
       [
         organizationId,
         id,
         stage,
-        patch.stage && patch.stage !== deal.stage ? null : deal.stage_label,
+        (patch.stage && patch.stage !== deal.stage) || (patch.step && patch.step !== deal.step)
+          ? null
+          : deal.stage_label,
         patch.amount ?? Number(deal.amount),
         stage === "lost"
           ? patch.lostReason !== undefined
@@ -1408,6 +1422,7 @@ export class BusinessService {
           : null,
         closedAt,
         patch.owner !== undefined ? patch.owner || null : deal.owner_name,
+        stage === "open" ? (patch.step ?? deal.step ?? "qualification") : null,
       ]
     )
     if (deal.lead_id) await this.liftLead(organizationId, deal.lead_id, stage, true)
@@ -1765,7 +1780,8 @@ export class BusinessService {
     organizationId: string,
     origin: string,
     input: LeadInput,
-    id: string = randomUUID()
+    id: string = randomUUID(),
+    flow: FlowReader = PLAIN_FLOW
   ) {
     const derived = this.leadColumns(input)
     await this.db.query(
@@ -1786,7 +1802,7 @@ export class BusinessService {
         input.phone,
         derived.emailKey,
         derived.phoneKey,
-        leadStatusOf(input.status),
+        flow.lead(input.status),
         input.status,
         input.owner,
         input.utmSource,
@@ -1814,7 +1830,8 @@ export class BusinessService {
     organizationId: string,
     id: string,
     fresh: LeadInput,
-    keepSource: boolean
+    keepSource: boolean,
+    flow: FlowReader = PLAIN_FLOW
   ) {
     const found = await this.db.query<LeadRecord>(
       `select * from biz_leads where organization_id = $1 and id = $2`,
@@ -1847,7 +1864,7 @@ export class BusinessService {
     }
     const derived = this.leadColumns(merged)
     // A status the sheet states replaces ours; a sheet without one leaves ours alone.
-    const status = fresh.status ? leadStatusOf(fresh.status) : old.status
+    const status = fresh.status ? flow.lead(fresh.status) : old.status
     await this.db.query(
       `update biz_leads set external_id = $3, full_name = $4, company = $5, email = $6, phone = $7,
          email_key = $8, phone_key = $9, status = $10, status_label = $11, owner_name = $12,
@@ -1895,9 +1912,17 @@ export class BusinessService {
     }>(`select id, external_id, email_key, phone_key from biz_leads where organization_id = $1`, [
       organizationId,
     ])
-    const index: LeadIndex = { byExternal: new Map(), byEmail: new Map(), byPhone: new Map() }
+    const index: LeadIndex = {
+      byExternal: new Map(),
+      byEmail: new Map(),
+      byPhone: new Map(),
+      linked: new Set(),
+    }
     for (const row of found.rows) {
-      if (row.external_id) index.byExternal.set(row.external_id, row.id)
+      if (row.external_id) {
+        index.byExternal.set(row.external_id, row.id)
+        index.linked.add(row.id)
+      }
       if (row.email_key) index.byEmail.set(row.email_key, row.id)
       if (row.phone_key) index.byPhone.set(row.phone_key, row.id)
     }
@@ -1905,21 +1930,31 @@ export class BusinessService {
   }
 
   private static remember(index: LeadIndex, id: string, input: LeadInput) {
-    if (input.externalId) index.byExternal.set(input.externalId, id)
+    if (input.externalId) {
+      index.byExternal.set(input.externalId, id)
+      index.linked.add(id)
+    }
     const email = emailKey(input.email)
     const phone = phoneKey(input.phone)
     if (email) index.byEmail.set(email, id)
     if (phone) index.byPhone.set(phone, id)
   }
 
-  private static known(index: LeadIndex, input: LeadInput) {
-    // A row with its own id is that row and no other, even when two leads share a phone.
-    if (input.externalId) return index.byExternal.get(input.externalId) ?? null
-    return (
+  // `adopt`: the row comes from the company's CRM, read live. A person Madar already caught
+  // (the website code, an instant form) and that no CRM record owns yet IS that CRM record:
+  // the two are joined, so the lead keeps the ad that brought it and takes the CRM's stage.
+  private static known(index: LeadIndex, input: LeadInput, adopt = false) {
+    const same =
       index.byEmail.get(emailKey(input.email) ?? "") ??
       index.byPhone.get(phoneKey(input.phone) ?? "") ??
       null
-    )
+    // A row with its own id is that row and no other, even when two leads share a phone.
+    if (input.externalId) {
+      const own = index.byExternal.get(input.externalId) ?? null
+      if (own || !adopt) return own
+      return same && !index.linked.has(same) ? same : null
+    }
+    return same
   }
 
   // ---- Import (a file exported from a CRM, read in the browser) ----
@@ -1937,6 +1972,55 @@ export class BusinessService {
     return this.importInvoices(organizationId, input.rows, origin)
   }
 
+  // What a connected CRM holds, read live (crm/service.ts): the same three imports, read in
+  // that company's own stage names, with a lead Madar already caught joined to its CRM record.
+  async importCrm(
+    organizationId: string,
+    provider: CrmProvider,
+    map: StageMap,
+    read: { leads: BusinessLeadRow[]; deals: BusinessDealRow[]; invoices: BusinessInvoiceRow[] }
+  ) {
+    const flow = new FlowReader(provider, map)
+    const leads = await this.importLeads(organizationId, read.leads, provider, flow, true)
+    const deals = await this.importDeals(organizationId, read.deals, provider, flow)
+    const invoices = await this.importInvoices(organizationId, read.invoices, provider)
+    return { leads, deals, invoices }
+  }
+
+  // The company changed what its stage names mean: its CRM's records are read again in the
+  // new meaning. Only records that still carry the CRM's own word are touched.
+  async rereadStages(organizationId: string, provider: CrmProvider, map: StageMap) {
+    const flow = new FlowReader(provider, map)
+    const leads = await this.db.query<{ status_label: string }>(
+      `select distinct status_label from biz_leads
+       where organization_id = $1 and origin = $2 and status_label is not null`,
+      [organizationId, provider]
+    )
+    for (const row of leads.rows) {
+      await this.db.query(
+        `update biz_leads set status = $4, updated_at = now()
+         where organization_id = $1 and origin = $2 and status_label = $3
+           and status <> 'converted'`,
+        [organizationId, provider, row.status_label, flow.lead(row.status_label)]
+      )
+    }
+    const deals = await this.db.query<{ stage_label: string }>(
+      `select distinct stage_label from biz_deals
+       where organization_id = $1 and origin = $2 and stage_label is not null`,
+      [organizationId, provider]
+    )
+    for (const row of deals.rows) {
+      const place = flow.deal(row.stage_label)
+      await this.db.query(
+        `update biz_deals set stage = $4, step = $5,
+           closed_at = case when $6::boolean then null else coalesce(closed_at, updated_at) end,
+           updated_at = now()
+         where organization_id = $1 and origin = $2 and stage_label = $3`,
+        [organizationId, provider, row.stage_label, place.stage, place.step, place.stage === "open"]
+      )
+    }
+  }
+
   // The first contact time a file gives; the earliest one known stays.
   private async keepFirstContact(organizationId: string, leadId: string, at: Date | null) {
     if (!at) return
@@ -1948,7 +2032,13 @@ export class BusinessService {
     )
   }
 
-  private async importLeads(organizationId: string, rows: BusinessLeadRow[], origin: string) {
+  private async importLeads(
+    organizationId: string,
+    rows: BusinessLeadRow[],
+    origin: string,
+    flow: FlowReader = PLAIN_FLOW,
+    adopt = false
+  ) {
     const index = await this.leadIndex(organizationId)
     const result = { created: 0, updated: 0, invalid: 0 }
     for (const row of rows) {
@@ -1957,14 +2047,15 @@ export class BusinessService {
         continue
       }
       const input: LeadInput = { ...row, leadAt: dateOf(row.createdAt) }
-      const known = BusinessService.known(index, input)
+      const known = BusinessService.known(index, input, adopt)
       const contactedAt = dateOf(row.contactedAt)
       if (known) {
-        await this.mergeLead(organizationId, known, input, false)
+        // A lead joined to its CRM record keeps the source Madar itself saw.
+        await this.mergeLead(organizationId, known, input, adopt, flow)
         await this.keepFirstContact(organizationId, known, contactedAt)
         result.updated += 1
       } else {
-        const id = await this.insertLead(organizationId, origin, input)
+        const id = await this.insertLead(organizationId, origin, input, randomUUID(), flow)
         await this.keepFirstContact(organizationId, id, contactedAt)
         BusinessService.remember(index, id, input)
         result.created += 1
@@ -1975,7 +2066,12 @@ export class BusinessService {
     return result
   }
 
-  private async importDeals(organizationId: string, rows: BusinessDealRow[], origin: string) {
+  private async importDeals(
+    organizationId: string,
+    rows: BusinessDealRow[],
+    origin: string,
+    flow: FlowReader = PLAIN_FLOW
+  ) {
     const index = await this.leadIndex(organizationId)
     const existing = await this.db.query<{
       id: string
@@ -2005,7 +2101,7 @@ export class BusinessService {
         index.byEmail.get(emailKey(row.email) ?? "") ??
         index.byPhone.get(phoneKey(row.phone) ?? "") ??
         null
-      const stage = dealStageOf(row.stage)
+      const { stage, step } = flow.deal(row.stage)
       const openedAt = dateOf(row.openedAt)
       const closedAt = stage === "open" ? null : (dateOf(row.closedAt) ?? openedAt ?? this.now())
       const known = row.externalId
@@ -2024,6 +2120,7 @@ export class BusinessService {
         row.owner,
         stage === "lost" ? row.lostReason : null,
         closedAt,
+        step,
       ]
       if (known) {
         await this.db.query(
@@ -2032,7 +2129,8 @@ export class BusinessService {
              contact_email = coalesce($7, contact_email),
              contact_phone = coalesce($8, contact_phone), stage = $9, stage_label = $10,
              amount = $11, owner_name = coalesce($12, owner_name), lost_reason = $13,
-             closed_at = $14, opened_at = coalesce($15, opened_at), updated_at = now()
+             closed_at = $14, step = $15, opened_at = coalesce($16, opened_at),
+             updated_at = now()
            where organization_id = $1 and id = $2`,
           [organizationId, known, ...values, openedAt]
         )
@@ -2042,8 +2140,8 @@ export class BusinessService {
         await this.db.query(
           `insert into biz_deals (id, organization_id, origin, external_id, lead_id, title,
              company, contact_email, contact_phone, stage, stage_label, amount, owner_name,
-             lost_reason, closed_at, opened_at)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+             lost_reason, closed_at, step, opened_at)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
           [id, organizationId, origin, ...values, openedAt ?? this.now()]
         )
         if (row.externalId) byExternal.set(row.externalId, id)

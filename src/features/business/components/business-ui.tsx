@@ -18,7 +18,14 @@ import { cn } from "@/lib/utils"
 
 import { AppDateRangeFilter } from "@/components/app"
 
-import type { DealStage, InvoiceStatus, LeadPlatform, LeadStatus } from "../types/business.types"
+import type {
+  CrmProvider,
+  DealStage,
+  DealStep,
+  InvoiceStatus,
+  LeadPlatform,
+  LeadStatus,
+} from "../types/business.types"
 
 import { PlatformBadge } from "@/components/platform-badge"
 
@@ -127,6 +134,20 @@ export const DEAL_STAGE_LABEL: Record<DealStage, string> = {
   open: "مفتوحة",
   won: "مكسوبة",
   lost: "خاسرة",
+}
+// The steps an open deal moves through, the same whatever CRM it lives in.
+export const DEAL_STEP_LABEL: Record<DealStep, string> = {
+  qualification: "تأهيل",
+  proposal: "عرض سعر",
+  negotiation: "تفاوض",
+}
+export const DEAL_STEPS: DealStep[] = ["qualification", "proposal", "negotiation"]
+export const CRM_NAME: Record<CrmProvider, string> = {
+  madar: "مدار CRM",
+  zoho: "Zoho CRM",
+  hubspot: "HubSpot",
+  salesforce: "Salesforce",
+  dynamics: "Microsoft Dynamics",
 }
 export const INVOICE_STATUS_LABEL: Record<InvoiceStatus, string> = {
   draft: "مسودة",

@@ -1,5 +1,6 @@
 import { z } from "zod"
 
+import { DEAL_STEPS } from "./crm/flow"
 import { DEAL_STAGES, LEAD_PLATFORMS, LEAD_STATUSES } from "./sources"
 
 // What Madar Business's routes accept.
@@ -237,10 +238,13 @@ export const businessDealCreateSchema = z.object({
   title: z.string().trim().min(2).max(200),
   amount: z.coerce.number().min(0).max(999_999_999),
   stage: z.enum(DEAL_STAGES).default("open"),
+  step: z.enum(DEAL_STEPS).optional(),
 })
 
 export const businessDealPatchSchema = z.object({
   stage: z.enum(DEAL_STAGES).optional(),
+  // Where the open deal stands in the flow.
+  step: z.enum(DEAL_STEPS).optional(),
   amount: z.coerce.number().min(0).max(999_999_999).optional(),
   lostReason: z.string().trim().max(200).nullable().optional(),
   owner: z.string().trim().max(120).nullable().optional(),
@@ -252,6 +256,9 @@ export const businessTeamMemberSchema = z.object({
   startDate: day.optional(),
   endDate: day.optional(),
 })
+
+// The CRMs outside Madar that can be connected (the ones with a connector).
+export const businessCrmConnectSchema = z.object({ provider: z.enum(["zoho"]) })
 
 export const businessCrmInterestSchema = z.object({
   crm: z.enum(["zoho", "hubspot", "salesforce", "pipedrive", "odoo", "bitrix24", "dynamics"]),

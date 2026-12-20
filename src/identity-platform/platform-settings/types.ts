@@ -33,6 +33,13 @@ export interface PlatformSettings {
   // Meta connection also asks for the lead and Page permissions. "*" means everyone, once
   // Meta's App Review has granted them to the app.
   metaLeadFormsEmails: string
+  // Madar's own registration with Zoho (api-console.zoho.com, a "server-based
+  // application"), for Madar Business companies that connect their Zoho CRM. The accounts
+  // address is the Zoho region the registration was made in (https://accounts.zoho.com,
+  // https://accounts.zoho.sa ...); empty means .com.
+  zohoClientId: string
+  zohoClientSecret: string
+  zohoAccountsUrl: string
   // The key of Google's Places service, for the sales team's prospect finder (crm/prospects.ts).
   googlePlacesApiKey: string
 }
@@ -55,6 +62,9 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   invoiceTerms: "",
   metaManageAdsEmails: "",
   metaLeadFormsEmails: "",
+  zohoClientId: "",
+  zohoClientSecret: "",
+  zohoAccountsUrl: "",
   googlePlacesApiKey: "",
 }
 

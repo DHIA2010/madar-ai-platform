@@ -3,6 +3,7 @@ import { ERRORS } from "../../application/errors/IdentityError"
 import { BUSINESS_CAPTURE_JS } from "../../business/capture-script"
 import {
   businessCaptureSchema,
+  businessCrmConnectSchema,
   businessCrmInterestSchema,
   businessDealCreateSchema,
   businessDealListSchema,
@@ -65,6 +66,12 @@ export async function handlePublicBusinessRoute(input: {
   if (method === "OPTIONS") return send(204, null)
   if (method === "GET" && path === "/capture.js") {
     input.sendScript(BUSINESS_CAPTURE_JS, { ...CORS, "cache-control": "public, max-age=300" })
+    return true
+  }
+  // A CRM's answer to its sign-in page: always ends on the app's own page.
+  if (method === "GET" && path === "/crm/callback") {
+    if (!service?.crm) return send(503, unavailable)
+    input.redirect(await service.crm.callback(Object.fromEntries(url.searchParams.entries())))
     return true
   }
   // Google's answer to a Search Console sign-in: always ends on the app's own page.
@@ -174,6 +181,26 @@ export async function handleBusinessRoute(input: {
   }
   if (method === "GET" && path === "/campaigns") {
     return send(200, await service.campaigns(actor, businessRangeSchema.parse(query(url))))
+  }
+
+  // The company's CRM: Madar's own, or one outside it that Madar reads (crm/service.ts).
+  if (path === "/crm" || path.startsWith("/crm/")) {
+    const crm = service.crm
+    if (!crm) return send(503, unavailable)
+    if (method === "GET" && path === "/crm") return send(200, await crm.status(org))
+    requireManage()
+    if (method === "POST" && path === "/crm/connect") {
+      const { provider } = businessCrmConnectSchema.parse(await body())
+      return send(200, await crm.start(org, actor.userId, provider, input.publicOrigin))
+    }
+    if (method === "POST" && path === "/crm/madar") return send(200, await crm.useMadar(org))
+    if (method === "POST" && path === "/crm/sync") {
+      const result = await crm.sync(org)
+      return send(200, { result, ...(await crm.status(org)) })
+    }
+    if (method === "POST" && path === "/crm/stages") {
+      return send(200, await crm.saveStages(org, await body()))
+    }
   }
 
   // Leads from Meta's instant forms: where it stands, and "read now".

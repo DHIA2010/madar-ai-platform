@@ -33,6 +33,9 @@ type GeneralSettings = Pick<
   | "invoiceTerms"
   | "metaManageAdsEmails"
   | "metaLeadFormsEmails"
+  | "zohoClientId"
+  | "zohoClientSecret"
+  | "zohoAccountsUrl"
   | "googlePlacesApiKey"
 >
 
@@ -63,6 +66,9 @@ export function MadarAdminSettings() {
           invoiceTerms: loaded.invoiceTerms ?? "",
           metaManageAdsEmails: loaded.metaManageAdsEmails ?? "",
           metaLeadFormsEmails: loaded.metaLeadFormsEmails ?? "",
+          zohoClientId: loaded.zohoClientId ?? "",
+          zohoClientSecret: loaded.zohoClientSecret ?? "",
+          zohoAccountsUrl: loaded.zohoAccountsUrl ?? "",
           googlePlacesApiKey: loaded.googlePlacesApiKey ?? "",
         })
       )
@@ -340,6 +346,61 @@ export function MadarAdminSettings() {
           value={settings?.metaLeadFormsEmails ?? ""}
           onChange={(event) => update("metaLeadFormsEmails", event.target.value)}
         />
+      </AppCard>
+
+      <AppCard
+        title="ربط Zoho CRM (مدار للأعمال)"
+        state={settings === null ? "loading" : "idle"}
+        className="rounded-2xl border-border/60 shadow-sm"
+      >
+        <p className="mt-1 text-sm leading-6 text-muted-foreground">
+          تسجيل مدار لدى Zoho، مرة واحدة: من api-console.zoho.com أنشئ تطبيقًا من نوع Server-based
+          Application، وضع عنوان العودة أدناه في Authorized Redirect URIs، وفعّل Multi-DC ليتمكن
+          العملاء في كل مناطق Zoho من الربط. بعد الحفظ يظهر زر «ربط Zoho CRM» لشركات مدار للأعمال.
+        </p>
+        <p
+          dir="ltr"
+          className="mt-3 select-all rounded-[10px] bg-muted px-3 py-2.5 text-left font-mono text-xs text-foreground"
+        >
+          https://api.madar.my/v1/public/business/crm/callback
+        </p>
+        <div className="mt-3 grid gap-3 md:grid-cols-2">
+          {(
+            [
+              ["zohoClientId", "Client ID", "1000.XXXXXXXX"],
+              ["zohoClientSecret", "Client Secret", ""],
+            ] as const
+          ).map(([key, label, placeholder]) => (
+            <label key={key} className="block text-sm font-semibold text-foreground">
+              {label}
+              <input
+                dir="ltr"
+                spellCheck={false}
+                autoComplete="off"
+                type={key === "zohoClientSecret" ? "password" : "text"}
+                placeholder={placeholder}
+                className="mt-1.5 w-full rounded-[10px] border border-border bg-white px-3 py-2.5 text-sm font-normal outline-none focus:border-[#1d4fd8]"
+                value={settings?.[key] ?? ""}
+                onChange={(event) => update(key, event.target.value)}
+              />
+            </label>
+          ))}
+        </div>
+        <label className="mt-3 block text-sm font-semibold text-foreground">
+          منطقة التسجيل في Zoho
+          <select
+            dir="ltr"
+            className="mt-1.5 w-full rounded-[10px] border border-border bg-white px-3 py-2.5 text-sm font-normal outline-none focus:border-[#1d4fd8] md:w-1/2"
+            value={settings?.zohoAccountsUrl ?? ""}
+            onChange={(event) => update("zohoAccountsUrl", event.target.value)}
+          >
+            <option value="">zoho.com (United States)</option>
+            <option value="https://accounts.zoho.sa">zoho.sa (Saudi Arabia)</option>
+            <option value="https://accounts.zoho.eu">zoho.eu (Europe)</option>
+            <option value="https://accounts.zoho.in">zoho.in (India)</option>
+            <option value="https://accounts.zoho.ae">zoho.ae (UAE)</option>
+          </select>
+        </label>
       </AppCard>
 
       <div className="flex justify-end">

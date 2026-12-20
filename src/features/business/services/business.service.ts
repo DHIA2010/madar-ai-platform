@@ -12,7 +12,11 @@ import type {
   BusinessSubscription,
   BusinessTimeline,
   CrmId,
+  CrmProvider,
+  CrmStageChoices,
+  CrmStatus,
   DealStage,
+  DealStep,
   Granularity,
   ImportKind,
   ImportResult,
@@ -111,6 +115,24 @@ export const businessService = {
     client.get<BusinessBreakdown>(withQuery(path("campaigns", "breakdown"), query)),
 
   // Leads from Meta's instant forms.
+  // The company's CRM: which one, how reading it stands, and what its stage names mean.
+  crm: () => client.get<CrmStatus>(path("crm")),
+  // The CRM's own sign-in page, to send the person to.
+  connectCrm: (provider: CrmProvider) =>
+    client.post<{ provider: CrmProvider }, { url: string }>(path("crm", "connect"), { provider }),
+  useMadarCrm: () => client.post<Record<string, never>, CrmStatus>(path("crm", "madar"), {}),
+  syncCrm: () =>
+    client.post<
+      Record<string, never>,
+      CrmStatus & {
+        result: {
+          leads: { created: number; updated: number }
+          deals: { created: number; updated: number }
+        }
+      }
+    >(path("crm", "sync"), {}),
+  saveCrmStages: (choices: CrmStageChoices) =>
+    client.post<CrmStageChoices, CrmStatus>(path("crm", "stages"), choices),
   metaLeads: () => client.get<MetaLeadsStatus>(path("meta-leads")),
   syncMetaLeads: () =>
     client.post<Record<string, never>, MetaLeadsSyncResult>(path("meta-leads", "sync"), {}),
@@ -154,8 +176,10 @@ export const businessService = {
     >(withQuery(path("deals"), query)),
   createDeal: (input: { leadId: string; title: string; amount: number; stage: DealStage }) =>
     client.post<typeof input, BusinessLeadDetail>(path("deals"), input),
-  patchDeal: (id: string, patch: { stage?: DealStage; amount?: number; lostReason?: string }) =>
-    client.patch<typeof patch, { updated: boolean }>(path("deals", id), patch),
+  patchDeal: (
+    id: string,
+    patch: { stage?: DealStage; step?: DealStep; amount?: number; lostReason?: string }
+  ) => client.patch<typeof patch, { updated: boolean }>(path("deals", id), patch),
 
   invoices: (query: { page: number; pageSize?: number; search?: string; status?: InvoiceStatus }) =>
     client.get<

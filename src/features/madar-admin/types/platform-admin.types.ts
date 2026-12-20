@@ -224,6 +224,10 @@ export interface AdminPlatformSettings {
   invoiceTerms: string
   metaManageAdsEmails: string
   metaLeadFormsEmails: string
+  // Madar's registration with Zoho, for Madar Business companies that connect Zoho CRM.
+  zohoClientId: string
+  zohoClientSecret: string
+  zohoAccountsUrl: string
   googlePlacesApiKey: string
 }
 

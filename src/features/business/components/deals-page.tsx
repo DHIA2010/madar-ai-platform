@@ -15,7 +15,9 @@ import { useLoad } from "../hooks/use-load"
 import { businessService } from "../services/business.service"
 import type { DealStage, InvoiceStatus } from "../types/business.types"
 import {
+  CRM_NAME,
   DEAL_STAGE_LABEL,
+  DEAL_STEP_LABEL,
   DealStagePill,
   formatDay,
   formatMoney,
@@ -28,6 +30,7 @@ import {
   SourceCell,
 } from "./business-ui"
 import { Chip } from "./campaigns-page"
+import { DealsBoard } from "./deals-board"
 import { ImportDialog } from "./import-dialog"
 
 const PAGE_SIZE = 25
@@ -123,6 +126,10 @@ export function BusinessDealsPage() {
   const [stage, setStage] = useState<DealStage | "all">("all")
   const [page, setPage] = useState(1)
   const [importing, setImporting] = useState(false)
+  // The flow's steps side by side, or every deal (closed ones too) as a list.
+  const [view, setView] = useState<"board" | "list">("board")
+  const crm = useLoad(() => businessService.crm(), [])
+  const outside = crm.data && crm.data.provider !== "madar" ? crm.data.provider : null
   const { typed, setTyped, search } = useTypedSearch()
   const list = useLoad(
     () =>
@@ -143,6 +150,28 @@ export function BusinessDealsPage() {
         title="الصفقات"
         description="كل صفقة ومرحلتها ومبلغها، والحملة التي جاءت بعميلها."
       >
+        <div className="flex gap-1 rounded-xl border border-border/70 bg-card p-1">
+          {(
+            [
+              ["board", "المسار"],
+              ["list", "القائمة"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setView(key)}
+              className={cn(
+                "rounded-lg px-3 py-1.5 text-[13px] font-bold transition-colors",
+                view === key
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         {can("campaigns:manage") ? (
           <AppButton variant="outline" icon={<Upload />} onClick={() => setImporting(true)}>
             استيراد ملف
@@ -159,7 +188,7 @@ export function BusinessDealsPage() {
           tone="bg-emerald-500"
         />
         <Summary
-          label="مفتوحة قيد التفاوض"
+          label="مفتوحة في المسار"
           amount={stages?.open.amount ?? 0}
           count={stages?.open.count ?? 0}
           unit="صفقة"
@@ -174,7 +203,22 @@ export function BusinessDealsPage() {
         />
       </div>
 
-      <Panel bodyClassName="p-0">
+      {outside ? (
+        <p className="rounded-2xl border border-border/70 bg-muted/40 px-4 py-3 text-[13px] leading-6 text-muted-foreground">
+          صفقاتكم تُقرأ من <span className="font-bold text-foreground">{CRM_NAME[outside]}</span>{" "}
+          وتُعرض هنا في مسار مدار. تحريك الصفقة يتم هناك، ويظهر هنا خلال ربع ساعة.
+        </p>
+      ) : null}
+
+      {view === "board" ? (
+        <DealsBoard
+          canManage={can("campaigns:manage")}
+          outside={outside}
+          onChanged={() => void list.reload()}
+        />
+      ) : null}
+
+      <Panel bodyClassName="p-0" className={view === "board" ? "hidden" : undefined}>
         <div className="flex flex-wrap items-center gap-2 border-b border-border/70 p-4">
           <div className="w-full sm:w-64">
             <AppSearchInput
@@ -241,6 +285,11 @@ export function BusinessDealsPage() {
                   </td>
                   <td className="px-4 py-3">
                     <DealStagePill stage={deal.stage} />
+                    {deal.stage === "open" && deal.step ? (
+                      <span className="ms-1.5 text-xs font-semibold text-muted-foreground">
+                        {DEAL_STEP_LABEL[deal.step]}
+                      </span>
+                    ) : null}
                     {deal.stage === "lost" && deal.lostReason ? (
                       <div className="mt-1 text-xs text-muted-foreground" dir="auto">
                         {deal.lostReason}

@@ -16,6 +16,10 @@ export type LeadPlatform =
 
 export type LeadStatus = "new" | "contacted" | "mql" | "sql" | "unqualified" | "converted"
 export type DealStage = "open" | "won" | "lost"
+// Where an open deal stands in Madar's one flow.
+export type DealStep = "qualification" | "proposal" | "negotiation"
+// The company's CRM: Madar's own, or one outside it that Madar reads.
+export type CrmProvider = "madar" | "zoho" | "hubspot" | "salesforce" | "dynamics"
 export type InvoiceStatus = "draft" | "sent" | "paid" | "overdue" | "void"
 export type ImportKind = "leads" | "deals" | "invoices" | "subscriptions"
 export type CrmId =
@@ -181,6 +185,10 @@ export interface BusinessDeal {
   title: string
   company: string | null
   stage: DealStage
+  // Set while the deal is open.
+  step: DealStep | null
+  // The deal's own id in the CRM it was read from.
+  externalId: string | null
   stageLabel: string | null
   amount: number
   owner: string | null
@@ -439,6 +447,30 @@ export interface TeamSummary {
 }
 
 // ---- Leads from Meta's instant forms ----
+
+// The company's CRM and how reading it stands (GET /v1/business/crm).
+export interface CrmStatus {
+  provider: CrmProvider
+  // The outside CRMs that can be connected on this server right now.
+  available: CrmProvider[]
+  connected: boolean
+  account: string | null
+  connectedAt: string | null
+  syncedAt: string | null
+  problem: "not_set_up" | "signed_out" | "refused" | "partial" | null
+  detail: string | null
+  counts: { leads: number; deals: number; invoices: number }
+  // Each of that CRM's stage names with what it means in Madar's flow.
+  stages: {
+    lead: Array<{ label: string; status: LeadStatus }>
+    deal: Array<{ label: string; stage: DealStage; step: DealStep | null }>
+  }
+}
+
+export interface CrmStageChoices {
+  lead: Record<string, LeadStatus>
+  deal: Record<string, { stage: DealStage; step: DealStep | null }>
+}
 
 export interface MetaLeadsStatus {
   // A Meta connection exists / it was granted the permission to read form leads.

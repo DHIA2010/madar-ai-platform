@@ -162,6 +162,13 @@ export const platformSettingsPatchSchema = z
     invoiceTerms: z.string().trim().max(5000),
     metaManageAdsEmails: z.string().trim().max(2000),
     metaLeadFormsEmails: z.string().trim().max(2000),
+    zohoClientId: z.string().trim().max(200),
+    zohoClientSecret: z.string().trim().max(200),
+    zohoAccountsUrl: z
+      .string()
+      .trim()
+      .max(60)
+      .regex(/^(https:\/\/accounts\.zoho(cloud)?\.[a-z.]{2,9})?$/, "A Zoho accounts address"),
     googlePlacesApiKey: z.string().trim().max(200),
   })
   .partial()
