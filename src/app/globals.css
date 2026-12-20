@@ -914,3 +914,20 @@
 .madar-business .one-only {
   display: none;
 }
+
+/* Charts drawn with Madar One's blue (it is written into the chart, not a class): Madar
+   Business's green in its place. */
+.madar-business svg [stroke="#2878ff"] {
+  stroke: #059669;
+}
+.madar-business svg [fill="#2878ff"] {
+  fill: #059669;
+}
+.madar-business svg stop[stop-color="#2878ff"] {
+  stop-color: #059669;
+}
+/* The same blue on a chart's legend dot (set as an inline colour). */
+.madar-business [style*="rgb(40, 120, 255)"],
+.madar-business [style*="#2878ff"] {
+  background-color: #059669 !important;
+}

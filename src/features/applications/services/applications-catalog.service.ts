@@ -71,10 +71,10 @@ export function getActiveApplications(
       )
     }
   )
-  // A Madar Business organization has quotations, invoices and accounting with its ad
+  // A Madar Business organization has quotations, invoices, accounting and expenses with its ad
   // campaigns (the server's app-access.ts holds the same rule).
   if (settings?.edition === "business" && active.includes("advertising")) {
-    for (const included of ["invoicing", "accounting"] as const) {
+    for (const included of ["invoicing", "accounting", "expenses"] as const) {
       if (!active.includes(included)) active.push(included)
     }
   }

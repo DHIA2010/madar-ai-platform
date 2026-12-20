@@ -1771,17 +1771,22 @@ describe("Madar Business", () => {
     // organization with only the ad campaigns app does not.
     expect((await call("GET", "/v1/invoicing/quotations", one.token)).status).toBe(403)
     expect((await call("GET", "/v1/accounting/accounts", one.token)).status).toBe(403)
+    expect((await call("GET", "/v1/expenses", one.token)).status).toBe(403)
     await database.query(`update organizations set settings = $2::jsonb where id = $1`, [
       one.actor.organizationId,
       JSON.stringify({ advertisingEnabled: true, edition: "business" }),
     ])
     expect((await call("GET", "/v1/invoicing/quotations", one.token)).status).not.toBe(403)
     expect((await call("GET", "/v1/accounting/accounts", one.token)).status).not.toBe(403)
+    // Expenses come with it too.
+    expect((await call("GET", "/v1/expenses", one.token)).status).toBe(200)
+    expect((await call("GET", "/v1/expense-categories", one.token)).status).toBe(200)
     // The edition alone, without the subscription it runs on, opens nothing.
     await database.query(`update organizations set settings = $2::jsonb where id = $1`, [
       one.actor.organizationId,
       JSON.stringify({ edition: "business" }),
     ])
     expect((await call("GET", "/v1/invoicing/quotations", one.token)).status).toBe(403)
+    expect((await call("GET", "/v1/expenses", one.token)).status).toBe(403)
   })
 })

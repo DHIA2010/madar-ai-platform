@@ -112,7 +112,8 @@ export class ApplicationAccessService {
     const settings = result.rows[0]?.settings ?? {}
     if (applications.some((application) => isOn(settings, application))) return
     // Madar Business (an organization that signed up to that edition) comes with quotations,
-    // invoices and accounting: they run on the same subscription as its ad campaigns.
+    // invoices and accounting: they run on the same subscription as its ad campaigns. (Expenses
+    // come with it too; their own guard, expenses/guards.ts, holds that rule.)
     if (
       settings.edition === "business" &&
       isOn(settings, "advertising") &&

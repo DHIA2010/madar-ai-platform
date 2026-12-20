@@ -30,6 +30,10 @@ import {
   TrendingUp,
   Users,
   Wallet,
+  Banknote,
+  Gauge,
+  List,
+  Plus,
 } from "lucide-react"
 
 import { ASSETS } from "@/constants/assets"
@@ -43,7 +47,9 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar"
+import { type ApplicationCategoryId, getActiveApplications } from "@/features/applications"
 import { usePermissions } from "@/features/authentication"
+import { useWorkspace } from "@/features/workspace"
 
 import { ScrollArea } from "./ui/scroll-area"
 
@@ -55,6 +61,8 @@ type BusinessSidebarProps = React.ComponentProps<typeof Sidebar> & {
 // then the ad pages Madar already has, then where the data comes from.
 export function BusinessSidebar({ onHoverChange, ...props }: BusinessSidebarProps) {
   const { can } = usePermissions()
+  const { currentOrganization } = useWorkspace()
+  const active = getActiveApplications(currentOrganization?.settings)
 
   // The edition's look rides on <html>, so dialogs and menus drawn outside the page wear it too.
   React.useEffect(() => {
@@ -139,6 +147,19 @@ export function BusinessSidebar({ onHoverChange, ...props }: BusinessSidebarProp
             { title: "إعدادات المحاسبة", url: ROUTES.accountingSettings, icon: <Lock /> },
           ],
         },
+        {
+          title: "المصروفات",
+          url: ROUTES.expenses,
+          icon: <Banknote />,
+          permission: "expenses:view",
+          // Comes with Madar Business; a Madar One account opened here needs its own.
+          application: "expenses",
+          items: [
+            { title: "نظرة عامة", url: ROUTES.expenses, icon: <Gauge /> },
+            { title: "قائمة المصروفات", url: ROUTES.expensesList, icon: <List /> },
+            { title: "إضافة مصروف", url: ROUTES.expensesAdd, icon: <Plus /> },
+          ],
+        },
       ],
     },
     {
@@ -181,7 +202,9 @@ export function BusinessSidebar({ onHoverChange, ...props }: BusinessSidebarProp
     .map((group) => ({
       ...group,
       items: group.items.filter(
-        (item) => !("permission" in item) || !item.permission || can(item.permission)
+        (item) =>
+          (!("permission" in item) || !item.permission || can(item.permission)) &&
+          (!("application" in item) || active.includes(item.application as ApplicationCategoryId))
       ),
     }))
     .filter((group) => group.items.length > 0)
