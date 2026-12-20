@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { useLocale, useTranslations } from "next-intl"
-import { Boxes, ChevronDown, Store, X } from "lucide-react"
+import { Boxes, Building2, ChevronDown, Store, X } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 
@@ -43,7 +43,9 @@ export function WorkspaceSelector({
           className="flex w-full cursor-pointer items-center gap-2.5 rounded-full border border-[#e8edf3] bg-white px-3 py-2 text-start shadow-[0_1px_2px_rgba(15,30,62,0.04)] transition-colors hover:border-[#c7d9ff] hover:bg-[#f8faff]"
         >
           <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#eff6ff] text-[#2563eb]">
-            <Store className="size-3.5" />
+            {/* A shop for Madar One, an office for Madar Business (switched in globals.css). */}
+            <Store className="one-only size-3.5" />
+            <Building2 className="business-only size-3.5" />
           </span>
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-[10.5px] font-medium text-[#8098b4]">
@@ -59,7 +61,12 @@ export function WorkspaceSelector({
           variant="outline"
           className="min-w-[220px] max-w-full justify-between overflow-hidden [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1"
           onClick={() => setOpen(true)}
-          icon={<Store className="size-4" />}
+          icon={
+            <>
+              <Store className="one-only size-4" />
+              <Building2 className="business-only size-4" />
+            </>
+          }
           iconPosition="start"
           aria-label={triggerAriaLabel ?? t("openManagerAria")}
         >

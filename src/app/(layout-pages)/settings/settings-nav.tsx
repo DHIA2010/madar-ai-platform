@@ -52,8 +52,8 @@ interface SettingsSection {
 
 const SECTIONS: SettingsSection[] = [
   { key: "general", href: ROUTES.settings },
-  { key: "devices", href: ROUTES.settingsDevices, applications: ["pos"] },
-  { key: "cashier", href: ROUTES.settingsCashier, applications: ["pos"] },
+  { key: "devices", href: ROUTES.settingsDevices, applications: ["pos"], sellingOnly: true },
+  { key: "cashier", href: ROUTES.settingsCashier, applications: ["pos"], sellingOnly: true },
   { key: "workspaces", href: ROUTES.settingsWorkspaces },
   { key: "payments", href: ROUTES.settingsPayments, sellingOnly: true },
   { key: "tax", href: ROUTES.settingsTaxes, sellingOnly: true },

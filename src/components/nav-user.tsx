@@ -31,6 +31,7 @@ import {
 
 import { useAuth } from "@/features/authentication/hooks/use-auth"
 import { ROUTES } from "@/constants/routes"
+import { useBusinessShell } from "@/hooks/use-business-shell"
 import { cn } from "@/lib/utils"
 
 function getInitials(fullName: string | undefined, fallback: string) {
@@ -58,6 +59,7 @@ export function NavUser({ variant = "sidebar" }: NavUserProps) {
   const t = useTranslations("shared.navUser")
   const { currentUser, logout } = useAuth()
   const router = useRouter()
+  const business = useBusinessShell().active
   const { isMobile, state } = useSidebar()
   const [isLoggingOut, setIsLoggingOut] = useState(false)
 
@@ -158,13 +160,21 @@ export function NavUser({ variant = "sidebar" }: NavUserProps) {
             </div>
           </div>
         </DropdownMenuLabel>
-        <DropdownMenuSeparator className="my-2" />
-        <DropdownMenuGroup>
-          <DropdownMenuItem className="gap-2 h-9" onClick={() => router.push(ROUTES.marketplace)}>
-            <ShieldPlus className="!size-5" />
-            {t("upgradeToPro")}
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
+        {/* Madar Business has one plan and no apps page: nothing to upgrade to. */}
+        {business ? null : (
+          <>
+            <DropdownMenuSeparator className="my-2" />
+            <DropdownMenuGroup>
+              <DropdownMenuItem
+                className="gap-2 h-9"
+                onClick={() => router.push(ROUTES.marketplace)}
+              >
+                <ShieldPlus className="!size-5" />
+                {t("upgradeToPro")}
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+          </>
+        )}
         <DropdownMenuSeparator className="my-2" />
         <DropdownMenuGroup>
           <DropdownMenuItem

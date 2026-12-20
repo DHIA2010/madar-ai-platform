@@ -33,6 +33,7 @@ import {
 
 import { type ApplicationCategoryId, getActiveApplications } from "@/features/applications"
 import { Can } from "@/features/authentication"
+import { useBusinessShell } from "@/features/business"
 import { useWorkspace } from "@/features/workspace"
 
 import { useConnectionsCenter } from "../hooks"
@@ -273,7 +274,12 @@ export function ConnectionsOverview() {
   ]
   // Joined into a string so the memos below don't re-run on every render --
   // getActiveApplications returns a fresh array each call.
-  const activeApplicationsKey = getActiveApplications(currentOrganization?.settings).join(",")
+  // Madar Business has no stores: an account that also has them in Madar One sees its ad
+  // platforms only here.
+  const inBusiness = useBusinessShell().active
+  const activeApplicationsKey = getActiveApplications(currentOrganization?.settings)
+    .filter((application) => !(inBusiness && application === "ecommerce"))
+    .join(",")
   const visiblePlatformsByCategory = useMemo(
     () => getVisiblePlatformsByCategory(activeApplicationsKey.split(",")),
     [activeApplicationsKey]
@@ -446,7 +452,9 @@ export function ConnectionsOverview() {
               <span className="sr-only">{t("connectionsOverview.legacyTitle")}</span>
             </h1>
             <p className="mt-1.5 text-[13px] text-[#71809a]">
-              {t("connectionsOverview.pageSubtitle")}
+              {inBusiness
+                ? "أدر ربط منصاتك الإعلانية وتحليلات موقعك في مكان واحد."
+                : t("connectionsOverview.pageSubtitle")}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -699,7 +707,10 @@ export function ConnectionsOverview() {
                       {emptyState?.title ?? t("connectionsOverview.empty.noConnectorsTitle")}
                     </p>
                     <p className="mt-1 text-xs text-[#7b879b]">
-                      {emptyState?.subtitle ?? t("connectionsOverview.empty.tableNoRows")}
+                      {inBusiness &&
+                      emptyState?.subtitle === t("connectionsOverview.empty.noConnectorsSubtitle")
+                        ? "ابدأ بربط أول منصة إعلانية لك."
+                        : (emptyState?.subtitle ?? t("connectionsOverview.empty.tableNoRows"))}
                     </p>
                   </td>
                 </tr>

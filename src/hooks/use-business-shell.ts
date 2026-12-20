@@ -43,11 +43,16 @@ export function useBusinessShell() {
   const { currentOrganization } = useWorkspace()
   const edition = currentOrganization?.settings?.edition === "business"
   const device = useSyncExternalStore(subscribe, read, () => null)
-  const enter = useCallback(() => write("business"), [])
+  // Remembered for the organization that opened it: another account signing in on the same
+  // browser opens in its own product.
+  const mine = currentOrganization ? `business:${currentOrganization.id}` : null
+  const enter = useCallback(() => {
+    if (mine) write(mine)
+  }, [mine])
   const leave = useCallback(() => write(null), [])
   return {
     // The Madar Business menu and look are on.
-    active: edition || device === "business",
+    active: edition || (mine !== null && device === mine),
     // The organization itself is a Madar Business one (it cannot leave).
     edition,
     // The organization is known (before that, `edition` says nothing yet).

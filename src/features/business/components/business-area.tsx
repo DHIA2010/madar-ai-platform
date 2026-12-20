@@ -78,7 +78,7 @@ export function BusinessArea({ children }: { children: ReactNode }) {
           </AppButton>
         ) : (
           <AppButton size="lg" asChild>
-            <Link href={ROUTES.accountBilling}>فعّل الاشتراك</Link>
+            <Link href={`${ROUTES.accountBilling}?subscribe`}>فعّل الاشتراك</Link>
           </AppButton>
         )}
       </div>

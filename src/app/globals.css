@@ -902,3 +902,15 @@
 .madar-business:not(.dark) [data-slot="header-user"][data-state="open"] {
   background-color: var(--muted);
 }
+
+/* A mark drawn twice, once for each product: Madar One's shows by default, Madar Business's
+   inside Madar Business. */
+.business-only {
+  display: none;
+}
+.madar-business .business-only {
+  display: inline-block;
+}
+.madar-business .one-only {
+  display: none;
+}

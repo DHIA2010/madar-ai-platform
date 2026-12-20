@@ -238,18 +238,34 @@ export function BillingOverviewPage() {
   const daysLeft = (endsAt: string | null) =>
     endsAt ? Math.max(0, Math.ceil((new Date(endsAt).getTime() - loadedAt) / DAY_MS)) : null
 
+  // Madar Business shows its own subscription and payments only: an account that also has Madar
+  // One applications manages those in Madar One.
+  const mine = <T extends { application: string }>(rows: T[]) =>
+    business ? rows.filter((row) => row.application === "advertising") : rows
   // Running subscriptions first, then the ones that have lapsed.
-  const subscriptions = [...(overview?.subscriptions ?? [])].sort(
+  const subscriptions = [...mine(overview?.subscriptions ?? [])].sort(
     (left, right) => STATUS_ORDER[left.status] - STATUS_ORDER[right.status]
   )
-  const payments = overview?.payments ?? []
+  const payments = mine(overview?.payments ?? [])
   const live = subscriptions.filter((s) => s.status === "active" || s.status === "trial")
   const paid = payments.filter((p) => p.status === "paid")
+  // Madar Business already bought and running: nothing more to subscribe to.
+  const subscribed = subscriptions.some((s) => s.status === "active" && s.source !== "trial")
   const totalPaid = paid.reduce((sum, payment) => sum + (payment.amount ?? 0), 0)
   const nextRenewal = live
     .filter((s) => s.status === "active" && s.endsAt)
     .map((s) => s.endsAt as string)
     .sort()[0]
+
+  // «فعّل الاشتراك» elsewhere in Madar Business lands here with ?subscribe: the plan opens at once.
+  const wantsPlan = business && overview !== null && !subscribed
+  useEffect(() => {
+    if (!wantsPlan || !new URLSearchParams(window.location.search).has("subscribe")) return
+    window.history.replaceState(null, "", window.location.pathname)
+    subscribeToBusiness()
+    // Once, when the page has its data.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantsPlan])
 
   if (failed) {
     return (
@@ -290,14 +306,18 @@ export function BillingOverviewPage() {
 
       <section className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className={cn("text-[16px] font-bold", HEADING)}>{t("subscriptions.title")}</h2>
-          <AppButton
-            variant="outline"
-            className="h-10 rounded-full border-[#c4d5f0] px-4 text-[13px] font-semibold text-[#2878ff] hover:bg-[#eef4ff]"
-            onClick={() => (business ? subscribeToBusiness() : router.push(ROUTES.marketplace))}
-          >
-            {business ? "اشترك في مدار للأعمال" : t("subscriptions.browse")}
-          </AppButton>
+          <h2 className={cn("text-[16px] font-bold", HEADING)}>
+            {business ? "اشتراكي" : t("subscriptions.title")}
+          </h2>
+          {business && (overview === null || subscribed) ? null : (
+            <AppButton
+              variant="outline"
+              className="h-10 rounded-full border-[#c4d5f0] px-4 text-[13px] font-semibold text-[#2878ff] hover:bg-[#eef4ff]"
+              onClick={() => (business ? subscribeToBusiness() : router.push(ROUTES.marketplace))}
+            >
+              {business ? "اشترك في مدار للأعمال" : t("subscriptions.browse")}
+            </AppButton>
+          )}
         </div>
 
         {overview === null ? (
