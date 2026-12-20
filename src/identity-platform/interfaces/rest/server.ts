@@ -432,7 +432,11 @@ import {
   createPurchaseReturnSchema,
   createSupplierVoucherSchema,
   createExpenseCategorySchema,
+  addExpenseAttachmentsSchema,
+  createExpenseRecurrenceSchema,
   createExpenseSchema,
+  patchExpenseRecurrenceSchema,
+  removeExpenseAttachmentSchema,
   sendInvoiceWhatsAppSchema,
 } from "../../schemas"
 
@@ -8174,6 +8178,20 @@ export function createIdentityApiServer(
                   [owner, actor.organizationId]
                 )
               ).rows.length > 0)
+          // An expense's receipts are kept in the same folder, under the expense's own id.
+          if (
+            !allowed &&
+            /^[0-9a-f-]{36}$/i.test(owner) &&
+            actor.modulePermissions.includes("expenses:view")
+          ) {
+            allowed =
+              (
+                await container.infrastructure.database.query(
+                  "SELECT id FROM expenses WHERE id = $1 AND organization_id = $2",
+                  [owner, actor.organizationId]
+                )
+              ).rows.length > 0
+          }
         }
         if (!allowed) throw ERRORS.forbidden()
         const file = await storage.readObject(key)
@@ -8493,6 +8511,45 @@ export function createIdentityApiServer(
         }
       }
 
+      // Saves an expense's receipt files (private: read back through /v1/files/private). They
+      // go under the folder the server may already write to, in a folder named by the expense.
+      const saveExpenseReceipts = async (
+        expenseId: string,
+        files: Array<{ contentType: string; dataBase64: string }>
+      ): Promise<string[]> => {
+        const storage = container.infrastructure.objectStorage
+        if (!storage) {
+          throw new IdentityError(
+            "EXPENSE_ATTACHMENTS_UNAVAILABLE",
+            503,
+            "business",
+            "File uploads are not available right now."
+          )
+        }
+        const MAX_BYTES = 5 * 1024 * 1024
+        const saved: string[] = []
+        for (const file of files) {
+          const buffer = Buffer.from(file.dataBase64, "base64")
+          if (buffer.length === 0 || buffer.length > MAX_BYTES) {
+            throw ERRORS.validation({ attachments: "Each file must be between 1 byte and 5MB." })
+          }
+          const extension =
+            file.contentType === "application/pdf"
+              ? "pdf"
+              : file.contentType === "image/jpeg"
+                ? "jpg"
+                : file.contentType.split("/")[1]
+          saved.push(
+            await storage.uploadPublicObject({
+              key: `voucher-attachments/${expenseId}/${randomUUID()}.${extension}`,
+              body: buffer,
+              contentType: file.contentType,
+            })
+          )
+        }
+        return saved
+      }
+
       if (url.pathname === "/v1/expenses") {
         if (!expensesService) {
           return send(503, {
@@ -8506,8 +8563,79 @@ export function createIdentityApiServer(
         }
         if (method === "POST") {
           if (!actor.modulePermissions.includes("expenses:manage")) throw ERRORS.forbidden()
-          const payload = createExpenseSchema.parse(await readJsonBody(request))
-          return send(201, await expensesService.create(actor.organizationId, payload))
+          const { attachments, ...payload } = createExpenseSchema.parse(await readJsonBody(request))
+          const created = await expensesService.create(actor.organizationId, payload)
+          if (attachments.length === 0) return send(201, created)
+          const urls = await saveExpenseReceipts(created.id, attachments)
+          return send(
+            201,
+            await expensesService.addAttachments(actor.organizationId, created.id, urls)
+          )
+        }
+      }
+
+      // An expense's receipt files: added later (a repeating expense's receipt arrives after the
+      // expense does), and taken off.
+      const expenseAttachmentsMatch = url.pathname.match(
+        /^\/v1\/expenses\/([0-9a-f-]{36})\/attachments(\/remove)?$/i
+      )
+      if (expenseAttachmentsMatch && method === "POST") {
+        if (!expensesService) {
+          return send(503, {
+            code: "EXPENSES_UNAVAILABLE",
+            message: "Expenses are unavailable in memory mode.",
+          })
+        }
+        if (!actor.modulePermissions.includes("expenses:manage")) throw ERRORS.forbidden()
+        const expenseId = expenseAttachmentsMatch[1]
+        if (expenseAttachmentsMatch[2]) {
+          const { url: fileUrl } = removeExpenseAttachmentSchema.parse(await readJsonBody(request))
+          return send(
+            200,
+            await expensesService.removeAttachment(actor.organizationId, expenseId, fileUrl)
+          )
+        }
+        const { attachments } = addExpenseAttachmentsSchema.parse(await readJsonBody(request))
+        // Not this organization's expense: refused before anything is saved.
+        await expensesService.find(actor.organizationId, expenseId)
+        const urls = await saveExpenseReceipts(expenseId, attachments)
+        return send(
+          200,
+          await expensesService.addAttachments(actor.organizationId, expenseId, urls)
+        )
+      }
+
+      // Expenses that repeat (rent, salaries, a subscription).
+      const expenseRecurrenceMatch = url.pathname.match(
+        /^\/v1\/expense-recurrences(?:\/([0-9a-f-]{36}))?$/i
+      )
+      if (expenseRecurrenceMatch) {
+        if (!expensesService) {
+          return send(503, {
+            code: "EXPENSES_UNAVAILABLE",
+            message: "Expenses are unavailable in memory mode.",
+          })
+        }
+        const recurrenceId = expenseRecurrenceMatch[1]
+        if (method === "GET" && !recurrenceId) {
+          if (!actor.modulePermissions.includes("expenses:view")) throw ERRORS.forbidden()
+          return send(200, { items: await expensesService.listRecurrences(actor.organizationId) })
+        }
+        if (!actor.modulePermissions.includes("expenses:manage")) throw ERRORS.forbidden()
+        if (method === "POST" && !recurrenceId) {
+          const payload = createExpenseRecurrenceSchema.parse(await readJsonBody(request))
+          return send(201, await expensesService.createRecurrence(actor.organizationId, payload))
+        }
+        if (method === "PATCH" && recurrenceId) {
+          const payload = patchExpenseRecurrenceSchema.parse(await readJsonBody(request))
+          return send(
+            200,
+            await expensesService.patchRecurrence(actor.organizationId, recurrenceId, payload)
+          )
+        }
+        if (method === "DELETE" && recurrenceId) {
+          await expensesService.removeRecurrence(actor.organizationId, recurrenceId)
+          return send(200, { removed: true })
         }
       }
 

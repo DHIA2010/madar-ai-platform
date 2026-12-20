@@ -155,6 +155,7 @@ export const ROUTES = {
   expenses: "/expenses",
   expensesAdd: "/expenses/add",
   expensesList: "/expenses/list",
+  expensesRecurring: "/expenses/recurring",
   suppliersAdd: "/suppliers/add",
   customerStatement: (customerId: string) => `/customers/${customerId}/statement`,
   supplierStatement: (supplierId: string) => `/suppliers/${supplierId}/statement`,

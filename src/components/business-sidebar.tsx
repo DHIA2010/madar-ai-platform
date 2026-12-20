@@ -157,6 +157,7 @@ export function BusinessSidebar({ onHoverChange, ...props }: BusinessSidebarProp
           items: [
             { title: "نظرة عامة", url: ROUTES.expenses, icon: <Gauge /> },
             { title: "قائمة المصروفات", url: ROUTES.expensesList, icon: <List /> },
+            { title: "المصروفات المتكررة", url: ROUTES.expensesRecurring, icon: <Repeat /> },
             { title: "إضافة مصروف", url: ROUTES.expensesAdd, icon: <Plus /> },
           ],
         },

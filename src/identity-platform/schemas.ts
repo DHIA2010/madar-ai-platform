@@ -1764,6 +1764,12 @@ export const createExpenseCategorySchema = z.object({
   name: z.string().min(1).max(120),
 })
 
+// A receipt or invoice file of an expense.
+const expenseAttachmentSchema = z.object({
+  contentType: z.enum(["application/pdf", "image/png", "image/jpeg", "image/webp"]),
+  dataBase64: z.string().min(1),
+})
+
 export const createExpenseSchema = z.object({
   workspaceId: z.string().uuid(),
   categoryId: z.string().uuid(),
@@ -1774,6 +1780,36 @@ export const createExpenseSchema = z.object({
   expenseDate: z.string().min(1),
   referenceNumber: z.string().max(200).default(""),
   notes: z.string().max(2000).default(""),
+  // The receipt or invoice, attached while adding the expense.
+  attachments: z.array(expenseAttachmentSchema).max(5).optional().default([]),
+})
+
+export const addExpenseAttachmentsSchema = z.object({
+  attachments: z.array(expenseAttachmentSchema).min(1).max(5),
+})
+export const removeExpenseAttachmentSchema = z.object({ url: z.string().min(1).max(600) })
+
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "A date as YYYY-MM-DD")
+// An expense that repeats (expenses/recurrences.ts).
+export const createExpenseRecurrenceSchema = z.object({
+  workspaceId: z.string().uuid(),
+  categoryId: z.string().uuid(),
+  name: z.string().trim().min(1).max(200),
+  amount: z.number().finite().positive().max(1_000_000_000),
+  paymentMethod: z.enum(["cash", "bank_transfer", "card", "cheque"]),
+  taxInclusive: z.boolean().default(false),
+  notes: z.string().max(2000).default(""),
+  frequency: z.enum(["weekly", "monthly", "quarterly", "yearly"]),
+  // The first due date.
+  startDate: day,
+  // The last date it may fall on; none means it goes on until stopped.
+  endDate: day.nullable().optional().default(null),
+})
+export const patchExpenseRecurrenceSchema = z.object({
+  name: z.string().trim().min(1).max(200).optional(),
+  amount: z.number().finite().positive().max(1_000_000_000).optional(),
+  status: z.enum(["active", "paused"]).optional(),
+  endDate: day.nullable().optional(),
 })
 
 // An e-commerce connection's sync components -- at least one must stay on.

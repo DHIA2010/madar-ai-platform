@@ -1,4 +1,4 @@
-import type { Expense, ExpenseFormValues } from "../types"
+import type { Expense, ExpenseFormValues, ExpenseFrequency, ExpenseRecurrence } from "../types"
 
 import { createHttpDataClient } from "@/infrastructure/data/api/http-data-client"
 import { createSessionManager } from "@/infrastructure/identity"
@@ -44,20 +44,93 @@ function toSavePayload(values: ExpenseFormValues) {
   }
 }
 
+// A picked file as the server takes it.
+export async function receiptPayload(file: File) {
+  const buffer = new Uint8Array(await file.arrayBuffer())
+  let binary = ""
+  for (let index = 0; index < buffer.length; index += 0x8000) {
+    binary += String.fromCharCode(...buffer.subarray(index, index + 0x8000))
+  }
+  return { contentType: file.type, dataBase64: window.btoa(binary) }
+}
+
 export const expenseService = {
   async list(): Promise<Expense[]> {
     const response = await client.get<{ items: Expense[] }>(EXPENSES_ENDPOINT)
     return response.items
   },
 
-  async create(values: ExpenseFormValues): Promise<Expense> {
-    return client.post<ReturnType<typeof toSavePayload>, Expense>(
-      EXPENSES_ENDPOINT,
-      toSavePayload(values)
+  // `receipts`: the receipt or invoice files attached while adding it.
+  async create(values: ExpenseFormValues, receipts: File[] = []): Promise<Expense> {
+    const attachments = await Promise.all(receipts.map(receiptPayload))
+    return client.post<unknown, Expense>(EXPENSES_ENDPOINT, {
+      ...toSavePayload(values),
+      attachments,
+    })
+  },
+
+  async addReceipts(id: string, receipts: File[]): Promise<Expense> {
+    const attachments = await Promise.all(receipts.map(receiptPayload))
+    return client.post<unknown, Expense>(`${EXPENSES_ENDPOINT}/${id}/attachments`, {
+      attachments,
+    })
+  },
+
+  async removeReceipt(id: string, url: string): Promise<Expense> {
+    return client.post<{ url: string }, Expense>(`${EXPENSES_ENDPOINT}/${id}/attachments/remove`, {
+      url,
+    })
+  },
+
+  // A receipt is not public: it is read through the server, which checks it belongs to
+  // this organization.
+  async readReceipt(url: string): Promise<{ contentType: string; dataBase64: string }> {
+    return client.get<{ contentType: string; dataBase64: string }>(
+      `${["", "v1", "files", "private"].join(PATH_SEPARATOR)}?url=${encodeURIComponent(url)}`
     )
   },
 
   async cancel(id: string): Promise<Expense> {
     return client.post<Record<string, never>, Expense>(`${EXPENSES_ENDPOINT}/${id}/cancel`, {})
+  },
+}
+
+const RECURRENCES_ENDPOINT = ["", "v1", "expense-recurrences"].join(PATH_SEPARATOR)
+
+// Expenses that repeat: written once, added by Madar on each due date.
+export const expenseRecurrenceService = {
+  async list(): Promise<ExpenseRecurrence[]> {
+    const response = await client.get<{ items: ExpenseRecurrence[] }>(RECURRENCES_ENDPOINT)
+    return response.items
+  },
+
+  // The first one falls on the form's own date.
+  async create(
+    values: ExpenseFormValues,
+    frequency: ExpenseFrequency,
+    endDate: string | null
+  ): Promise<ExpenseRecurrence> {
+    return client.post<unknown, ExpenseRecurrence>(RECURRENCES_ENDPOINT, {
+      workspaceId: values.workspaceId,
+      categoryId: values.categoryId,
+      name: values.name,
+      amount: values.amount,
+      paymentMethod: values.paymentMethod,
+      taxInclusive: values.taxInclusive,
+      notes: values.notes,
+      frequency,
+      startDate: values.expenseDate,
+      endDate,
+    })
+  },
+
+  async setStatus(id: string, status: "active" | "paused"): Promise<ExpenseRecurrence> {
+    return client.patch<{ status: string }, ExpenseRecurrence>(`${RECURRENCES_ENDPOINT}/${id}`, {
+      status,
+    })
+  },
+
+  async remove(id: string): Promise<void> {
+    await client.delete(`${RECURRENCES_ENDPOINT}/${id}`)
   },
 }

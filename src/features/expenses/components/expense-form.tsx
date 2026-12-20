@@ -1,9 +1,9 @@
 "use client"
 
-import { type FormEvent, useState } from "react"
-import { useRouter } from "next/navigation"
+import { type FormEvent, useRef, useState } from "react"
+import { useRouter, useSearchParams } from "next/navigation"
 import { useLocale, useTranslations } from "next-intl"
-import { Plus } from "lucide-react"
+import { Paperclip, Plus, X } from "lucide-react"
 import { toast } from "sonner"
 
 import { toLocalDay } from "@/lib/local-day"
@@ -15,14 +15,19 @@ import { AppButton, AppDateField, AppForm, AppInput, AppSearchableSelect } from 
 import { useWorkspace } from "@/features/workspace"
 
 import { useExpenseCategories } from "../hooks"
-import { expenseCategoryService, expenseService } from "../services"
+import { expenseCategoryService, expenseRecurrenceService, expenseService } from "../services"
 import {
   EMPTY_EXPENSE_FORM_VALUES,
+  EXPENSE_FREQUENCIES,
   EXPENSE_PAYMENT_METHOD_KEYS,
   EXPENSE_PAYMENT_METHOD_VALUES,
+  EXPENSE_RECEIPT_MAX_FILES,
+  EXPENSE_RECEIPT_TYPES,
   type ExpenseFormValues,
+  type ExpenseFrequency,
 } from "../types"
-import { ExpenseField, FIELD_CLASS, PANEL } from "./expense-field"
+import { ExpenseField, FIELD_CLASS, MUTED, PANEL } from "./expense-field"
+import { acceptReceipts } from "./expense-receipts-dialog"
 
 import { type Locale, localeDirection } from "@/i18n/locales"
 
@@ -39,6 +44,32 @@ export function ExpenseForm() {
     expenseDate: toLocalDay(),
   }))
   const [submitting, setSubmitting] = useState(false)
+  // Whether it repeats (rent, salaries, a subscription): then Madar adds it on each due date.
+  // The recurring page's own button opens this form with ?repeat=monthly.
+  const asked = useSearchParams().get("repeat")
+  const [chosenRepeat, setRepeat] = useState<ExpenseFrequency | "none" | null>(null)
+  const repeat: ExpenseFrequency | "none" =
+    chosenRepeat ??
+    (EXPENSE_FREQUENCIES.includes(asked as ExpenseFrequency) ? (asked as ExpenseFrequency) : "none")
+  const [repeatEnd, setRepeatEnd] = useState("")
+  // The receipt or invoice files picked for this expense.
+  const [receipts, setReceipts] = useState<File[]>([])
+  const picker = useRef<HTMLInputElement>(null)
+  const repeatOptions = [
+    { value: "none", label: t("form.repeatNone") },
+    ...EXPENSE_FREQUENCIES.map((value) => ({ value, label: t(`frequencies.${value}`) })),
+  ]
+
+  function pickReceipts(picked: FileList | null) {
+    if (!picked) return
+    const { files, problem } = acceptReceipts(
+      [...picked],
+      EXPENSE_RECEIPT_MAX_FILES - receipts.length
+    )
+    if (problem) toast.error(t(`receipts.${problem}`))
+    if (files.length > 0) setReceipts((current) => [...current, ...files])
+    if (picker.current) picker.current.value = ""
+  }
 
   const paymentMethods = EXPENSE_PAYMENT_METHOD_VALUES.map((value) => ({
     value,
@@ -82,9 +113,16 @@ export function ExpenseForm() {
 
     setSubmitting(true)
     try {
-      await expenseService.create(values)
-      toast.success(t("toasts.createSuccess"))
-      router.push(ROUTES.expenses)
+      if (repeat === "none") {
+        await expenseService.create(values, receipts)
+        toast.success(t("toasts.createSuccess"))
+        router.push(ROUTES.expenses)
+      } else {
+        // The first one falls on the date above; Madar adds it and every later one itself.
+        await expenseRecurrenceService.create(values, repeat, repeatEnd || null)
+        toast.success(t("recurring.created"))
+        router.push(ROUTES.expensesRecurring)
+      }
     } catch {
       toast.error(t("toasts.createError"))
     } finally {
@@ -183,6 +221,77 @@ export function ExpenseForm() {
               className={FIELD_CLASS}
             />
           </ExpenseField>
+
+          <ExpenseField label={t("form.repeatLabel")}>
+            <AppSearchableSelect
+              value={repeat}
+              options={repeatOptions}
+              onChange={(value) => setRepeat(value as ExpenseFrequency | "none")}
+              placeholder={t("form.repeatNone")}
+              ariaLabel={t("form.repeatLabel")}
+            />
+          </ExpenseField>
+
+          {repeat === "none" ? null : (
+            <ExpenseField label={t("form.repeatEndLabel")}>
+              <AppDateField value={repeatEnd} onChange={setRepeatEnd} />
+            </ExpenseField>
+          )}
+        </div>
+
+        {repeat === "none" ? null : (
+          <p className={cn("mt-2 text-[11.5px] leading-5", MUTED)}>{t("form.repeatHint")}</p>
+        )}
+
+        <div className="mt-4">
+          <ExpenseField label={t("form.receiptLabel")}>
+            {repeat === "none" ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={picker}
+                  type="file"
+                  multiple
+                  hidden
+                  accept={EXPENSE_RECEIPT_TYPES.join(",")}
+                  onChange={(event) => pickReceipts(event.target.files)}
+                />
+                {receipts.map((file, index) => (
+                  <span
+                    key={`${file.name}-${index}`}
+                    className="inline-flex max-w-56 items-center gap-1.5 rounded-full border border-[#e1e7f0] bg-[#f7f9fd] py-1 ps-3 pe-1.5 text-[12px] font-semibold text-[#0b1738]"
+                  >
+                    <span className="truncate" dir="auto">
+                      {file.name}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={t("receipts.remove")}
+                      onClick={() =>
+                        setReceipts((current) => current.filter((_, at) => at !== index))
+                      }
+                      className="flex size-5 items-center justify-center rounded-full text-[#6b7b96] hover:bg-white hover:text-rose-600"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </span>
+                ))}
+                {receipts.length < EXPENSE_RECEIPT_MAX_FILES ? (
+                  <AppButton
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    icon={<Paperclip className="size-3.5" />}
+                    onClick={() => picker.current?.click()}
+                  >
+                    {t("form.receiptPick")}
+                  </AppButton>
+                ) : null}
+                <span className={cn("text-[11.5px]", MUTED)}>{t("form.receiptHint")}</span>
+              </div>
+            ) : (
+              <p className={cn("text-[12px] leading-5", MUTED)}>{t("form.receiptRecurringHint")}</p>
+            )}
+          </ExpenseField>
         </div>
 
         <div className="mt-4">
@@ -221,7 +330,7 @@ export function ExpenseForm() {
           }
           className="h-11 gap-2 rounded-full bg-[#2878ff] px-6 text-[13.5px] font-bold text-white shadow-[0_6px_16px_rgba(40,120,255,0.28)] transition-all hover:-translate-y-px hover:bg-[#1f63d6] hover:shadow-[0_8px_20px_rgba(40,120,255,0.34)] active:translate-y-0"
         >
-          {t("form.submit")}
+          {repeat === "none" ? t("form.submit") : t("form.submitRecurring")}
         </AppButton>
       </div>
     </AppForm>

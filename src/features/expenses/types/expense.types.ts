@@ -41,6 +41,10 @@ export interface Expense {
   referenceNumber: string
   notes: string
   status: ExpenseStatus
+  // The receipt or invoice files (private: opened through the server).
+  attachmentUrls: string[]
+  // Set when a repeating expense added this one.
+  recurrenceId: string | null
   createdAt: string
   updatedAt: string
 }
@@ -68,3 +72,36 @@ export const EMPTY_EXPENSE_FORM_VALUES: ExpenseFormValues = {
   referenceNumber: "",
   notes: "",
 }
+
+// ---- Expenses that repeat (rent, salaries, a subscription) ----
+
+export type ExpenseFrequency = "weekly" | "monthly" | "quarterly" | "yearly"
+export const EXPENSE_FREQUENCIES: ExpenseFrequency[] = ["weekly", "monthly", "quarterly", "yearly"]
+
+export interface ExpenseRecurrence {
+  id: string
+  workspaceId: string
+  workspaceName: string
+  categoryId: string
+  categoryName: string
+  name: string
+  amount: number
+  paymentMethod: ExpensePaymentMethod
+  taxInclusive: boolean
+  notes: string
+  frequency: ExpenseFrequency
+  startDate: string
+  // Null once the last one has been added.
+  nextDate: string | null
+  endDate: string | null
+  // How many expenses it has added so far.
+  added: number
+  status: "active" | "paused" | "ended"
+  createdAt: string
+}
+
+// ---- Receipts ----
+
+export const EXPENSE_RECEIPT_TYPES = ["application/pdf", "image/png", "image/jpeg", "image/webp"]
+export const EXPENSE_RECEIPT_MAX_BYTES = 5 * 1024 * 1024
+export const EXPENSE_RECEIPT_MAX_FILES = 5

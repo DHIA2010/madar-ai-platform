@@ -11,6 +11,8 @@ import { newDb } from "pg-mem"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { createIdentityPlatform } from "../bootstrap/create-identity-platform"
+import { ExpensesRepository } from "../expenses/expenses-repository"
+import { dueDate, ExpenseRecurrences, riyadhToday } from "../expenses/recurrences"
 import { runIdentityMigrations } from "../infrastructure/postgres/migration-runner"
 import { PostgresDatabase } from "../infrastructure/postgres/database"
 import { createIdentityApiServer } from "../interfaces/rest/server"
@@ -324,5 +326,266 @@ describe("expenses: application-activation gate", () => {
     })
 
     expect((await listExpenses(token)).status).toBe(403)
+  })
+})
+
+describe("expenses: repeating expenses", () => {
+  it("finds each due date, falling on the month's last day when the month is short", () => {
+    expect(dueDate("2026-01-31", "monthly", 1)).toBe("2026-02-28")
+    // Back to the 31st after the short month, not stuck on the 28th.
+    expect(dueDate("2026-01-31", "monthly", 2)).toBe("2026-03-31")
+    expect(dueDate("2026-11-15", "monthly", 3)).toBe("2027-02-15")
+    expect(dueDate("2026-11-30", "quarterly", 1)).toBe("2027-02-28")
+    expect(dueDate("2028-02-29", "yearly", 1)).toBe("2029-02-28")
+    expect(dueDate("2026-12-28", "weekly", 1)).toBe("2027-01-04")
+  })
+
+  it("adds one expense on each due date, once, and stops while paused or after its last date", async () => {
+    const { actor } = await signIn("repeat@example.com", "Repeat Org")
+    const categoryId = randomUUID()
+    await database.query(
+      `insert into expense_categories (id, organization_id, name) values ($1, $2, 'إيجار')`,
+      [categoryId, actor.organizationId]
+    )
+    let today = "2026-12-20"
+    const repeating = new ExpenseRecurrences(database, () => today)
+    const days = async () =>
+      (await new ExpensesRepository(database).list(actor.organizationId))
+        .map((expense) => expense.expenseDate)
+        .sort()
+
+    // Set up late, with a first date two months back: the missed dates are added, each on its day.
+    const rent = await repeating.create(actor.organizationId, {
+      workspaceId: actor.workspaceId as string,
+      categoryId,
+      name: "إيجار المكتب",
+      amount: 8500,
+      paymentMethod: "bank_transfer",
+      taxInclusive: false,
+      notes: "",
+      frequency: "monthly",
+      startDate: "2026-10-15",
+      endDate: null,
+    })
+    expect(await days()).toEqual(["2026-10-15", "2026-11-15", "2026-12-15"])
+    expect(rent).toMatchObject({ status: "active", added: 3, nextDate: "2027-01-15" })
+
+    // Asked again, and by two pages at once: nothing is added twice.
+    await Promise.all([
+      repeating.addDue(actor.organizationId),
+      repeating.addDue(actor.organizationId),
+    ])
+    await repeating.list(actor.organizationId)
+    expect(await days()).toHaveLength(3)
+
+    today = "2027-01-15"
+    expect(await repeating.addDue(actor.organizationId)).toBe(1)
+    expect((await days()).at(-1)).toBe("2027-01-15")
+
+    // Paused through February and March: nothing is added, then or afterwards.
+    await repeating.patch(actor.organizationId, rent.id, { status: "paused" })
+    today = "2027-04-01"
+    expect(await repeating.addDue(actor.organizationId)).toBe(0)
+    const resumed = await repeating.patch(actor.organizationId, rent.id, { status: "active" })
+    expect(resumed).toMatchObject({ status: "active", nextDate: "2027-04-15" })
+    expect(await days()).toHaveLength(4)
+
+    // A new amount applies from the next one on; a last date ends it.
+    await repeating.patch(actor.organizationId, rent.id, { amount: 9000, endDate: "2027-05-01" })
+    today = "2027-06-20"
+    expect(await repeating.addDue(actor.organizationId)).toBe(1)
+    const amounts = await database.query<{ amount: string }>(
+      `select amount from expenses where organization_id = $1 order by expense_date desc limit 1`,
+      [actor.organizationId]
+    )
+    expect(Number(amounts.rows[0].amount)).toBe(9000)
+    const ended = (await repeating.list(actor.organizationId))[0]
+    expect(ended).toMatchObject({ status: "ended", nextDate: null, added: 5 })
+    expect(await days()).toHaveLength(5)
+  })
+
+  it("is set up, listed, paused and removed through the API, each organization its own", async () => {
+    const { token, actor } = await signIn("repeat-api@example.com", "Repeat API Org")
+    const other = await signIn("repeat-other@example.com", "Other Repeat Org")
+    const categoryId = (await listCategories(token)).body.items[0].id
+    const send = async (method: string, path: string, who: string, body?: unknown) => {
+      const response = await fetch(`${baseUrl}${path}`, {
+        method,
+        headers: authHeaders(who),
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+      return { status: response.status, body: (await response.json()) as Record<string, unknown> }
+    }
+    const today = riyadhToday()
+    const made = await send("POST", "/v1/expense-recurrences", token, {
+      workspaceId: actor.workspaceId,
+      categoryId,
+      name: "اشتراك البرامج",
+      amount: 300,
+      paymentMethod: "card",
+      frequency: "monthly",
+      startDate: today,
+    })
+    expect(made.status).toBe(201)
+    expect(made.body).toMatchObject({ name: "اشتراك البرامج", added: 1, status: "active" })
+
+    // Due today: the expense is already in the list, marked as coming from a repeating one.
+    const listed = await listExpenses(token)
+    expect(listed.body.items).toHaveLength(1)
+    expect(listed.body.items[0]).toMatchObject({
+      name: "اشتراك البرامج",
+      amount: 300,
+      expenseDate: today,
+      recurrenceId: made.body.id,
+      attachmentUrls: [],
+    })
+    expect((await listExpenses(token)).body.items).toHaveLength(1)
+
+    const all = await send("GET", "/v1/expense-recurrences", token)
+    expect((all.body.items as unknown[]).length).toBe(1)
+    // Another organization sees none of it and cannot touch it.
+    expect(
+      ((await send("GET", "/v1/expense-recurrences", other.token)).body.items as unknown[]).length
+    ).toBe(0)
+    expect(
+      (
+        await send("PATCH", `/v1/expense-recurrences/${made.body.id}`, other.token, {
+          status: "paused",
+        })
+      ).status
+    ).toBe(404)
+
+    const paused = await send("PATCH", `/v1/expense-recurrences/${made.body.id}`, token, {
+      status: "paused",
+    })
+    expect(paused.body).toMatchObject({ status: "paused" })
+    expect(
+      (await send("POST", "/v1/expense-recurrences", token, { name: "x", frequency: "daily" }))
+        .status
+    ).toBe(400)
+    expect(
+      (
+        await send("POST", "/v1/expense-recurrences", token, {
+          workspaceId: actor.workspaceId,
+          categoryId,
+          name: "خطأ",
+          amount: 10,
+          paymentMethod: "cash",
+          frequency: "weekly",
+          startDate: "2026-12-20",
+          endDate: "2026-12-01",
+        })
+      ).status
+    ).toBe(400)
+
+    expect((await send("DELETE", `/v1/expense-recurrences/${made.body.id}`, token)).status).toBe(
+      200
+    )
+    expect(
+      ((await send("GET", "/v1/expense-recurrences", token)).body.items as unknown[]).length
+    ).toBe(0)
+    // The expense it added stays.
+    expect((await listExpenses(token)).body.items).toHaveLength(1)
+  })
+})
+
+describe("expenses: receipts", () => {
+  // In-memory stand-in for the file storage.
+  function useFakeStorage() {
+    const base = "https://bucket.example.com"
+    const files = new Map<string, { body: Buffer; contentType: string }>()
+    ;(container.infrastructure as { objectStorage?: unknown }).objectStorage = {
+      uploadPublicObject: async (input: { key: string; body: Buffer; contentType: string }) => {
+        files.set(input.key, { body: input.body, contentType: input.contentType })
+        return `${base}/${input.key}`
+      },
+      keyFromUrl: (url: string) => (url.startsWith(`${base}/`) ? url.slice(base.length + 1) : null),
+      readObject: async (key: string) => files.get(key) ?? null,
+    }
+    return files
+  }
+  const pdf = (text: string) => ({
+    contentType: "application/pdf",
+    dataBase64: Buffer.from(text).toString("base64"),
+  })
+  const post = async (path: string, token: string, body: unknown) => {
+    const response = await fetch(`${baseUrl}${path}`, {
+      method: "POST",
+      headers: authHeaders(token),
+      body: JSON.stringify(body),
+    })
+    return { status: response.status, body: (await response.json()) as Record<string, unknown> }
+  }
+  const open = async (token: string, url: string) => {
+    const response = await fetch(`${baseUrl}/v1/files/private?url=${encodeURIComponent(url)}`, {
+      headers: authHeaders(token),
+    })
+    return { status: response.status, body: (await response.json()) as Record<string, unknown> }
+  }
+
+  it("keeps an expense's receipts, added with it or later, and shows them to its own organization only", async () => {
+    const files = useFakeStorage()
+    const { token, actor } = await signIn("receipts@example.com", "Receipts Org")
+    const other = await signIn("receipts-other@example.com", "Other Receipts Org")
+    const categoryId = (await listCategories(token)).body.items[0].id
+
+    const made = await createExpense(token, actor.workspaceId as string, {
+      categoryId,
+      attachments: [pdf("receipt one")],
+    })
+    expect(made.status).toBe(201)
+    const first = (made.body.attachmentUrls as string[])[0]
+    expect(made.body.attachmentUrls).toHaveLength(1)
+    // Saved under the expense's own folder.
+    expect(first).toContain(`/voucher-attachments/${made.body.id}/`)
+    expect(first.endsWith(".pdf")).toBe(true)
+    expect(files.size).toBe(1)
+
+    // A second file later (as for an expense a repeating one added).
+    const more = await post(`/v1/expenses/${made.body.id}/attachments`, token, {
+      attachments: [
+        { contentType: "image/jpeg", dataBase64: Buffer.from("jpg").toString("base64") },
+      ],
+    })
+    expect(more.status).toBe(200)
+    expect(more.body.attachmentUrls).toHaveLength(2)
+    expect((more.body.attachmentUrls as string[])[1].endsWith(".jpg")).toBe(true)
+    expect((await listExpenses(token)).body.items[0].attachmentUrls).toHaveLength(2)
+
+    // Read back by its own organization; refused to anyone else.
+    const read = await open(token, first)
+    expect(read.status).toBe(200)
+    expect(Buffer.from(read.body.dataBase64 as string, "base64").toString()).toBe("receipt one")
+    expect((await open(other.token, first)).status).toBe(403)
+    expect(
+      (
+        await post(`/v1/expenses/${made.body.id}/attachments`, other.token, {
+          attachments: [pdf("x")],
+        })
+      ).status
+    ).toBe(404)
+    // Nothing was saved for the refused one.
+    expect(files.size).toBe(2)
+
+    // An empty file, a kind that is not a receipt, and more than five are turned away.
+    expect(
+      (
+        await post(`/v1/expenses/${made.body.id}/attachments`, token, {
+          attachments: [{ contentType: "application/zip", dataBase64: "eA==" }],
+        })
+      ).status
+    ).toBe(400)
+    expect(
+      (
+        await post(`/v1/expenses/${made.body.id}/attachments`, token, {
+          attachments: [pdf("3"), pdf("4"), pdf("5"), pdf("6")],
+        })
+      ).status
+    ).toBe(400)
+
+    const removed = await post(`/v1/expenses/${made.body.id}/attachments/remove`, token, {
+      url: first,
+    })
+    expect(removed.body.attachmentUrls).toHaveLength(1)
   })
 })

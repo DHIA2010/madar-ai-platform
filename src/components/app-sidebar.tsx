@@ -281,6 +281,7 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
       items: [
         { title: t("expensesOverview"), url: ROUTES.expenses, icon: <Gauge /> },
         { title: t("expensesList"), url: ROUTES.expensesList, icon: <List /> },
+        { title: t("expensesRecurring"), url: ROUTES.expensesRecurring, icon: <Repeat /> },
       ],
     },
     {

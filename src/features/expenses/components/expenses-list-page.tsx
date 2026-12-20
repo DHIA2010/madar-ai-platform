@@ -3,7 +3,7 @@
 import { useState } from "react"
 import { useRouter } from "next/navigation"
 import { useLocale, useTranslations } from "next-intl"
-import { Ban, Download, Loader2, Plus, X } from "lucide-react"
+import { Ban, Download, Loader2, Paperclip, Plus, Repeat, X } from "lucide-react"
 import { toast } from "sonner"
 
 import { cn } from "@/lib/utils"
@@ -24,12 +24,14 @@ import {
   AppTableRow,
 } from "@/components/app"
 
+import { usePermissions } from "@/features/authentication"
 import { useWorkspace } from "@/features/workspace"
 
 import { useExpenseCategories, useExpenses, useExpensesList } from "../hooks"
 import { expenseService, exportExpensesToCsv } from "../services"
 import { type Expense, EXPENSE_PAYMENT_METHOD_KEYS, EXPENSE_PAYMENT_METHOD_VALUES } from "../types"
 import { ExpensePagination, FIELD_CLASS, HEADING, MUTED, PANEL } from "./expense-field"
+import { ExpenseReceiptsDialog } from "./expense-receipts-dialog"
 
 import { type Locale, localeDirection } from "@/i18n/locales"
 
@@ -55,6 +57,11 @@ export function ExpensesListPage() {
   const list = useExpensesList(expenses)
 
   const [pendingCancel, setPendingCancel] = useState<Expense | null>(null)
+  // The expense whose receipts are open. Held by id, so the window shows the fresh list after
+  // a file is added or taken off.
+  const [receiptsOf, setReceiptsOf] = useState<string | null>(null)
+  const { can } = usePermissions()
+  const canManage = can("expenses:manage")
   const [isCancelling, setIsCancelling] = useState(false)
 
   async function confirmCancel() {
@@ -173,6 +180,7 @@ export function ExpensesListPage() {
               <AppTableHead>{t("table.paymentMethod")}</AppTableHead>
               <AppTableHead>{t("table.tax")}</AppTableHead>
               <AppTableHead>{t("table.date")}</AppTableHead>
+              <AppTableHead>{t("receipts.column")}</AppTableHead>
               <AppTableHead>{t("table.status")}</AppTableHead>
               <AppTableHead>{t("table.actions")}</AppTableHead>
             </AppTableRow>
@@ -186,6 +194,12 @@ export function ExpensesListPage() {
                     className={cn("font-medium text-black", isCancelled && "line-through")}
                   >
                     {expense.name}
+                    {expense.recurrenceId ? (
+                      <span className="ms-2 inline-flex items-center gap-1 rounded-full bg-[#eef4ff] px-2 py-0.5 align-middle text-[10.5px] font-semibold text-[#2878ff] no-underline">
+                        <Repeat className="size-3" />
+                        {t("recurringTag")}
+                      </span>
+                    ) : null}
                   </AppTableCell>
                   <AppTableCell className="text-black">{expense.categoryName}</AppTableCell>
                   <AppTableCell className="text-black">{expense.workspaceName}</AppTableCell>
@@ -199,6 +213,23 @@ export function ExpensesListPage() {
                     {expense.taxInclusive ? t("taxInclusive") : t("taxExclusive")}
                   </AppTableCell>
                   <AppTableCell className="text-black">{expense.expenseDate}</AppTableCell>
+                  <AppTableCell>
+                    <button
+                      type="button"
+                      aria-label={t("receipts.title")}
+                      title={t("receipts.title")}
+                      onClick={() => setReceiptsOf(expense.id)}
+                      className={cn(
+                        "inline-flex h-8 items-center gap-1 rounded-[8px] border px-2 text-[11.5px] font-semibold transition-colors",
+                        expense.attachmentUrls.length > 0
+                          ? "border-[#c4d5f0] bg-[#eef4ff] text-[#2878ff] hover:bg-[#e2ecff]"
+                          : "border-[#e1e7f0] bg-white text-[#95a4bd] hover:text-[#0b1738]"
+                      )}
+                    >
+                      <Paperclip className="size-3.5" />
+                      {expense.attachmentUrls.length > 0 ? expense.attachmentUrls.length : null}
+                    </button>
+                  </AppTableCell>
                   <AppTableCell>
                     <span
                       className={cn(
@@ -254,6 +285,13 @@ export function ExpensesListPage() {
           />
         </div>
       </div>
+
+      <ExpenseReceiptsDialog
+        expense={expenses.find((expense) => expense.id === receiptsOf) ?? null}
+        canManage={canManage}
+        onClose={() => setReceiptsOf(null)}
+        onChanged={() => void refetch()}
+      />
 
       <AppConfirmDialog
         open={pendingCancel !== null}
