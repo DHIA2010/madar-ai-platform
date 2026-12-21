@@ -25,6 +25,8 @@ import { ROUTES } from "@/constants/routes"
 
 import { AppDateField, AppDialog, AppSearchableSelect } from "@/components/app"
 
+import { businessService } from "@/features/business"
+
 import {
   type AudienceKind,
   type CampaignAudience,
@@ -200,7 +202,10 @@ function audienceLabel(audience: CampaignAudience, tx: (a: string, e: string) =>
         : tx("العملاء المحتملون قبل المبيعات", "Leads before sales")
     case "biz_pipeline":
       return audience.stage
-        ? tx(`مسار المبيعات: ${audience.stage}`, `Sales pipeline: ${audience.stage}`)
+        ? tx(
+            `مسار المبيعات: ${BIZ_STEPS.find((step) => step.value === audience.stage)?.ar ?? audience.stage}`,
+            `Sales pipeline: ${BIZ_STEPS.find((step) => step.value === audience.stage)?.en ?? audience.stage}`
+          )
         : tx("كل من في مسار المبيعات", "Everyone in the sales pipeline")
     case "biz_customers":
       return tx("العملاء (من اشترى)", "Customers (who bought)")
@@ -1030,6 +1035,26 @@ function CampaignDialog({
   const [leadStatus, setLeadStatus] = useState("")
   const [stage, setStage] = useState("")
   const [platform, setPlatform] = useState("meta_ads")
+  // The pipeline's stages to choose from: the connected CRM's own open stage names when the
+  // company works in one (Zoho, ...), else Madar's three steps.
+  const [stages, setStages] = useState(BIZ_STEPS)
+  useEffect(() => {
+    if (!business) return
+    let active = true
+    businessService
+      .crm()
+      .then((crm) => {
+        if (!active || crm.provider === "madar") return
+        const names = crm.stages.deal
+          .filter((entry) => entry.stage === "open")
+          .map((entry) => ({ value: entry.label, ar: entry.label, en: entry.label }))
+        if (names.length > 0) setStages(names)
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [business])
   const [days, setDays] = useState("30")
   const [minAmount, setMinAmount] = useState("500")
   const [minPoints, setMinPoints] = useState("100")
@@ -1209,7 +1234,7 @@ function CampaignDialog({
                       ...Object.entries(BIZ_STATUS).map(([value, words]) => ({ value, ...words })),
                     ]
                   : kind === "biz_pipeline"
-                    ? [{ value: "", ar: "كل المراحل", en: "All stages" }, ...BIZ_STEPS]
+                    ? [{ value: "", ar: "كل المراحل", en: "All stages" }, ...stages]
                     : Object.entries(BIZ_PLATFORM).map(([value, words]) => ({ value, ...words }))
                 ).map((entry) => {
                   const chosen =
