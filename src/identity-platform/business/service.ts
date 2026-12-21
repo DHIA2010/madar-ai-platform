@@ -1286,6 +1286,18 @@ export class BusinessService {
       [organizationId, leadId]
     )
     if (open.rows.length > 0) return
+    // It was in the pipeline here before: its last deal goes back in, instead of a second one
+    // beside the closed one. A deal that came from a file or another system is left as it is.
+    const closed = await this.db.query<{ id: string }>(
+      `select id from biz_deals
+       where organization_id = $1 and lead_id = $2 and origin = 'manual'
+       order by closed_at desc limit 1`,
+      [organizationId, leadId]
+    )
+    if (closed.rows[0]) {
+      await this.patchDeal(organizationId, closed.rows[0].id, { stage: "open" })
+      return
+    }
     const lead = await this.db.query<{ full_name: string | null; company: string | null }>(
       `select full_name, company from biz_leads where organization_id = $1 and id = $2`,
       [organizationId, leadId]
@@ -1471,6 +1483,21 @@ export class BusinessService {
       ]
     )
     if (deal.lead_id) await this.liftLead(organizationId, deal.lead_id, stage, true)
+    // A won deal put back in the pipeline: its lead is with sales again, unless another deal of
+    // its was won too.
+    if (deal.lead_id && deal.stage === "won" && stage !== "won") {
+      const won = await this.db.query(
+        `select id from biz_deals where organization_id = $1 and lead_id = $2 and stage = 'won'`,
+        [organizationId, deal.lead_id]
+      )
+      if (won.rows.length === 0) {
+        await this.db.query(
+          `update biz_leads set status = 'sql', status_label = null, updated_at = now()
+           where organization_id = $1 and id = $2 and status = 'converted'`,
+          [organizationId, deal.lead_id]
+        )
+      }
+    }
     // A deal just won makes its company a customer.
     if (stage !== deal.stage) await this.customers.link(organizationId)
     return { updated: true }

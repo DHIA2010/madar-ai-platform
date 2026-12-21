@@ -239,7 +239,7 @@ function DealsScreen({ mode }: { mode: "pipeline" | "won" }) {
           صفقاتكم تُقرأ من <span className="font-bold text-foreground">{CRM_NAME[outside]}</span>{" "}
           {won
             ? ". إغلاق الصفقة يتم هناك، ويظهر هنا خلال ربع ساعة."
-            : "وتُعرض هنا في مسار مدار. تحريك الصفقة يتم هناك، ويظهر هنا خلال ربع ساعة."}
+            : "وتُعرض هنا بمراحلها كما هي عندكم. تحريك الصفقة يتم هناك، ويظهر هنا خلال ربع ساعة."}
         </p>
       ) : null}
 
@@ -247,6 +247,9 @@ function DealsScreen({ mode }: { mode: "pipeline" | "won" }) {
         <DealsBoard
           canManage={can("campaigns:manage")}
           outside={outside}
+          stageNames={(crm.data?.stages.deal ?? [])
+            .filter((entry) => entry.stage === "open")
+            .map((entry) => entry.label)}
           onChanged={() => void list.reload()}
         />
       ) : null}

@@ -497,6 +497,23 @@ export function BusinessLeadPage({ id }: { id: string }) {
                         </AppButton>
                       </div>
                     ) : null}
+                    {canWork && entry.stage !== "open" ? (
+                      <div className="mt-2.5">
+                        <AppButton
+                          size="sm"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() =>
+                            act(
+                              () => businessService.patchDeal(entry.id, { stage: "open" }),
+                              "عادت إلى مسار المبيعات"
+                            )
+                          }
+                        >
+                          إعادة إلى مسار المبيعات
+                        </AppButton>
+                      </div>
+                    ) : null}
                   </li>
                 ))}
               </ul>

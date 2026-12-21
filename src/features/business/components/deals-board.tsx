@@ -24,11 +24,12 @@ import {
   SourceIcon,
 } from "./business-ui"
 
-// The open deals as the flow's three steps, side by side: the same board whatever CRM the
-// company keeps its deals in. In Madar's own CRM a deal is moved here; a deal read from an
-// outside CRM is moved there, and shown here where it stands.
+// The open deals side by side. In Madar's own CRM the columns are the flow's three steps and a
+// deal is moved here. With an outside CRM connected the columns are that CRM's own open stages,
+// by their own names and order, and a deal is moved there and shown here where it stands.
 
 const MOST = 100
+const NAMED_TONES = ["bg-sky-500", "bg-violet-500", "bg-amber-500", "bg-teal-500", "bg-pink-500"]
 const TONE: Record<DealStep, string> = {
   qualification: "bg-sky-500",
   proposal: "bg-violet-500",
@@ -39,10 +40,13 @@ export function DealsBoard({
   canManage,
   // The outside CRM the company's deals are read from, if any.
   outside,
+  // That CRM's own open stage names, in its order.
+  stageNames = [],
   onChanged,
 }: {
   canManage: boolean
   outside: CrmProvider | null
+  stageNames?: string[]
   onChanged: () => void
 }) {
   const open = useLoad(() => businessService.deals({ page: 1, pageSize: MOST, stage: "open" }), [])
@@ -102,21 +106,55 @@ export function DealsBoard({
 
   const deals = open.data.items
   const total = open.data.pagination.total
+  // The columns: that CRM's own open stages when it names any, else the flow's three steps.
+  const named = outside !== null && stageNames.length > 0
+  type Column = {
+    key: string
+    title: string
+    tone: string
+    // Its place among the flow's steps (none: a named stage, moved in that CRM).
+    index: number | null
+    deals: BusinessDealListItem[]
+  }
+  const columns: Column[] = named
+    ? stageNames.map((name, place) => ({
+        key: name,
+        title: name,
+        tone: NAMED_TONES[place % NAMED_TONES.length],
+        index: null,
+        deals: deals.filter((deal) => deal.stageLabel === name),
+      }))
+    : DEAL_STEPS.map((step, index) => ({
+        key: step,
+        title: DEAL_STEP_LABEL[step],
+        tone: TONE[step],
+        index,
+        deals: deals.filter((deal) => (deal.step ?? "qualification") === step),
+      }))
+  if (named) {
+    // A deal whose stage is none of those names (added in Madar, or a stage renamed since).
+    const rest = deals.filter((deal) => !stageNames.includes(deal.stageLabel ?? ""))
+    if (rest.length > 0) {
+      columns.push({ key: "-rest", title: "أخرى", tone: "bg-slate-400", index: null, deals: rest })
+    }
+  }
   return (
     <>
-      <div className="grid gap-4 lg:grid-cols-3">
-        {DEAL_STEPS.map((step, index) => {
-          const column = deals.filter((deal) => (deal.step ?? "qualification") === step)
+      <div
+        className="grid gap-4 overflow-x-auto pb-1"
+        style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(17rem, 1fr))` }}
+      >
+        {columns.map(({ key, title, tone, index, deals: column }) => {
           const sum = column.reduce((value, deal) => value + deal.amount, 0)
           return (
             <section
-              key={step}
+              key={key}
               className="flex min-h-64 flex-col rounded-2xl border border-border/70 bg-muted/30"
             >
               <header className="flex items-center justify-between gap-2 px-4 pb-2 pt-3.5">
                 <span className="flex items-center gap-2 text-[13px] font-extrabold text-foreground">
-                  <span className={cn("size-2 rounded-full", TONE[step])} />
-                  {DEAL_STEP_LABEL[step]}
+                  <span className={cn("size-2 shrink-0 rounded-full", tone)} />
+                  <span dir="auto">{title}</span>
                   <span className="rounded-full bg-card px-2 py-0.5 text-[11px] font-bold text-muted-foreground tabular-nums">
                     {formatNumber(column.length)}
                   </span>
@@ -172,7 +210,7 @@ export function DealsBoard({
                       <p className="mt-2 text-[15px] font-extrabold text-foreground tabular-nums">
                         {formatMoney(deal.amount, "SAR")}
                       </p>
-                      {read && outside ? (
+                      {read && outside && !named ? (
                         <p className="mt-2 truncate rounded-lg bg-muted px-2 py-1 text-[11px] font-semibold text-muted-foreground">
                           {CRM_NAME[outside]}
                           {deal.stageLabel ? ` · ${deal.stageLabel}` : ""}
@@ -184,9 +222,13 @@ export function DealsBoard({
                             type="button"
                             title="المرحلة السابقة"
                             aria-label="المرحلة السابقة"
-                            disabled={busy || index === 0}
+                            disabled={busy || index === null || index === 0}
                             onClick={() =>
-                              change(deal, { step: DEAL_STEPS[index - 1] }, "أُعيدت الصفقة مرحلة")
+                              change(
+                                deal,
+                                { step: DEAL_STEPS[(index ?? 1) - 1] },
+                                "أُعيدت الصفقة مرحلة"
+                              )
                             }
                             className="flex size-7 items-center justify-center rounded-lg border border-border/70 text-muted-foreground transition-colors hover:bg-muted disabled:opacity-30"
                           >
@@ -196,9 +238,13 @@ export function DealsBoard({
                             type="button"
                             title="المرحلة التالية"
                             aria-label="المرحلة التالية"
-                            disabled={busy || index === DEAL_STEPS.length - 1}
+                            disabled={busy || index === null || index === DEAL_STEPS.length - 1}
                             onClick={() =>
-                              change(deal, { step: DEAL_STEPS[index + 1] }, "تقدّمت الصفقة مرحلة")
+                              change(
+                                deal,
+                                { step: DEAL_STEPS[(index ?? 0) + 1] },
+                                "تقدّمت الصفقة مرحلة"
+                              )
                             }
                             className="flex size-7 items-center justify-center rounded-lg border border-border/70 text-muted-foreground transition-colors hover:bg-muted disabled:opacity-30"
                           >

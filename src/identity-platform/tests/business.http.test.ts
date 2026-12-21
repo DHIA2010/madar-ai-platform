@@ -2132,6 +2132,26 @@ describe("Madar Business", () => {
       (await call<{ items: Row[] }>("GET", "/v1/business/leads", token)).body.items
     ).toHaveLength(1)
 
+    // Won, it leaves the pipeline for the won deals. Put back, it leaves the won deals again,
+    // and is still the one deal: by the deal itself, or by handing the lead to sales again.
+    type Deals = { items: Array<{ id: string }> }
+    const dealsAt = async (stage: string) =>
+      (await call<Deals>("GET", `/v1/business/deals?stage=${stage}`, token)).body.items
+    const [inPipeline] = await dealsAt("open")
+    const leadStatus = async () =>
+      (await call<Page>("GET", `/v1/business/leads/${lead.body.id}`, token)).body.status
+    await call("PATCH", `/v1/business/deals/${inPipeline.id}`, token, { stage: "won" })
+    expect([(await dealsAt("open")).length, (await dealsAt("won")).length]).toEqual([0, 1])
+    expect(await leadStatus()).toBe("converted")
+    await call("PATCH", `/v1/business/deals/${inPipeline.id}`, token, { stage: "open" })
+    expect([(await dealsAt("open")).length, (await dealsAt("won")).length]).toEqual([1, 0])
+    expect(await leadStatus()).toBe("sql")
+    await call("PATCH", `/v1/business/deals/${inPipeline.id}`, token, { stage: "won" })
+    await call("PATCH", `/v1/business/leads/${lead.body.id}`, token, { status: "mql" })
+    await call("PATCH", `/v1/business/leads/${lead.body.id}`, token, { status: "sql" })
+    expect([(await dealsAt("open")).length, (await dealsAt("won")).length]).toEqual([1, 0])
+    expect((await dealsAt("open"))[0].id).toBe(inPipeline.id)
+
     // The deal gave the lead its company: what was written on the lead shows on that page too.
     const linked = await call<Page>("GET", `/v1/business/leads/${lead.body.id}`, token)
     expect(linked.body.customer?.name).toBe("شركة البيان")
