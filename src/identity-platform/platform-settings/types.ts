@@ -40,6 +40,10 @@ export interface PlatformSettings {
   zohoClientId: string
   zohoClientSecret: string
   zohoAccountsUrl: string
+  // Madar's own app in HubSpot (a project-based app with OAuth, in Madar's HubSpot developer
+  // account), for Madar Business companies that connect their HubSpot.
+  hubspotClientId: string
+  hubspotClientSecret: string
   // The key of Google's Places service, for the sales team's prospect finder (crm/prospects.ts).
   googlePlacesApiKey: string
 }
@@ -65,6 +69,8 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   zohoClientId: "",
   zohoClientSecret: "",
   zohoAccountsUrl: "",
+  hubspotClientId: "",
+  hubspotClientSecret: "",
   googlePlacesApiKey: "",
 }
 

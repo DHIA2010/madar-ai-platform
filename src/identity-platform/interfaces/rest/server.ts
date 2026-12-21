@@ -79,6 +79,7 @@ import { MenuPush, registerMenuPush } from "../../menu/push"
 import { BusinessSearchService } from "../../business/search"
 import { BusinessService } from "../../business/service"
 import { BusinessCrmService } from "../../business/crm/service"
+import { HubSpotCrmConnector } from "../../business/crm/hubspot"
 import { ZohoCrmConnector } from "../../business/crm/zoho"
 import { BusinessMetaLeadsService } from "../../business/meta-leads"
 import { BusinessSubscriptionsService } from "../../business/subscriptions"
@@ -1696,13 +1697,20 @@ export function createIdentityApiServer(
       encryptSecret,
       decryptSecret,
       async (provider) => {
-        if (provider !== "zoho") return null
-        const { zohoClientId, zohoClientSecret } = await settings.get()
-        return zohoClientId && zohoClientSecret
-          ? { clientId: zohoClientId, clientSecret: zohoClientSecret }
-          : null
+        const loaded = await settings.get()
+        if (provider === "zoho") {
+          return loaded.zohoClientId && loaded.zohoClientSecret
+            ? { clientId: loaded.zohoClientId, clientSecret: loaded.zohoClientSecret }
+            : null
+        }
+        if (provider === "hubspot") {
+          return loaded.hubspotClientId && loaded.hubspotClientSecret
+            ? { clientId: loaded.hubspotClientId, clientSecret: loaded.hubspotClientSecret }
+            : null
+        }
+        return null
       },
-      { zoho: new ZohoCrmConnector(() => zohoAccountsUrl) },
+      { zoho: new ZohoCrmConnector(() => zohoAccountsUrl), hubspot: new HubSpotCrmConnector() },
       businessService
     )
     // The Zoho region of Madar's registration, kept fresh from the settings.

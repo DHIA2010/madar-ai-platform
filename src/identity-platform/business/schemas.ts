@@ -301,7 +301,7 @@ export const businessQuoteListSchema = z.object({
 })
 
 // The CRMs outside Madar that can be connected (the ones with a connector).
-export const businessCrmConnectSchema = z.object({ provider: z.enum(["zoho"]) })
+export const businessCrmConnectSchema = z.object({ provider: z.enum(["zoho", "hubspot"]) })
 
 export const businessCrmInterestSchema = z.object({
   crm: z.enum(["zoho", "hubspot", "salesforce", "pipedrive", "odoo", "bitrix24", "dynamics"]),

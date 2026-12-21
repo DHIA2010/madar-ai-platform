@@ -36,6 +36,8 @@ type GeneralSettings = Pick<
   | "zohoClientId"
   | "zohoClientSecret"
   | "zohoAccountsUrl"
+  | "hubspotClientId"
+  | "hubspotClientSecret"
   | "googlePlacesApiKey"
 >
 
@@ -69,6 +71,8 @@ export function MadarAdminSettings() {
           zohoClientId: loaded.zohoClientId ?? "",
           zohoClientSecret: loaded.zohoClientSecret ?? "",
           zohoAccountsUrl: loaded.zohoAccountsUrl ?? "",
+          hubspotClientId: loaded.hubspotClientId ?? "",
+          hubspotClientSecret: loaded.hubspotClientSecret ?? "",
           googlePlacesApiKey: loaded.googlePlacesApiKey ?? "",
         })
       )
@@ -401,6 +405,40 @@ export function MadarAdminSettings() {
             <option value="https://accounts.zoho.ae">zoho.ae (UAE)</option>
           </select>
         </label>
+      </AppCard>
+
+      <AppCard
+        title="ربط HubSpot (مدار للأعمال)"
+        state={settings === null ? "loading" : "idle"}
+        className="rounded-2xl border-border/60 shadow-sm"
+      >
+        <p className="mt-1 text-sm leading-6 text-muted-foreground">
+          تطبيق مدار في HubSpot، مرة واحدة: من حساب المطوّر في HubSpot افتح Development ثم Projects
+          ثم المشروع madar-business ثم التطبيق، ومن تبويب Auth انسخ Client ID و Client secret إلى
+          الحقلين أدناه. بعد الحفظ يظهر زر «ربط HubSpot» لشركات مدار للأعمال.
+        </p>
+        <div className="mt-3 grid gap-3 md:grid-cols-2">
+          {(
+            [
+              ["hubspotClientId", "Client ID", "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"],
+              ["hubspotClientSecret", "Client Secret", ""],
+            ] as const
+          ).map(([key, label, placeholder]) => (
+            <label key={key} className="block text-sm font-semibold text-foreground">
+              {label}
+              <input
+                dir="ltr"
+                spellCheck={false}
+                autoComplete="off"
+                type={key === "hubspotClientSecret" ? "password" : "text"}
+                placeholder={placeholder}
+                className="mt-1.5 w-full rounded-[10px] border border-border bg-white px-3 py-2.5 text-sm font-normal outline-none focus:border-[#1d4fd8]"
+                value={settings?.[key] ?? ""}
+                onChange={(event) => update(key, event.target.value)}
+              />
+            </label>
+          ))}
+        </div>
       </AppCard>
 
       <div className="flex justify-end">

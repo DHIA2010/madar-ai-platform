@@ -172,6 +172,8 @@ export const platformSettingsPatchSchema = z
       .trim()
       .max(60)
       .regex(/^(https:\/\/accounts\.zoho(cloud)?\.[a-z.]{2,9})?$/, "A Zoho accounts address"),
+    hubspotClientId: z.string().trim().max(200),
+    hubspotClientSecret: z.string().trim().max(200),
     googlePlacesApiKey: z.string().trim().max(200),
   })
   .partial()
