@@ -13,7 +13,7 @@ import { usePermissions } from "@/features/authentication"
 
 import { useLoad } from "../hooks/use-load"
 import { businessService } from "../services/business.service"
-import type { DealStage, InvoiceStatus } from "../types/business.types"
+import type { DealStage, InvoiceStatus, QuoteStatus } from "../types/business.types"
 import {
   CRM_NAME,
   DEAL_STAGE_LABEL,
@@ -31,6 +31,7 @@ import {
 } from "./business-ui"
 import { Chip } from "./campaigns-page"
 import { DealsBoard } from "./deals-board"
+import { QUOTE_STATUS_LABEL, QuoteStatusPill } from "./history"
 import { ImportDialog } from "./import-dialog"
 
 const PAGE_SIZE = 25
@@ -334,7 +335,158 @@ export function BusinessDealsPage() {
 }
 
 // The invoices, each with the ad its money traces back to.
+// The quotations read from the company's CRM.
+function QuotesList() {
+  const [status, setStatus] = useState<QuoteStatus | "all">("all")
+  const [page, setPage] = useState(1)
+  const { typed, setTyped, search } = useTypedSearch()
+  const list = useLoad(
+    () =>
+      businessService.quotes({
+        page,
+        pageSize: PAGE_SIZE,
+        search: search || undefined,
+        status: status === "all" ? undefined : status,
+      }),
+    [page, search, status]
+  )
+  const sums = list.data?.statuses ?? {}
+  const pages = Math.max(1, Math.ceil((list.data?.pagination.total ?? 0) / PAGE_SIZE))
+
+  return (
+    <>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Summary
+          label="مقبولة"
+          amount={sums.accepted?.amount ?? 0}
+          count={sums.accepted?.count ?? 0}
+          unit="عرض"
+          tone="bg-emerald-500"
+        />
+        <Summary
+          label="بانتظار الرد"
+          amount={(sums.sent?.amount ?? 0) + (sums.draft?.amount ?? 0)}
+          count={(sums.sent?.count ?? 0) + (sums.draft?.count ?? 0)}
+          unit="عرض"
+          tone="bg-sky-500"
+        />
+        <Summary
+          label="مرفوضة أو منتهية"
+          amount={(sums.declined?.amount ?? 0) + (sums.expired?.amount ?? 0)}
+          count={(sums.declined?.count ?? 0) + (sums.expired?.count ?? 0)}
+          unit="عرض"
+          tone="bg-amber-500"
+        />
+      </div>
+      <Panel bodyClassName="p-0">
+        <div className="flex flex-wrap items-center gap-2 border-b border-border/70 p-4">
+          <div className="w-full sm:w-64">
+            <AppSearchInput
+              placeholder="ابحث برقم العرض أو العميل"
+              value={typed}
+              onChange={(event) => {
+                setTyped(event.target.value)
+                setPage(1)
+              }}
+            />
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {(["all", "sent", "accepted", "declined", "expired", "draft"] as const).map((entry) => (
+              <Chip
+                key={entry}
+                active={status === entry}
+                onClick={() => {
+                  setStatus(entry)
+                  setPage(1)
+                }}
+              >
+                {entry === "all" ? "الكل" : QUOTE_STATUS_LABEL[entry]}
+              </Chip>
+            ))}
+          </div>
+        </div>
+        <ListShell
+          loading={list.loading}
+          error={list.error}
+          ready={list.data !== null}
+          empty={list.data?.items.length === 0}
+          emptyText="لا عروض أسعار هنا. تُقرأ من نظام المبيعات المربوط عند كل تحديث."
+          onRetry={() => void list.reload()}
+        >
+          <table className="w-full">
+            <thead>
+              <tr className="border-b border-border/70 bg-muted/30">
+                <th className={HEAD}>العرض</th>
+                <th className={HEAD}>العميل</th>
+                <th className={HEAD}>الحالة</th>
+                <th className={HEAD}>المبلغ</th>
+                <th className={HEAD}>التاريخ</th>
+                <th className={HEAD}>صالح حتى</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.data?.items.map((quote) => (
+                <tr key={quote.id} className="border-b border-border/50 last:border-0">
+                  <td className="max-w-72 px-4 py-3">
+                    <div className="truncate text-[13px] font-bold text-foreground" dir="auto">
+                      {quote.subject || quote.number || "—"}
+                    </div>
+                    {quote.subject && quote.number ? (
+                      <div className="text-xs text-muted-foreground" dir="ltr">
+                        {quote.number}
+                      </div>
+                    ) : null}
+                  </td>
+                  <td className="max-w-64 px-4 py-3">
+                    {quote.customerId ? (
+                      <Link
+                        href={ROUTES.businessCustomer(quote.customerId)}
+                        className="block truncate text-[13px] font-semibold text-primary hover:underline"
+                        dir="auto"
+                      >
+                        {quote.customer || "—"}
+                      </Link>
+                    ) : (
+                      <span className="block truncate text-[13px] font-semibold" dir="auto">
+                        {quote.customer || "—"}
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3">
+                    <QuoteStatusPill status={quote.status} />
+                  </td>
+                  <td className={cn(CELL, "font-extrabold tabular-nums")}>
+                    {formatMoney(quote.amount, "SAR")}
+                  </td>
+                  <td className={cn(CELL, "text-muted-foreground tabular-nums")}>
+                    {formatDay(quote.issuedAt)}
+                  </td>
+                  <td className={cn(CELL, "text-muted-foreground tabular-nums")}>
+                    {quote.validUntil ? formatDay(quote.validUntil) : "—"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </ListShell>
+        {pages > 1 ? (
+          <div className="border-t border-border/70 p-3">
+            <AppTablePagination
+              page={page}
+              totalPages={pages}
+              onPageChange={setPage}
+              previousLabel="السابق"
+              nextLabel="التالي"
+            />
+          </div>
+        ) : null}
+      </Panel>
+    </>
+  )
+}
+
 export function BusinessInvoicesPage() {
+  const [view, setView] = useState<"invoices" | "quotes">("invoices")
   const { can } = usePermissions()
   const [status, setStatus] = useState<InvoiceStatus | "all">("all")
   const [page, setPage] = useState(1)
@@ -380,7 +532,18 @@ export function BusinessInvoicesPage() {
         ) : null}
       </PageHeader>
 
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="flex flex-wrap gap-1.5">
+        <Chip active={view === "invoices"} onClick={() => setView("invoices")}>
+          الفواتير
+        </Chip>
+        <Chip active={view === "quotes"} onClick={() => setView("quotes")}>
+          عروض الأسعار من نظام المبيعات
+        </Chip>
+      </div>
+
+      {view === "quotes" ? <QuotesList /> : null}
+
+      <div className={cn("grid gap-4 sm:grid-cols-3", view === "quotes" && "hidden")}>
         <Summary
           label="مدفوعة"
           amount={sums.paid?.amount ?? 0}
@@ -404,7 +567,7 @@ export function BusinessInvoicesPage() {
         />
       </div>
 
-      <Panel bodyClassName="p-0">
+      <Panel bodyClassName="p-0" className={view === "quotes" ? "hidden" : undefined}>
         <div className="flex flex-wrap items-center gap-2 border-b border-border/70 p-4">
           <div className="w-full sm:w-64">
             <AppSearchInput

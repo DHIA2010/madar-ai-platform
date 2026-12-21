@@ -1,0 +1,570 @@
+"use client"
+
+import { type ReactNode, useState } from "react"
+import Link from "next/link"
+import { useRouter } from "next/navigation"
+import {
+  ArrowRight,
+  Building2,
+  CalendarClock,
+  CalendarPlus,
+  CheckSquare,
+  ListTodo,
+  Mail,
+  MessageSquarePlus,
+  Phone,
+  PhoneCall,
+  Trash2,
+} from "lucide-react"
+import { toast } from "sonner"
+
+import { cn } from "@/lib/utils"
+import { ROUTES } from "@/constants/routes"
+
+import { AppButton, AppInput } from "@/components/app"
+
+import { usePermissions } from "@/features/authentication"
+
+import { useLoad } from "../hooks/use-load"
+import { businessService } from "../services/business.service"
+import type {
+  ActivityKind,
+  BusinessLeadDetail,
+  DealStage,
+  LeadStatus,
+} from "../types/business.types"
+import {
+  CRM_NAME,
+  DealStagePill,
+  formatDay,
+  formatFullDay,
+  formatMoney,
+  formatNumber,
+  InvoiceStatusPill,
+  LEAD_STATUS_LABEL,
+  LeadStatusPill,
+  Panel,
+  SkeletonBlock,
+  SourceCell,
+} from "./business-ui"
+import { ActivityDialog, HistoryList } from "./history"
+import { OwnerPicker } from "./owner-picker"
+
+// One potential customer's page. In Madar's own CRM the team works here: comments, calls,
+// meetings, tasks, the status, the salesperson and the deals. With another CRM connected the
+// team works there, so the same page only shows what was read from it.
+
+const STATUSES: LeadStatus[] = ["new", "contacted", "mql", "sql", "unqualified", "converted"]
+const ORIGIN_LABEL: Record<string, string> = {
+  import: "ملف مستورد",
+  form: "نموذج الموقع",
+  meta_form: "نموذج ميتا الفوري",
+  manual: "إضافة يدوية",
+  sample: "بيانات تجريبية",
+  zoho: "Zoho CRM",
+  hubspot: "HubSpot",
+}
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-4 py-1.5 text-[13px]">
+      <span className="shrink-0 text-muted-foreground">{label}</span>
+      <span className="min-w-0 break-words text-end font-semibold text-foreground" dir="auto">
+        {children}
+      </span>
+    </div>
+  )
+}
+
+// The time of something still ahead, with the hour.
+const formatMoment = (value: string) =>
+  new Intl.DateTimeFormat("ar-SA-u-ca-gregory-nu-latn", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(value))
+
+export function BusinessLeadPage({ id }: { id: string }) {
+  const router = useRouter()
+  const { can } = usePermissions()
+  const page = useLoad(() => businessService.lead(id), [id])
+  const crm = useLoad(() => businessService.crm(), [])
+  const names = useLoad(() => businessService.teamNames(), [])
+  const [writing, setWriting] = useState<ActivityKind | null>(null)
+  const [deal, setDeal] = useState({ title: "", amount: "" })
+  const [busy, setBusy] = useState(false)
+  const lead = page.data
+
+  // The CRM the team works in, when it is not Madar's own.
+  const outside = crm.data && crm.data.provider !== "madar" ? crm.data.provider : null
+  // Working here is for Madar's own CRM (and waits until it is known which one it is).
+  const canWork = can("campaigns:manage") && crm.data !== null && outside === null
+
+  async function act(work: () => Promise<BusinessLeadDetail | unknown>, done?: string) {
+    setBusy(true)
+    try {
+      await work()
+      await page.reload()
+      if (done) toast.success(done)
+    } catch {
+      toast.error("تعذّر الحفظ. حاول مرة أخرى.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function remove() {
+    if (!window.confirm("حذف هذا العميل المحتمل؟ صفقاته تبقى بلا مصدر.")) return
+    setBusy(true)
+    try {
+      await businessService.deleteLead(id)
+      router.push(ROUTES.businessLeads)
+    } catch {
+      toast.error("تعذّر الحذف.")
+      setBusy(false)
+    }
+  }
+
+  const setStage = (dealId: string, stage: DealStage) =>
+    act(() => businessService.patchDeal(dealId, { stage }))
+
+  const back = (
+    <Link
+      href={ROUTES.businessLeads}
+      className="inline-flex w-fit items-center gap-1.5 text-[12.5px] font-semibold text-muted-foreground hover:text-foreground"
+    >
+      <ArrowRight className="size-3.5" />
+      العملاء المحتملون
+    </Link>
+  )
+
+  if (page.error && !lead) {
+    return (
+      <>
+        {back}
+        <p className="py-14 text-center text-sm text-muted-foreground">
+          تعذّر فتح العميل.{" "}
+          <button className="font-bold text-primary" onClick={() => void page.reload()}>
+            إعادة المحاولة
+          </button>
+        </p>
+      </>
+    )
+  }
+  if (!lead) {
+    return (
+      <>
+        {back}
+        <SkeletonBlock className="h-36 rounded-2xl" />
+        <SkeletonBlock className="h-80 rounded-2xl" />
+      </>
+    )
+  }
+
+  const name = lead.fullName || lead.company || lead.email || lead.phone || "عميل محتمل"
+  const actions: Array<{ kind: ActivityKind; label: string; icon: ReactNode }> = [
+    { kind: "note", label: "تعليق", icon: <MessageSquarePlus /> },
+    { kind: "call", label: "تسجيل مكالمة", icon: <PhoneCall /> },
+    { kind: "meeting", label: "جدولة اجتماع", icon: <CalendarPlus /> },
+    { kind: "task", label: "مهمة", icon: <ListTodo /> },
+  ]
+
+  return (
+    <>
+      {back}
+
+      <section className="rounded-2xl border border-border/70 bg-card p-5 shadow-xs">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1
+                className="text-[22px] font-extrabold leading-8 tracking-tight text-foreground"
+                dir="auto"
+              >
+                {name}
+              </h1>
+              <LeadStatusPill status={lead.status} />
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[13px] text-muted-foreground">
+              {lead.fullName && lead.company ? <span dir="auto">{lead.company}</span> : null}
+              {lead.customer ? (
+                <Link
+                  href={ROUTES.businessCustomer(lead.customer.id)}
+                  className="inline-flex items-center gap-1.5 font-semibold text-primary hover:underline"
+                >
+                  <Building2 className="size-3.5" />
+                  صفحة {lead.customer.name}
+                </Link>
+              ) : null}
+              <span>وصل {formatFullDay(lead.leadAt)}</span>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2 text-[13px]">
+              {lead.phone ? (
+                <a
+                  href={`tel:${lead.phone}`}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1.5 font-semibold text-foreground"
+                  dir="ltr"
+                >
+                  <Phone className="size-3.5" />
+                  {lead.phone}
+                </a>
+              ) : null}
+              {lead.email ? (
+                <a
+                  href={`mailto:${lead.email}`}
+                  className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-muted px-3 py-1.5 font-semibold text-foreground"
+                  dir="ltr"
+                >
+                  <Mail className="size-3.5 shrink-0" />
+                  <span className="truncate">{lead.email}</span>
+                </a>
+              ) : null}
+            </div>
+          </div>
+          {canWork ? (
+            <div className="flex flex-wrap gap-2">
+              {actions.map((action) => (
+                <AppButton
+                  key={action.kind}
+                  variant={action.kind === "call" ? "default" : "outline"}
+                  icon={action.icon}
+                  onClick={() => setWriting(action.kind)}
+                >
+                  {action.label}
+                </AppButton>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        {outside ? (
+          <p className="mt-4 rounded-xl bg-sky-500/10 px-3.5 py-2.5 text-xs leading-6 text-sky-900 dark:text-sky-100">
+            فريقكم يعمل على هذا العميل في {CRM_NAME[outside]}. مدار يقرأ ما يحدث هناك ويربطه
+            بالإعلان الذي جاء به، فلا حاجة لتسجيل شيء مرتين.
+            {lead.statusLabel ? (
+              <span className="ms-1.5 inline-block font-bold">
+                حالته هناك: <span dir="auto">{lead.statusLabel}</span>
+              </span>
+            ) : null}
+          </p>
+        ) : (
+          <div className="mt-4 grid gap-4 border-t border-border/60 pt-4 sm:grid-cols-[minmax(0,1fr)_16rem]">
+            <div>
+              <h3 className="mb-2 text-xs font-bold text-muted-foreground">الحالة</h3>
+              <div className="flex flex-wrap gap-1.5">
+                {STATUSES.map((entry) => (
+                  <button
+                    key={entry}
+                    type="button"
+                    disabled={!canWork || busy}
+                    onClick={() => act(() => businessService.patchLead(lead.id, { status: entry }))}
+                    className={cn(
+                      "rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors",
+                      lead.status === entry
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border text-muted-foreground hover:bg-muted"
+                    )}
+                  >
+                    {LEAD_STATUS_LABEL[entry]}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <h3 className="mb-2 text-xs font-bold text-muted-foreground">المندوب المسؤول</h3>
+              <OwnerPicker
+                value={lead.owner}
+                names={names.data?.items ?? []}
+                disabled={!canWork || busy}
+                onChange={(next) =>
+                  act(() => businessService.patchLead(lead.id, { owner: next }), "تم الإسناد")
+                }
+              />
+            </div>
+          </div>
+        )}
+      </section>
+
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        <div className="space-y-5">
+          {lead.upcoming.length > 0 ? (
+            <Panel title="القادم" hint="اجتماعات لم يحن موعدها ومهام لم تُنجز بعد.">
+              <ul className="divide-y divide-border/60">
+                {lead.upcoming.map((entry) => (
+                  <li key={entry.id} className="flex items-start gap-3 py-2.5">
+                    <span
+                      className={cn(
+                        "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full [&>svg]:size-4",
+                        entry.kind === "meeting"
+                          ? "bg-indigo-500/10 text-indigo-600"
+                          : "bg-slate-500/10 text-slate-600"
+                      )}
+                    >
+                      {entry.kind === "meeting" ? <CalendarClock /> : <CheckSquare />}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[13px] font-bold text-foreground" dir="auto">
+                        {entry.title || (entry.kind === "meeting" ? "اجتماع" : "مهمة")}
+                      </p>
+                      <p
+                        className={cn(
+                          "mt-0.5 text-xs tabular-nums",
+                          entry.late ? "font-bold text-rose-600" : "text-muted-foreground"
+                        )}
+                      >
+                        {entry.late ? "متأخرة · " : ""}
+                        {formatMoment(entry.at)}
+                        {entry.by ? ` · ${entry.by}` : ""}
+                      </p>
+                      {entry.detail ? (
+                        <p
+                          className="mt-1 whitespace-pre-line text-xs leading-5 text-muted-foreground"
+                          dir="auto"
+                        >
+                          {entry.detail}
+                        </p>
+                      ) : null}
+                    </div>
+                    {entry.own && canWork ? (
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {entry.kind === "task" ? (
+                          <AppButton
+                            size="sm"
+                            variant="outline"
+                            disabled={busy}
+                            onClick={() =>
+                              act(
+                                () => businessService.setActivityDone(entry.id, true),
+                                "أُنجزت المهمة"
+                              )
+                            }
+                          >
+                            أُنجزت
+                          </AppButton>
+                        ) : null}
+                        <button
+                          type="button"
+                          aria-label="حذف"
+                          disabled={busy}
+                          onClick={() => act(() => businessService.removeActivity(entry.id))}
+                          className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-rose-600 disabled:opacity-40"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </div>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </Panel>
+          ) : null}
+
+          <Panel
+            title="السجل"
+            hint="كل ما حدث مع هذا العميل، الأحدث أولًا: كيف وصل، ومن تواصل معه، وصفقاته وفواتيره."
+          >
+            <HistoryList
+              events={lead.history}
+              busy={busy}
+              onRemove={
+                canWork
+                  ? (eventId) => void act(() => businessService.removeActivity(eventId))
+                  : undefined
+              }
+            />
+          </Panel>
+        </div>
+
+        <div className="space-y-5">
+          <Panel title="من تواصل معه" hint="من فريقكم، بعدد مرات ظهوره في السجل.">
+            {lead.people.length === 0 ? (
+              <p className="py-4 text-center text-xs text-muted-foreground">
+                لم يُسجَّل تواصل بعد.
+              </p>
+            ) : (
+              <div className="divide-y divide-border/60">
+                {lead.people.map((person) => (
+                  <div
+                    key={person.name}
+                    className="flex items-center justify-between py-2 text-[13px]"
+                  >
+                    <span className="font-bold text-foreground">{person.name}</span>
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {formatNumber(person.touches)} مرة
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Panel>
+
+          <Panel title="من أين جاء">
+            <SourceCell platform={lead.platform} campaign={lead.utmCampaign} />
+            <div className="mt-3 divide-y divide-border/60">
+              {lead.utmSource ? <Fact label="utm_source">{lead.utmSource}</Fact> : null}
+              {lead.utmMedium ? <Fact label="utm_medium">{lead.utmMedium}</Fact> : null}
+              {lead.utmCampaign ? <Fact label="utm_campaign">{lead.utmCampaign}</Fact> : null}
+              {lead.utmContent ? <Fact label="utm_content">{lead.utmContent}</Fact> : null}
+              {lead.utmTerm ? <Fact label="utm_term">{lead.utmTerm}</Fact> : null}
+              {lead.clickId ? (
+                <Fact label="معرّف النقرة">
+                  {lead.clickIdType ? `${lead.clickIdType} · ` : ""}
+                  {lead.clickId.slice(0, 22)}
+                  {lead.clickId.length > 22 ? "…" : ""}
+                </Fact>
+              ) : null}
+              {lead.landingPage ? <Fact label="صفحة الهبوط">{lead.landingPage}</Fact> : null}
+              {lead.referrer ? <Fact label="قادم من">{lead.referrer}</Fact> : null}
+              <Fact label="طريقة الوصول">{ORIGIN_LABEL[lead.origin] ?? lead.origin}</Fact>
+            </div>
+            {lead.platform === "unknown" ? (
+              <p className="mt-3 rounded-xl bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-800 dark:text-amber-200">
+                لم يصل مع هذا العميل ما يدل على مصدره. كود الموقع يحفظ المصدر مع كل عميل جديد.
+              </p>
+            ) : null}
+          </Panel>
+
+          <Panel title="الصفقات">
+            {lead.deals.length === 0 ? (
+              <p className="py-2 text-[13px] text-muted-foreground">لا صفقات لهذا العميل بعد.</p>
+            ) : (
+              <ul className="space-y-2">
+                {lead.deals.map((entry) => (
+                  <li key={entry.id} className="rounded-xl border border-border/70 p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="truncate text-[13px] font-bold text-foreground" dir="auto">
+                          {entry.title}
+                        </p>
+                        <p className="mt-0.5 text-sm font-extrabold text-foreground tabular-nums">
+                          {formatMoney(entry.amount, "SAR")}
+                        </p>
+                      </div>
+                      <DealStagePill stage={entry.stage} />
+                    </div>
+                    {canWork && entry.stage === "open" ? (
+                      <div className="mt-2.5 flex gap-2">
+                        <AppButton
+                          size="sm"
+                          variant="success"
+                          disabled={busy}
+                          onClick={() => setStage(entry.id, "won")}
+                        >
+                          كسبناها
+                        </AppButton>
+                        <AppButton
+                          size="sm"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() => setStage(entry.id, "lost")}
+                        >
+                          خسرناها
+                        </AppButton>
+                      </div>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {canWork ? (
+              <div className="mt-3 flex flex-wrap items-end gap-2 rounded-xl bg-muted/50 p-3">
+                <div className="min-w-32 flex-1">
+                  <AppInput
+                    placeholder="اسم الصفقة"
+                    value={deal.title}
+                    onChange={(event) => setDeal({ ...deal, title: event.target.value })}
+                  />
+                </div>
+                <div className="w-28">
+                  <AppInput
+                    placeholder="المبلغ"
+                    inputMode="decimal"
+                    dir="ltr"
+                    value={deal.amount}
+                    onChange={(event) => setDeal({ ...deal, amount: event.target.value })}
+                  />
+                </div>
+                <AppButton
+                  size="sm"
+                  disabled={busy || deal.title.trim().length < 2 || !(Number(deal.amount) >= 0)}
+                  onClick={() =>
+                    act(
+                      () =>
+                        businessService.createDeal({
+                          leadId: lead.id,
+                          title: deal.title.trim(),
+                          amount: Number(deal.amount) || 0,
+                          stage: "open",
+                        }),
+                      "أضفنا الصفقة"
+                    ).then(() => setDeal({ title: "", amount: "" }))
+                  }
+                >
+                  إضافة صفقة
+                </AppButton>
+              </div>
+            ) : null}
+          </Panel>
+
+          {lead.invoices.length > 0 ? (
+            <Panel title="الفواتير">
+              <ul className="divide-y divide-border/60">
+                {lead.invoices.map((invoice) => (
+                  <li key={invoice.id} className="flex items-center justify-between gap-3 py-2.5">
+                    <div>
+                      <p className="text-[13px] font-bold text-foreground" dir="ltr">
+                        {invoice.number || "—"}
+                      </p>
+                      <p className="text-xs text-muted-foreground">{formatDay(invoice.issuedAt)}</p>
+                    </div>
+                    <div className="flex items-center gap-2.5">
+                      <span className="text-[13px] font-extrabold tabular-nums">
+                        {formatMoney(invoice.amount, "SAR")}
+                      </span>
+                      <InvoiceStatusPill status={invoice.status} />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </Panel>
+          ) : null}
+
+          {lead.notes ? (
+            <Panel title="ملاحظات">
+              <p className="whitespace-pre-wrap text-[13px] leading-6 text-foreground" dir="auto">
+                {lead.notes}
+              </p>
+            </Panel>
+          ) : null}
+
+          {canWork ? (
+            <AppButton
+              variant="ghost"
+              size="sm"
+              className="text-destructive hover:text-destructive"
+              icon={<Trash2 />}
+              disabled={busy}
+              onClick={remove}
+            >
+              حذف العميل
+            </AppButton>
+          ) : null}
+        </div>
+      </div>
+
+      {writing ? (
+        <ActivityDialog
+          key={writing}
+          open
+          kind={writing}
+          onClose={() => setWriting(null)}
+          onSave={async (input) => {
+            page.setData(await businessService.addLeadActivity(lead.id, input))
+          }}
+        />
+      ) : null}
+    </>
+  )
+}

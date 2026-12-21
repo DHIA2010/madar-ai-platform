@@ -4,6 +4,8 @@ import * as React from "react"
 import Image from "next/image"
 import Link from "next/link"
 import {
+  Building2,
+  CalendarCheck,
   Blocks,
   ChartNoAxesCombined,
   BookText,
@@ -111,6 +113,8 @@ export function BusinessSidebar({ onHoverChange, ...props }: BusinessSidebarProp
       items: [
         { title: "العملاء المحتملون", url: ROUTES.businessLeads, icon: <Users /> },
         { title: "الصفقات", url: ROUTES.businessDeals, icon: <Handshake /> },
+        { title: "العملاء", url: ROUTES.businessCustomers, icon: <Building2 /> },
+        { title: "المهام والمواعيد", url: ROUTES.businessAgenda, icon: <CalendarCheck /> },
         { title: "فريق المبيعات", url: ROUTES.businessTeam, icon: <UserRoundCheck /> },
         { title: "الفواتير", url: ROUTES.businessInvoices, icon: <ReceiptText /> },
         { title: "الاشتراكات", url: ROUTES.businessSubscriptions, icon: <Repeat /> },

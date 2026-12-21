@@ -224,9 +224,34 @@ export interface BusinessInvoiceListItem extends BusinessInvoice {
   campaign: string | null
 }
 
+// Something still ahead with a potential customer: a meeting to come, a task not done yet.
+export interface LeadUpcoming {
+  id: string
+  at: string
+  kind: "meeting" | "task"
+  title: string | null
+  detail: string | null
+  by: string | null
+  // Its time has passed.
+  late: boolean
+  // Written in Madar by hand (can be ticked or removed here).
+  own: boolean
+}
+
+// One line of the team's list of what is due.
+export interface AgendaItem extends LeadUpcoming {
+  lead: { id: string; name: string | null } | null
+  customer: { id: string; name: string | null } | null
+}
+
 export interface BusinessLeadDetail extends BusinessLead {
   deals: BusinessDeal[]
   invoices: BusinessInvoice[]
+  // The customer it became part of, once a deal gave it one.
+  customer: { id: string; name: string } | null
+  history: CustomerEvent[]
+  upcoming: LeadUpcoming[]
+  people: Array<{ name: string; touches: number }>
 }
 
 export interface Paged<T> {
@@ -460,6 +485,8 @@ export interface CrmStatus {
   problem: "not_set_up" | "signed_out" | "refused" | "partial" | null
   detail: string | null
   counts: { leads: number; deals: number; invoices: number }
+  // The parts that CRM would not give on the last read, by its own name for each.
+  skipped?: string[]
   // Each of that CRM's stage names with what it means in Madar's flow.
   stages: {
     lead: Array<{ label: string; status: LeadStatus }>
@@ -488,4 +515,163 @@ export interface MetaLeadsSyncResult extends MetaLeadsStatus {
   fetched: number
   created: number
   updated: number
+}
+
+// ---- Customers: the companies behind the deals, each with everything that happened with it ----
+
+export interface CustomerTotals {
+  deals: number
+  open: number
+  openAmount: number
+  won: number
+  wonAmount: number
+  lost: number
+  invoiced: number
+  paid: number
+  mrr: number
+  subscriptions: number
+}
+
+export interface BusinessCustomer {
+  id: string
+  origin: string
+  externalId: string | null
+  name: string
+  email: string | null
+  phone: string | null
+  website: string | null
+  industry: string | null
+  city: string | null
+  owner: string | null
+  parentId: string | null
+  notes: string | null
+  // Null while the company has bought nothing yet (still being sold to).
+  customerSince: string | null
+  createdAt: string
+}
+
+export interface BusinessCustomerListItem extends BusinessCustomer {
+  parentName: string | null
+  children: number
+  totals: CustomerTotals
+}
+
+export type QuoteStatus = "draft" | "sent" | "accepted" | "declined" | "expired"
+export type ActivityKind = "call" | "meeting" | "task" | "note"
+
+// One line of a customer's history.
+export interface CustomerEvent {
+  id: string
+  at: string
+  kind:
+    | "lead"
+    | "first_contact"
+    | "deal_opened"
+    | "deal_won"
+    | "deal_lost"
+    | "quote"
+    | "invoice"
+    | "invoice_paid"
+    | "subscription_started"
+    | "subscription_cancelled"
+    | "task_done"
+    | ActivityKind
+  title: string | null
+  detail: string | null
+  by: string | null
+  amount: number | null
+  // Written in Madar by hand (can be removed here).
+  own: boolean
+}
+
+export interface BusinessCustomerDetail extends BusinessCustomer {
+  parent: { id: string; name: string } | null
+  children: Array<{
+    id: string
+    name: string
+    customerSince: string | null
+    totals: CustomerTotals
+  }>
+  totals: CustomerTotals
+  // This customer's numbers and its children's together.
+  groupTotals: CustomerTotals
+  // The ad that first brought them.
+  source: { platform: LeadPlatform | null; campaign: string | null } | null
+  // Who has been in touch, most often first.
+  people: Array<{ name: string; touches: number }>
+  contacts: Array<{
+    id: string
+    name: string | null
+    title: string | null
+    email: string | null
+    phone: string | null
+    leadId: string | null
+  }>
+  deals: Array<{
+    id: string
+    title: string | null
+    stage: DealStage
+    step: DealStep | null
+    stageLabel: string | null
+    amount: number
+    owner: string | null
+    lostReason: string | null
+    openedAt: string | null
+    closedAt: string | null
+  }>
+  quotes: Array<{
+    id: string
+    number: string | null
+    subject: string | null
+    amount: number
+    status: QuoteStatus
+    statusLabel: string | null
+    issuedAt: string | null
+    validUntil: string | null
+  }>
+  invoices: Array<{
+    id: string
+    number: string | null
+    amount: number
+    status: InvoiceStatus
+    issuedAt: string | null
+    paidAt: string | null
+  }>
+  subscriptions: Array<{
+    id: string
+    plan: string | null
+    amount: number
+    interval: string
+    status: string
+    startedAt: string | null
+    renewsAt: string | null
+  }>
+  history: CustomerEvent[]
+}
+
+export interface CustomerInput {
+  name?: string
+  email?: string | null
+  phone?: string | null
+  website?: string | null
+  industry?: string | null
+  city?: string | null
+  owner?: string | null
+  notes?: string | null
+  parentId?: string | null
+}
+
+// A quotation read from the company's CRM.
+export interface BusinessQuote {
+  id: string
+  number: string | null
+  subject: string | null
+  customer: string | null
+  customerId: string | null
+  amount: number
+  status: QuoteStatus
+  statusLabel: string | null
+  issuedAt: string
+  validUntil: string | null
+  origin: string
 }

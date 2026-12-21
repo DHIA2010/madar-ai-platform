@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
-import { Mail, Phone, Plus, Trash2, Upload, X } from "lucide-react"
+import { Plus, Upload, X } from "lucide-react"
 import { toast } from "sonner"
 
 import { cn } from "@/lib/utils"
@@ -10,7 +10,6 @@ import { ROUTES } from "@/constants/routes"
 
 import {
   AppButton,
-  AppDrawer,
   AppInput,
   AppSearchInput,
   AppSelect,
@@ -25,21 +24,13 @@ import { usePermissions } from "@/features/authentication"
 
 import { useLoad } from "../hooks/use-load"
 import { businessService } from "../services/business.service"
-import type {
-  BusinessLeadDetail,
-  DealStage,
-  LeadPlatform,
-  LeadStatus,
-} from "../types/business.types"
+import type { LeadPlatform, LeadStatus } from "../types/business.types"
 import { BizDialog, BizSelect, Field as FormField } from "./biz-dialog"
 import {
   CRM_NAME,
-  DealStagePill,
   formatDay,
-  formatFullDay,
   formatMoney,
   formatNumber,
-  InvoiceStatusPill,
   LEAD_STATUS_LABEL,
   LeadStatusPill,
   PageHeader,
@@ -55,15 +46,6 @@ const STATUSES: LeadStatus[] = ["new", "contacted", "mql", "sql", "unqualified",
 const PLATFORMS = Object.keys(PLATFORM_LABEL) as LeadPlatform[]
 const PAGE_SIZE = 25
 const HEAD = "whitespace-nowrap px-4 py-3 text-start text-xs font-semibold text-muted-foreground"
-const ORIGIN_LABEL: Record<string, string> = {
-  import: "ملف مستورد",
-  form: "نموذج الموقع",
-  meta_form: "نموذج ميتا الفوري",
-  manual: "إضافة يدوية",
-  sample: "بيانات تجريبية",
-  zoho: "Zoho CRM",
-  hubspot: "HubSpot",
-}
 
 export function BusinessLeadsPage() {
   const router = useRouter()
@@ -90,7 +72,6 @@ export function BusinessLeadsPage() {
   const [status, setStatus] = useState<LeadStatus | "all">("all")
   const [platform, setPlatform] = useState<LeadPlatform | "all">("all")
   const [page, setPage] = useState(1)
-  const [openId, setOpenId] = useState<string | null>(null)
   const [importing, setImporting] = useState(false)
   const [adding, setAdding] = useState(false)
 
@@ -272,7 +253,7 @@ export function BusinessLeadsPage() {
                 {list.data.items.map((lead) => (
                   <tr
                     key={lead.id}
-                    onClick={() => setOpenId(lead.id)}
+                    onClick={() => router.push(ROUTES.businessLead(lead.id))}
                     className="cursor-pointer border-b border-border/50 last:border-0 hover:bg-accent/40"
                   >
                     <td className="max-w-64 px-4 py-3">
@@ -329,16 +310,6 @@ export function BusinessLeadsPage() {
         ) : null}
       </Panel>
 
-      <LeadDrawer
-        id={openId}
-        canManage={canManage}
-        ownerNames={ownerNames}
-        onClose={() => setOpenId(null)}
-        onChanged={() => {
-          void list.reload()
-          void names.reload()
-        }}
-      />
       <ImportDialog
         kind="leads"
         open={importing}
@@ -352,327 +323,6 @@ export function BusinessLeadsPage() {
         onAdded={() => void list.reload()}
       />
     </>
-  )
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-start justify-between gap-4 py-1.5 text-[13px]">
-      <span className="shrink-0 text-muted-foreground">{label}</span>
-      <span className="min-w-0 break-words text-end font-semibold text-foreground" dir="auto">
-        {children}
-      </span>
-    </div>
-  )
-}
-
-function LeadDrawer({
-  id,
-  canManage,
-  ownerNames,
-  onClose,
-  onChanged,
-}: {
-  id: string | null
-  canManage: boolean
-  ownerNames: string[]
-  onClose: () => void
-  onChanged: () => void
-}) {
-  const [lead, setLead] = useState<BusinessLeadDetail | null>(null)
-  const [deal, setDeal] = useState({ title: "", amount: "" })
-  const [busy, setBusy] = useState(false)
-
-  useEffect(() => {
-    setLead(null)
-    setDeal({ title: "", amount: "" })
-    if (!id) return
-    let live = true
-    businessService
-      .lead(id)
-      .then((result) => {
-        if (live) setLead(result)
-      })
-      .catch(() => toast.error("تعذّر فتح العميل."))
-    return () => {
-      live = false
-    }
-  }, [id])
-
-  async function act(work: () => Promise<BusinessLeadDetail | void>, done?: string) {
-    if (!id) return
-    setBusy(true)
-    try {
-      const result = await work()
-      setLead(result ?? (await businessService.lead(id)))
-      onChanged()
-      if (done) toast.success(done)
-    } catch {
-      toast.error("تعذّر الحفظ. حاول مرة أخرى.")
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function remove() {
-    if (!id || !window.confirm("حذف هذا العميل المحتمل؟ صفقاته تبقى بلا مصدر.")) return
-    setBusy(true)
-    try {
-      await businessService.deleteLead(id)
-      onChanged()
-      onClose()
-    } catch {
-      toast.error("تعذّر الحذف.")
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const setStage = (dealId: string, stage: DealStage) =>
-    act(async () => {
-      await businessService.patchDeal(dealId, { stage })
-    })
-
-  return (
-    <AppDrawer
-      open={id !== null}
-      onOpenChange={(open) => (open ? undefined : onClose())}
-      side="right"
-      contentClassName="biz-area w-full overflow-y-auto sm:max-w-md"
-      title={lead ? lead.fullName || lead.company || "عميل محتمل" : "عميل محتمل"}
-      description={lead?.fullName && lead.company ? lead.company : undefined}
-    >
-      {!lead ? (
-        <div className="space-y-3 pt-4">
-          <SkeletonBlock className="h-24" />
-          <SkeletonBlock className="h-40" />
-        </div>
-      ) : (
-        <div dir="rtl" className="space-y-5 pt-2">
-          <div className="flex flex-wrap gap-2 text-[13px]">
-            {lead.phone ? (
-              <a
-                href={`tel:${lead.phone}`}
-                className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1.5 font-semibold text-foreground"
-                dir="ltr"
-              >
-                <Phone className="size-3.5" />
-                {lead.phone}
-              </a>
-            ) : null}
-            {lead.email ? (
-              <a
-                href={`mailto:${lead.email}`}
-                className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-muted px-3 py-1.5 font-semibold text-foreground"
-                dir="ltr"
-              >
-                <Mail className="size-3.5 shrink-0" />
-                <span className="truncate">{lead.email}</span>
-              </a>
-            ) : null}
-          </div>
-
-          <section>
-            <h3 className="mb-2 text-xs font-bold text-muted-foreground">الحالة</h3>
-            <div className="flex flex-wrap gap-1.5">
-              {STATUSES.map((entry) => (
-                <button
-                  key={entry}
-                  type="button"
-                  disabled={!canManage || busy}
-                  onClick={() => act(() => businessService.patchLead(lead.id, { status: entry }))}
-                  className={cn(
-                    "rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors",
-                    lead.status === entry
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : "border-border text-muted-foreground hover:bg-muted"
-                  )}
-                >
-                  {LEAD_STATUS_LABEL[entry]}
-                </button>
-              ))}
-            </div>
-            {lead.statusLabel ? (
-              <p className="mt-1.5 text-xs text-muted-foreground">
-                في نظامك: <span dir="auto">{lead.statusLabel}</span>
-              </p>
-            ) : null}
-          </section>
-
-          <section>
-            <h3 className="mb-2 text-xs font-bold text-muted-foreground">المندوب المسؤول</h3>
-            <OwnerPicker
-              value={lead.owner}
-              names={ownerNames}
-              disabled={!canManage || busy}
-              onChange={(next) =>
-                act(() => businessService.patchLead(lead.id, { owner: next }), "تم الإسناد")
-              }
-            />
-          </section>
-
-          <section className="rounded-2xl border border-border/70 p-4">
-            <h3 className="mb-3 text-xs font-bold text-muted-foreground">من أين جاء</h3>
-            <SourceCell platform={lead.platform} campaign={lead.utmCampaign} />
-            <div className="mt-3 divide-y divide-border/60">
-              {lead.utmSource ? <Field label="utm_source">{lead.utmSource}</Field> : null}
-              {lead.utmMedium ? <Field label="utm_medium">{lead.utmMedium}</Field> : null}
-              {lead.utmCampaign ? <Field label="utm_campaign">{lead.utmCampaign}</Field> : null}
-              {lead.utmContent ? <Field label="utm_content">{lead.utmContent}</Field> : null}
-              {lead.utmTerm ? <Field label="utm_term">{lead.utmTerm}</Field> : null}
-              {lead.clickId ? (
-                <Field label="معرّف النقرة">
-                  {lead.clickIdType ? `${lead.clickIdType} · ` : ""}
-                  {lead.clickId.slice(0, 22)}
-                  {lead.clickId.length > 22 ? "…" : ""}
-                </Field>
-              ) : null}
-              {lead.landingPage ? <Field label="صفحة الهبوط">{lead.landingPage}</Field> : null}
-              {lead.referrer ? <Field label="قادم من">{lead.referrer}</Field> : null}
-              <Field label="طريقة الوصول">{ORIGIN_LABEL[lead.origin] ?? lead.origin}</Field>
-              <Field label="تاريخ التسجيل">{formatFullDay(lead.leadAt)}</Field>
-            </div>
-            {lead.platform === "unknown" ? (
-              <p className="mt-3 rounded-xl bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-800 dark:text-amber-200">
-                لم يصل مع هذا العميل ما يدل على مصدره. كود الموقع يحفظ المصدر مع كل عميل جديد.
-              </p>
-            ) : null}
-          </section>
-
-          <section>
-            <h3 className="mb-2 text-xs font-bold text-muted-foreground">الصفقات</h3>
-            {lead.deals.length === 0 ? (
-              <p className="text-[13px] text-muted-foreground">لا صفقات لهذا العميل بعد.</p>
-            ) : (
-              <ul className="space-y-2">
-                {lead.deals.map((entry) => (
-                  <li key={entry.id} className="rounded-xl border border-border/70 p-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="truncate text-[13px] font-bold text-foreground" dir="auto">
-                          {entry.title}
-                        </p>
-                        <p className="mt-0.5 text-sm font-extrabold text-foreground tabular-nums">
-                          {formatMoney(entry.amount, "SAR")}
-                        </p>
-                      </div>
-                      <DealStagePill stage={entry.stage} />
-                    </div>
-                    {canManage && entry.stage === "open" ? (
-                      <div className="mt-2.5 flex gap-2">
-                        <AppButton
-                          size="sm"
-                          variant="success"
-                          disabled={busy}
-                          onClick={() => setStage(entry.id, "won")}
-                        >
-                          كسبناها
-                        </AppButton>
-                        <AppButton
-                          size="sm"
-                          variant="outline"
-                          disabled={busy}
-                          onClick={() => setStage(entry.id, "lost")}
-                        >
-                          خسرناها
-                        </AppButton>
-                      </div>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {canManage ? (
-              <div className="mt-3 flex flex-wrap items-end gap-2 rounded-xl bg-muted/50 p-3">
-                <div className="min-w-32 flex-1">
-                  <AppInput
-                    placeholder="اسم الصفقة"
-                    value={deal.title}
-                    onChange={(event) => setDeal({ ...deal, title: event.target.value })}
-                  />
-                </div>
-                <div className="w-28">
-                  <AppInput
-                    placeholder="المبلغ"
-                    inputMode="decimal"
-                    dir="ltr"
-                    value={deal.amount}
-                    onChange={(event) => setDeal({ ...deal, amount: event.target.value })}
-                  />
-                </div>
-                <AppButton
-                  size="sm"
-                  disabled={busy || deal.title.trim().length < 2 || !(Number(deal.amount) >= 0)}
-                  onClick={() =>
-                    act(
-                      () =>
-                        businessService.createDeal({
-                          leadId: lead.id,
-                          title: deal.title.trim(),
-                          amount: Number(deal.amount) || 0,
-                          stage: "open",
-                        }),
-                      "أضفنا الصفقة"
-                    ).then(() => setDeal({ title: "", amount: "" }))
-                  }
-                >
-                  إضافة صفقة
-                </AppButton>
-              </div>
-            ) : null}
-          </section>
-
-          {lead.invoices.length > 0 ? (
-            <section>
-              <h3 className="mb-2 text-xs font-bold text-muted-foreground">الفواتير</h3>
-              <ul className="divide-y divide-border/60 rounded-xl border border-border/70">
-                {lead.invoices.map((invoice) => (
-                  <li
-                    key={invoice.id}
-                    className="flex items-center justify-between gap-3 px-3 py-2.5"
-                  >
-                    <div>
-                      <p className="text-[13px] font-bold text-foreground" dir="ltr">
-                        {invoice.number || "—"}
-                      </p>
-                      <p className="text-xs text-muted-foreground">{formatDay(invoice.issuedAt)}</p>
-                    </div>
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-[13px] font-extrabold tabular-nums">
-                        {formatMoney(invoice.amount, "SAR")}
-                      </span>
-                      <InvoiceStatusPill status={invoice.status} />
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
-
-          {lead.notes ? (
-            <section>
-              <h3 className="mb-1.5 text-xs font-bold text-muted-foreground">ملاحظات</h3>
-              <p className="whitespace-pre-wrap text-[13px] leading-6 text-foreground" dir="auto">
-                {lead.notes}
-              </p>
-            </section>
-          ) : null}
-
-          {canManage ? (
-            <AppButton
-              variant="ghost"
-              size="sm"
-              className="text-destructive hover:text-destructive"
-              icon={<Trash2 />}
-              disabled={busy}
-              onClick={remove}
-            >
-              حذف العميل
-            </AppButton>
-          ) : null}
-        </div>
-      )}
-    </AppDrawer>
   )
 }
 

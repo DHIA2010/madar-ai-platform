@@ -120,6 +120,8 @@ export const businessDealRowSchema = z.object({
   lostReason: cell(200),
   openedAt: cell(40),
   closedAt: cell(40),
+  // The customer's own id in the CRM (its account), when the deal comes from one.
+  customerExternalId: cell(120),
 })
 export type BusinessDealRow = z.infer<typeof businessDealRowSchema>
 
@@ -255,6 +257,45 @@ export const businessTeamMemberSchema = z.object({
   name: z.string().trim().max(120).default(""),
   startDate: day.optional(),
   endDate: day.optional(),
+})
+
+// ---- Customers ----
+export const businessCustomerListSchema = z.object({
+  ...page,
+  // customers: the ones that bought; all: every company, the ones still being sold to too.
+  scope: z.enum(["customers", "all"]).default("customers"),
+})
+const optionalText = (max: number) => z.string().trim().max(max).nullable().optional()
+const customerFields = {
+  email: optionalText(254),
+  phone: optionalText(32),
+  website: optionalText(200),
+  industry: optionalText(120),
+  city: optionalText(120),
+  owner: optionalText(120),
+  notes: optionalText(4000),
+  // The group this customer belongs to (null: none).
+  parentId: z.string().uuid().nullable().optional(),
+}
+export const businessCustomerCreateSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  ...customerFields,
+})
+export const businessCustomerPatchSchema = z.object({
+  name: z.string().trim().min(1).max(200).optional(),
+  ...customerFields,
+})
+// Someone was in touch with the customer, written down in Madar.
+export const businessActivitySchema = z.object({
+  kind: z.enum(["call", "meeting", "task", "note"]),
+  subject: z.string().trim().min(1).max(300),
+  body: z.string().trim().max(4000).nullable().optional(),
+  at: z.string().trim().max(40).nullable().optional(),
+})
+export const businessActivityDoneSchema = z.object({ done: z.boolean() })
+export const businessQuoteListSchema = z.object({
+  ...page,
+  status: z.enum(["draft", "sent", "accepted", "declined", "expired"]).optional(),
 })
 
 // The CRMs outside Madar that can be connected (the ones with a connector).

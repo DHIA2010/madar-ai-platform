@@ -4,7 +4,16 @@ import { IdentityError } from "../../application/errors/IdentityError"
 import type { PostgresDatabase } from "../../infrastructure/postgres/database"
 import type { BusinessDealRow, BusinessInvoiceRow, BusinessLeadRow } from "../schemas"
 
-import { type CrmClient, type CrmConnector, CrmRefused, type CrmSession } from "./connector"
+import {
+  type CrmAccountRow,
+  type CrmActivityRow,
+  type CrmClient,
+  type CrmConnector,
+  type CrmContactRow,
+  type CrmQuoteRow,
+  CrmRefused,
+  type CrmSession,
+} from "./connector"
 import {
   cleanStageMap,
   CRM_PROVIDERS,
@@ -29,6 +38,10 @@ const STATE_MINUTES = 15
 const AUTO_EVERY_MS = 15 * 60_000
 // A read starts a little before the last one ended, so nothing changed in between is missed.
 const OVERLAP_MS = 5 * 60_000
+// Raised whenever Madar starts reading something more from a CRM (2: companies, contacts,
+// quotations and who was in touch). A company last read under a lower number is read whole
+// once, so what was there before the change is not left out.
+const READS = 2
 
 type Problem = "not_set_up" | "signed_out" | "refused" | "partial"
 
@@ -48,6 +61,11 @@ type CrmRow = {
 }
 
 interface SeenLabels {
+  // What Madar read from that CRM last time (see READS): a higher number today means Madar has
+  // learned to read more since, so everything is read once more from the start.
+  reads?: number
+  // The parts that CRM would not give last time, by name.
+  skipped?: string[]
   lead: string[]
   deal: string[]
   // The deal stages that CRM itself marks as closing a deal.
@@ -113,6 +131,10 @@ export class BusinessCrmService {
           leads: BusinessLeadRow[]
           deals: BusinessDealRow[]
           invoices: BusinessInvoiceRow[]
+          accounts?: CrmAccountRow[]
+          contacts?: CrmContactRow[]
+          quotes?: CrmQuoteRow[]
+          activities?: CrmActivityRow[]
         }
       ): Promise<{
         leads: { created: number; updated: number }
@@ -137,6 +159,8 @@ export class BusinessCrmService {
   private static seen(row: CrmRow | null): SeenLabels {
     const raw = json<Partial<SeenLabels>>(row?.labels, {})
     return {
+      reads: typeof raw.reads === "number" ? raw.reads : 1,
+      skipped: list(raw.skipped),
       lead: list(raw.lead),
       deal: list(raw.deal),
       won: list(raw.won),
@@ -203,6 +227,9 @@ export class BusinessCrmService {
       syncedAt: iso(row?.synced_at ?? null),
       problem: (row?.problem as Problem | null) ?? null,
       detail: row?.detail ?? null,
+      // The parts that CRM would not give on the last read (its plan lacks them, or the sign-in
+      // was made before Madar asked for them: connecting again grants those).
+      skipped: seen.skipped ?? [],
       counts,
       // Each stage name of that CRM with what it means in Madar's flow.
       stages: {
@@ -408,12 +435,20 @@ export class BusinessCrmService {
     const connector = this.connectors[row.provider]
     if (!connector) return { ...result, problem: "not_set_up" }
     try {
-      const session = await this.session(organizationId, row, connector)
-      const cursor = row.cursor_at ? new Date(new Date(row.cursor_at).getTime() - OVERLAP_MS) : null
+      const session = {
+        ...(await this.session(organizationId, row, connector)),
+        key: organizationId,
+      }
+      const before = BusinessCrmService.seen(row)
+      const cursor =
+        row.cursor_at && (before.reads ?? 1) >= READS
+          ? new Date(new Date(row.cursor_at).getTime() - OVERLAP_MS)
+          : null
       const started = this.now()
       const read = await connector.read(session, cursor)
-      const before = BusinessCrmService.seen(row)
       const merged: SeenLabels = {
+        reads: READS,
+        skipped: read.skipped,
         // The CRM's own order first, then names seen only on older records.
         lead: [...new Set([...read.labels.lead, ...before.lead])].slice(0, 80),
         deal: [...new Set([...read.labels.deal, ...before.deal])].slice(0, 80),
@@ -425,7 +460,7 @@ export class BusinessCrmService {
       result.leads = saved.leads
       result.deals = saved.deals
       result.invoices = saved.invoices
-      result.problem = read.warning ? "partial" : null
+      result.problem = read.skipped.length > 0 ? "partial" : null
       result.detail = read.warning
       await this.save(organizationId, {
         provider: row.provider,

@@ -2,7 +2,13 @@ import type { AuthenticatedActor } from "../../application/dto/identity-dtos"
 import { ERRORS } from "../../application/errors/IdentityError"
 import { BUSINESS_CAPTURE_JS } from "../../business/capture-script"
 import {
+  businessActivityDoneSchema,
+  businessActivitySchema,
   businessCaptureSchema,
+  businessCustomerCreateSchema,
+  businessCustomerListSchema,
+  businessCustomerPatchSchema,
+  businessQuoteListSchema,
   businessCrmConnectSchema,
   businessCrmInterestSchema,
   businessDealCreateSchema,
@@ -203,6 +209,69 @@ export async function handleBusinessRoute(input: {
     }
   }
 
+  // Customers: the companies behind the deals, each with everything that happened with it.
+  if (path === "/customers") {
+    if (method === "GET") {
+      return send(
+        200,
+        await service.customers.list(org, businessCustomerListSchema.parse(query(url)))
+      )
+    }
+    if (method === "POST") {
+      requireManage()
+      return send(
+        201,
+        await service.customers.create(org, businessCustomerCreateSchema.parse(await body()))
+      )
+    }
+  }
+  if (method === "GET" && path === "/customers/parents") {
+    const id = url.searchParams.get("for")
+    return send(200, await service.customers.parentChoices(org, id))
+  }
+  const customer = path.match(new RegExp(`^/customers/${UUID}(/activities)?$`))
+  if (customer) {
+    const [, id, activities] = customer
+    if (activities && method === "POST") {
+      requireManage()
+      return send(
+        201,
+        await service.customers.addActivity(
+          org,
+          id,
+          businessActivitySchema.parse(await body()),
+          actor.userId
+        )
+      )
+    }
+    if (!activities && method === "GET") return send(200, await service.customers.detail(org, id))
+    if (!activities && method === "PATCH") {
+      requireManage()
+      return send(
+        200,
+        await service.customers.patch(org, id, businessCustomerPatchSchema.parse(await body()))
+      )
+    }
+  }
+  // What is due: meetings to come and tasks not done, across every lead and customer.
+  if (method === "GET" && path === "/agenda") {
+    return send(200, await service.customers.agenda(org))
+  }
+  const activity = path.match(new RegExp(`^/activities/${UUID}$`))
+  if (activity && method === "PATCH") {
+    requireManage()
+    const { done } = businessActivityDoneSchema.parse(await body())
+    return send(200, await service.customers.setActivityDone(org, activity[1], done))
+  }
+  if (activity && method === "DELETE") {
+    requireManage()
+    return send(200, await service.customers.removeActivity(org, activity[1]))
+  }
+  // The quotations read from the company's CRM.
+  if (method === "GET" && path === "/quotes") {
+    return send(200, await service.customers.quotes(org, businessQuoteListSchema.parse(query(url))))
+  }
+
   // Leads from Meta's instant forms: where it stands, and "read now".
   if (path === "/meta-leads" || path === "/meta-leads/sync") {
     if (!service.metaLeads) return send(503, unavailable)
@@ -235,6 +304,17 @@ export async function handleBusinessRoute(input: {
       requireManage()
       return send(201, await service.createLead(org, businessLeadCreateSchema.parse(await body())))
     }
+  }
+  const leadActivity = path.match(new RegExp(`^/leads/${UUID}/activities$`))
+  if (leadActivity && method === "POST") {
+    requireManage()
+    await service.customers.addLeadActivity(
+      org,
+      leadActivity[1],
+      businessActivitySchema.parse(await body()),
+      actor.userId
+    )
+    return send(201, await service.lead(org, leadActivity[1]))
   }
   const lead = path.match(new RegExp(`^/leads/${UUID}$`))
   if (lead) {

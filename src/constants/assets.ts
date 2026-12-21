@@ -8,6 +8,12 @@ export const ASSETS = {
   businessLogo: "/images/madar-business-logo.png",
   businessLogoLight: "/images/madar-business-logo-light.png",
   businessMark: "/images/madar-business-mark.png",
+  // The CRMs Madar Business reads (open Simple Icons set, each in its brand's colour).
+  crmZoho: "/images/crm/zoho.svg",
+  crmHubspot: "/images/crm/hubspot.svg",
+  crmSalesforce: "/images/crm/salesforce.svg",
+  crmDynamics: "/images/crm/dynamics.svg",
+  crmOdoo: "/images/crm/odoo.svg",
   platforms: {
     chatgptAds: "/images/platforms/chatgpt-ads.svg",
     googleAds: "/images/platforms/google-ads.png",

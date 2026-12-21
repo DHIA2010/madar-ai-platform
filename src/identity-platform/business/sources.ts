@@ -109,11 +109,15 @@ export function leadStatusOf(label: string | null | undefined): LeadStatus {
   if (!text) return "new"
   if (/convert|تم التحويل|محوّ?ل|عميل فعلي|customer|won|مكسوب/.test(text)) return "converted"
   if (
-    /unqualif|not qualif|disqualif|junk|spam|invalid|lost|غير مؤهل|غير مهتم|مرفوض|ملغ|خاطئ|وهمي/.test(
+    /unqualif|not qualif|disqualif|junk|spam|invalid|lost|duplicat|archiv|wrong number|not interested|غير مؤهل|غير مهتم|مرفوض|ملغ|خاطئ|وهمي|مكرر|مؤرشف/.test(
       text
     )
   ) {
     return "unqualified"
+  }
+  // Called and nobody picked up: the team has tried, so the lead is no longer "new".
+  if (/no answer|no response|not answer|unreachable|لا يرد|لم يرد|لا رد|مغلق/.test(text)) {
+    return "contacted"
   }
   if (/mql|marketing[\s_-]*qualif|مؤهل تسويق|مهتم|warm|engaged/.test(text)) return "mql"
   // "Qualified" with nothing else is the sales team's word in most CRMs.

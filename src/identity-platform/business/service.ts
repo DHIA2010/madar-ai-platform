@@ -1,5 +1,7 @@
 import { type CrmProvider, type DealStep, FlowReader, PLAIN_FLOW, type StageMap } from "./crm/flow"
+import type { CrmAccountRow, CrmActivityRow, CrmContactRow, CrmQuoteRow } from "./crm/connector"
 import type { BusinessCrmService } from "./crm/service"
+import { BusinessCustomersService } from "./customers"
 import { randomBytes, randomUUID } from "node:crypto"
 
 import type { AuthenticatedActor } from "../application/dto/identity-dtos"
@@ -457,7 +459,11 @@ export class BusinessService {
     private readonly now: () => Date = () => new Date()
   ) {
     this.team = new BusinessTeamService(db, now)
+    this.customers = new BusinessCustomersService(db, now)
   }
+
+  // The customers, and everything that happened with each one (customers.ts).
+  readonly customers: BusinessCustomersService
 
   // The sales team's numbers (who received, worked and closed what).
   readonly team: BusinessTeamService
@@ -1190,6 +1196,8 @@ export class BusinessService {
     )
     return {
       ...leadView(found.rows[0]),
+      // Its history, what is still ahead, who was in touch, and its customer once it has one.
+      ...(await this.customers.leadPage(organizationId, id)),
       deals: deals.map(dealView),
       invoices: invoices.rows
         .filter(
@@ -1266,6 +1274,16 @@ export class BusinessService {
       [organizationId, id]
     )
     if (!removed.rowCount) throw notFound()
+    // What was written on it alone goes with it. What reached a customer stays there.
+    await this.db.query(
+      `delete from biz_activities
+       where organization_id = $1 and lead_id = $2 and customer_id is null`,
+      [organizationId, id]
+    )
+    await this.db.query(
+      `update biz_activities set lead_id = null where organization_id = $1 and lead_id = $2`,
+      [organizationId, id]
+    )
     // Its deals stay (they are real money); they just lose their source.
     await this.db.query(
       `update biz_deals set lead_id = null where organization_id = $1 and lead_id = $2`,
@@ -1381,6 +1399,7 @@ export class BusinessService {
       ]
     )
     await this.liftLead(organizationId, input.leadId, input.stage, true)
+    await this.customers.link(organizationId)
     return this.lead(organizationId, input.leadId)
   }
 
@@ -1426,6 +1445,8 @@ export class BusinessService {
       ]
     )
     if (deal.lead_id) await this.liftLead(organizationId, deal.lead_id, stage, true)
+    // A deal just won makes its company a customer.
+    if (stage !== deal.stage) await this.customers.link(organizationId)
     return { updated: true }
   }
 
@@ -1968,8 +1989,13 @@ export class BusinessService {
     origin = "import"
   ) {
     if (input.kind === "leads") return this.importLeads(organizationId, input.rows, origin)
-    if (input.kind === "deals") return this.importDeals(organizationId, input.rows, origin)
-    return this.importInvoices(organizationId, input.rows, origin)
+    const result =
+      input.kind === "deals"
+        ? await this.importDeals(organizationId, input.rows, origin)
+        : await this.importInvoices(organizationId, input.rows, origin)
+    // Each deal and invoice goes to its customer.
+    await this.customers.link(organizationId)
+    return result
   }
 
   // What a connected CRM holds, read live (crm/service.ts): the same three imports, read in
@@ -1978,12 +2004,28 @@ export class BusinessService {
     organizationId: string,
     provider: CrmProvider,
     map: StageMap,
-    read: { leads: BusinessLeadRow[]; deals: BusinessDealRow[]; invoices: BusinessInvoiceRow[] }
+    read: {
+      leads: BusinessLeadRow[]
+      deals: BusinessDealRow[]
+      invoices: BusinessInvoiceRow[]
+      accounts?: CrmAccountRow[]
+      contacts?: CrmContactRow[]
+      quotes?: CrmQuoteRow[]
+      activities?: CrmActivityRow[]
+    }
   ) {
     const flow = new FlowReader(provider, map)
+    // The companies first, so each deal finds its own.
+    await this.customers.saveFromCrm(organizationId, provider, {
+      accounts: read.accounts ?? [],
+      contacts: read.contacts ?? [],
+      quotes: read.quotes ?? [],
+      activities: read.activities ?? [],
+    })
     const leads = await this.importLeads(organizationId, read.leads, provider, flow, true)
     const deals = await this.importDeals(organizationId, read.deals, provider, flow)
     const invoices = await this.importInvoices(organizationId, read.invoices, provider)
+    await this.customers.link(organizationId)
     return { leads, deals, invoices }
   }
 
@@ -2121,6 +2163,7 @@ export class BusinessService {
         stage === "lost" ? row.lostReason : null,
         closedAt,
         step,
+        row.customerExternalId ?? null,
       ]
       if (known) {
         await this.db.query(
@@ -2129,8 +2172,9 @@ export class BusinessService {
              contact_email = coalesce($7, contact_email),
              contact_phone = coalesce($8, contact_phone), stage = $9, stage_label = $10,
              amount = $11, owner_name = coalesce($12, owner_name), lost_reason = $13,
-             closed_at = $14, step = $15, opened_at = coalesce($16, opened_at),
-             updated_at = now()
+             closed_at = $14, step = $15,
+             customer_external_id = coalesce($16, customer_external_id),
+             opened_at = coalesce($17, opened_at), updated_at = now()
            where organization_id = $1 and id = $2`,
           [organizationId, known, ...values, openedAt]
         )
@@ -2140,8 +2184,9 @@ export class BusinessService {
         await this.db.query(
           `insert into biz_deals (id, organization_id, origin, external_id, lead_id, title,
              company, contact_email, contact_phone, stage, stage_label, amount, owner_name,
-             lost_reason, closed_at, step, opened_at)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+             lost_reason, closed_at, step, customer_external_id, opened_at)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+             $18)`,
           [id, organizationId, origin, ...values, openedAt ?? this.now()]
         )
         if (row.externalId) byExternal.set(row.externalId, id)
@@ -2372,6 +2417,7 @@ export class BusinessService {
     await this.importDeals(org, book.deals, "sample")
     await this.importInvoices(org, book.invoices, "sample")
     await this.subscriptions?.importRows(org, book.subscriptions, "sample")
+    await this.customers.link(org)
     return { leads: book.leads.length, deals: book.deals.length, invoices: book.invoices.length }
   }
 
@@ -2382,6 +2428,8 @@ export class BusinessService {
         organizationId,
       ])
     }
+    // The companies that only the sample's deals named go with them.
+    await this.customers.link(organizationId)
     return { cleared: true }
   }
 }

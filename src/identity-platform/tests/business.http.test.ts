@@ -1345,6 +1345,16 @@ describe("Madar Business", () => {
     expect(dynamics.deal("Propose")).toEqual({ stage: "open", step: "proposal" })
     expect(dynamics.deal("Won")).toEqual({ stage: "won", step: null })
 
+    // Names real companies give their own lead statuses (seen on the first live Zoho account).
+    expect(zoho.lead("Duplicated")).toBe("unqualified")
+    expect(zoho.lead("No Answer")).toBe("contacted")
+    // Archived wins over "no answer": the team gave up on it.
+    expect(zoho.lead("No Answer Archived")).toBe("unqualified")
+    expect(zoho.lead("New Leads")).toBe("new")
+    expect(zoho.deal("Pending Quotation Approval - العرض المالي")).toEqual({
+      stage: "open",
+      step: "proposal",
+    })
     // A stage the company invented is read from the word itself...
     expect(zoho.deal("Legal Sign-off")).toEqual({ stage: "open", step: "negotiation" })
     expect(zoho.deal("عرض سعر مرسل")).toEqual({ stage: "open", step: "proposal" })
@@ -1523,11 +1533,91 @@ describe("Madar Business", () => {
         })
       }
       if (url.pathname.endsWith("/Contacts")) {
-        expect(url.searchParams.get("ids")?.split(",").sort()).toEqual(["80", "81"])
+        // Asked by id for the deals' own contacts, and whole for the customers' people.
+        const ids = url.searchParams.get("ids")
+        if (ids) expect(ids.split(",").sort()).toEqual(["80", "81"])
         return answer({
           data: [
-            { id: "80", Email: "huda@other.test" },
-            { id: "81", Email: "sara@firm.test" },
+            {
+              id: "80",
+              Full_Name: "Huda Nasser",
+              Title: "CFO",
+              Email: "huda@other.test",
+              Account_Name: { name: "Other Co", id: "70" },
+            },
+            { id: "81", Full_Name: "Sara Al-Ahmad", Email: "sara@firm.test" },
+          ],
+          info: { more_records: false },
+        })
+      }
+      if (url.pathname.endsWith("/Accounts")) {
+        return answer({
+          data: [
+            {
+              id: "70",
+              Account_Name: "Other Co",
+              Phone: "0112223344",
+              Website: "other.test",
+              Industry: "Software",
+              Owner: { name: "فهد", id: "9" },
+              Parent_Account: { name: "Other Group", id: "71" },
+              Created_Time: "2026-12-11T10:00:00+03:00",
+              Modified_Time: modified,
+            },
+            { id: "71", Account_Name: "Other Group", Modified_Time: modified },
+          ],
+          info: { more_records: false },
+        })
+      }
+      if (url.pathname.endsWith("/Quotes")) {
+        return answer({
+          data: [
+            {
+              id: "600",
+              Subject: "عرض سنوي",
+              Quote_Number: "Q-7",
+              Quote_Stage: "Negotiation",
+              Grand_Total: 42000,
+              Valid_Till: "2027-01-15",
+              Account_Name: { name: "Other Co", id: "70" },
+              Deal_Name: { name: "Huda deal", id: "500" },
+              Created_Time: "2026-12-14T10:00:00+03:00",
+              Modified_Time: modified,
+            },
+          ],
+          info: { more_records: false },
+        })
+      }
+      if (url.pathname.endsWith("/Calls")) {
+        return answer({
+          data: [
+            {
+              // About the deal, with the contact: found through either.
+              id: "700",
+              Subject: "مكالمة تعريفية",
+              Call_Start_Time: "2026-12-13T11:00:00+03:00",
+              Description: "طلبت عرضًا",
+              Owner: { name: "ريم", id: "10" },
+              Who_Id: { name: "Huda Nasser", id: "80" },
+              What_Id: { name: "Huda deal", id: "500" },
+              Modified_Time: modified,
+            },
+          ],
+          info: { more_records: false },
+        })
+      }
+      if (url.pathname.endsWith("/Notes")) {
+        return answer({
+          data: [
+            {
+              id: "800",
+              Note_Title: "ملاحظة",
+              Note_Content: "تفضّل الدفع السنوي",
+              Parent_Id: { name: "Other Co", id: "70" },
+              Owner: { name: "فهد", id: "9" },
+              Created_Time: "2026-12-15T09:00:00+03:00",
+              Modified_Time: modified,
+            },
           ],
           info: { more_records: false },
         })
@@ -1640,6 +1730,71 @@ describe("Madar Business", () => {
       leadId: caught.body.id,
     })
 
+    // The customers: Zoho's accounts, each with what happened with it.
+    const customers = await call<{
+      items: Array<{
+        id: string
+        name: string
+        customerSince: string | null
+        parentName: string | null
+        children: number
+      }>
+      counts: { customers: number; all: number }
+    }>("GET", "/v1/business/customers?scope=all", token)
+    const other = customers.body.items.find((entry) => entry.name === "Other Co")!
+    // Still being sold to (its deal is open), and under the group Zoho names as its parent.
+    expect(other).toMatchObject({ customerSince: null, parentName: "Other Group" })
+    expect(customers.body.items.find((entry) => entry.name === "Other Group")?.children).toBe(1)
+    // Sara's deal named no account: the company on her lead is the customer, from the day it won.
+    const saraCustomer = customers.body.items.find((entry) => entry.name === "Firm")!
+    expect(saraCustomer.customerSince).not.toBeNull()
+    expect(customers.body.counts).toEqual({ customers: 1, all: 3 })
+    const bought = await call<{ items: Array<{ name: string }> }>(
+      "GET",
+      "/v1/business/customers",
+      token
+    )
+    expect(bought.body.items.map((entry) => entry.name)).toEqual(["Firm"])
+
+    const page = await call<{
+      owner: string | null
+      parent: { name: string } | null
+      contacts: Array<{ name: string | null; title: string | null }>
+      deals: Array<{ title: string; step: string | null }>
+      quotes: Array<{ number: string | null; amount: number; status: string }>
+      people: Array<{ name: string; touches: number }>
+      history: Array<{ kind: string; title: string | null; by: string | null }>
+      totals: { open: number; openAmount: number }
+    }>("GET", `/v1/business/customers/${other.id}`, token)
+    expect(page.body).toMatchObject({
+      owner: "فهد",
+      parent: { name: "Other Group" },
+      totals: { open: 1, openAmount: 40000 },
+    })
+    expect(
+      page.body.contacts.some((entry) => entry.name === "Huda Nasser" && entry.title === "CFO")
+    ).toBe(true)
+    expect(page.body.deals[0]).toMatchObject({ title: "Huda deal", step: "negotiation" })
+    expect(page.body.quotes).toEqual([
+      expect.objectContaining({ number: "Q-7", amount: 42000, status: "sent" }),
+    ])
+    // One history: the lead arriving, the deal, the quotation, the call and the note.
+    expect(page.body.history.map((event) => event.kind)).toEqual(
+      expect.arrayContaining(["lead", "deal_opened", "quote", "call", "note"])
+    )
+    expect(page.body.history.find((event) => event.kind === "call")).toMatchObject({
+      title: "مكالمة تعريفية",
+      by: "ريم",
+    })
+    // Who has been in touch with this customer.
+    expect(page.body.people.map((person) => person.name).sort()).toEqual(["ريم", "فهد"])
+    const quotes = await call<{ items: Array<{ customer: string | null }> }>(
+      "GET",
+      "/v1/business/quotes",
+      token
+    )
+    expect(quotes.body.items).toEqual([expect.objectContaining({ customer: "Other Co" })])
+
     const status = await crm.status(actor.organizationId)
     expect(status).toMatchObject({
       provider: "zoho",
@@ -1746,6 +1901,239 @@ describe("Madar Business", () => {
     expect(
       (await call("POST", "/v1/business/crm/connect", token, { provider: "zoho" })).status
     ).toBe(400)
+  })
+
+  it("keeps each customer's page in Madar's own CRM: made when a deal is won, grouped under a parent", async () => {
+    const { token } = await signIn("owner@customers.test", "Customers Co")
+    const other = await signIn("owner@customers-other.test", "Other Customers Co")
+    type Listed = { id: string; name: string; customerSince: string | null; children: number }
+    const customers = async (scope = "customers") =>
+      (await call<{ items: Listed[] }>("GET", `/v1/business/customers?scope=${scope}`, token)).body
+        .items
+
+    // A lead with a company and an open deal: a company being sold to, not a customer yet.
+    const lead = await call<{ id: string }>("POST", "/v1/business/leads", token, {
+      fullName: "ماجد",
+      company: "مصنع الريان",
+      phone: "0553330001",
+      owner: "ليان",
+    })
+    const made = await call<{ deals: Array<{ id: string }> }>("POST", "/v1/business/deals", token, {
+      leadId: lead.body.id,
+      title: "توريد سنوي",
+      amount: 60000,
+    })
+    expect(await customers()).toHaveLength(0)
+    expect((await customers("all")).map((entry) => entry.name)).toEqual(["مصنع الريان"])
+
+    // Won: a customer from that day.
+    await call("PATCH", `/v1/business/deals/${made.body.deals[0].id}`, token, { stage: "won" })
+    const [factory] = await customers()
+    expect(factory).toMatchObject({ name: "مصنع الريان" })
+    expect(factory.customerSince).not.toBeNull()
+
+    // A group added by hand, and the factory put under it.
+    const group = await call<{ id: string }>("POST", "/v1/business/customers", token, {
+      name: "مجموعة الريان",
+      city: "الرياض",
+    })
+    expect(group.status).toBe(201)
+    const moved = await call<{ parent: { name: string } | null }>(
+      "PATCH",
+      `/v1/business/customers/${factory.id}`,
+      token,
+      { parentId: group.body.id, website: "alrayan.test" }
+    )
+    expect(moved.body.parent).toEqual({ id: group.body.id, name: "مجموعة الريان" })
+    // The group cannot then sit under its own child, nor a customer under itself.
+    expect(
+      (
+        await call("PATCH", `/v1/business/customers/${group.body.id}`, token, {
+          parentId: factory.id,
+        })
+      ).status
+    ).toBe(400)
+    expect(
+      (await call("PATCH", `/v1/business/customers/${factory.id}`, token, { parentId: factory.id }))
+        .status
+    ).toBe(400)
+    const choices = await call<{ items: Array<{ id: string }> }>(
+      "GET",
+      `/v1/business/customers/parents?for=${group.body.id}`,
+      token
+    )
+    expect(choices.body.items.some((entry) => entry.id === factory.id)).toBe(false)
+
+    // The group's page adds its children's numbers up.
+    const groupPage = await call<{
+      children: Array<{ name: string }>
+      totals: { wonAmount: number }
+      groupTotals: { wonAmount: number; won: number }
+    }>("GET", `/v1/business/customers/${group.body.id}`, token)
+    expect(groupPage.body.children.map((child) => child.name)).toEqual(["مصنع الريان"])
+    expect(groupPage.body.totals.wonAmount).toBe(0)
+    expect(groupPage.body.groupTotals).toMatchObject({ wonAmount: 60000, won: 1 })
+
+    // Someone called: written down, shown in the history with who did it, and taken back.
+    const called = await call<{
+      history: Array<{
+        id: string
+        kind: string
+        title: string | null
+        own: boolean
+        by: string | null
+      }>
+      people: Array<{ name: string }>
+      source: { platform: string | null } | null
+      contacts: Array<{ name: string | null; leadId: string | null }>
+    }>("POST", `/v1/business/customers/${factory.id}/activities`, token, {
+      kind: "call",
+      subject: "متابعة التوريد",
+      body: "طلب زيادة الكمية",
+    })
+    expect(called.status).toBe(201)
+    const callEvent = called.body.history.find((event) => event.kind === "call")!
+    expect(callEvent).toMatchObject({ title: "متابعة التوريد", own: true, by: "Owner" })
+    expect(called.body.history.map((event) => event.kind)).toEqual(
+      expect.arrayContaining(["lead", "deal_opened", "deal_won", "call"])
+    )
+    expect(called.body.people.map((person) => person.name)).toEqual(
+      expect.arrayContaining(["ليان", "Owner"])
+    )
+    expect(called.body.contacts).toEqual([
+      expect.objectContaining({ name: "ماجد", leadId: lead.body.id }),
+    ])
+    // Another organization sees none of it.
+    expect((await call("GET", `/v1/business/customers/${factory.id}`, other.token)).status).toBe(
+      404
+    )
+    expect(
+      (await call<{ items: unknown[] }>("GET", "/v1/business/customers?scope=all", other.token))
+        .body.items
+    ).toHaveLength(0)
+    expect(
+      (await call("DELETE", `/v1/business/activities/${callEvent.id}`, other.token)).status
+    ).toBe(404)
+    expect((await call("DELETE", `/v1/business/activities/${callEvent.id}`, token)).status).toBe(
+      200
+    )
+
+    // A file of deals makes its companies too, and the sample comes and goes with its own.
+    await call("POST", "/v1/business/import", token, {
+      kind: "deals",
+      rows: [{ title: "عقد صيانة", company: "شركة النخبة", stage: "Closed Won", amount: "9000" }],
+    })
+    expect((await customers()).map((entry) => entry.name).sort()).toEqual(
+      ["شركة النخبة", "مصنع الريان"].sort()
+    )
+    await call("POST", "/v1/business/sample", token, {})
+    expect((await customers("all")).length).toBeGreaterThan(5)
+    await call("DELETE", "/v1/business/sample", token)
+    expect((await customers("all")).map((entry) => entry.name).sort()).toEqual(
+      ["شركة النخبة", "مجموعة الريان", "مصنع الريان"].sort()
+    )
+  })
+
+  it("gives each lead its own page in Madar's own CRM: comments, calls, meetings and tasks", async () => {
+    const { token } = await signIn("owner@leadpage.test", "Lead Page Co")
+    const other = await signIn("owner@leadpage-other.test", "Other Lead Page Co")
+    type Event = { id: string; kind: string; title: string | null; by: string | null; own: boolean }
+    type Ahead = Event & { at: string; late: boolean }
+    type Page = {
+      id: string
+      status: string
+      customer: { id: string; name: string } | null
+      history: Event[]
+      upcoming: Ahead[]
+      people: Array<{ name: string; touches: number }>
+    }
+    const lead = await call<Page>("POST", "/v1/business/leads", token, {
+      fullName: "سارة",
+      company: "شركة البيان",
+      phone: "0553330009",
+    })
+    expect(lead.body.status).toBe("new")
+    expect(lead.body.history.map((event) => event.kind)).toEqual(["lead"])
+    expect(lead.body.upcoming).toEqual([])
+    const add = (input: Record<string, unknown>) =>
+      call<Page>("POST", `/v1/business/leads/${lead.body.id}/activities`, token, input)
+
+    // A comment changes nothing but the history.
+    const noted = await add({ kind: "note", subject: "طلبت عرضًا مبدئيًا" })
+    expect(noted.status).toBe(201)
+    expect(noted.body.status).toBe("new")
+    expect(noted.body.history[0]).toMatchObject({ kind: "note", own: true })
+
+    // A call is a first contact: the lead moves on by itself.
+    const called = await add({ kind: "call", subject: "مكالمة تعريفية", body: "مهتمة بالباقة" })
+    expect(called.body.status).toBe("contacted")
+    expect(called.body.history.map((event) => event.kind)).toContain("first_contact")
+    expect(called.body.people.length).toBeGreaterThan(0)
+
+    // A meeting still to come and a task wait under "upcoming", the task late once its day passed.
+    const soon = new Date(Date.now() + 3 * 86_400_000).toISOString()
+    const past = new Date(Date.now() - 2 * 86_400_000).toISOString()
+    await add({ kind: "meeting", subject: "عرض توضيحي", at: soon })
+    const planned = await add({ kind: "task", subject: "إرسال عرض السعر", at: past })
+    expect(planned.body.upcoming.map((entry) => [entry.kind, entry.late])).toEqual([
+      ["task", true],
+      ["meeting", false],
+    ])
+    expect(planned.body.history.some((event) => event.kind === "meeting")).toBe(false)
+
+    // Ticking the task moves it to the history as done. The tick can be taken back.
+    const task = planned.body.upcoming[0]
+    expect(
+      (await call("PATCH", `/v1/business/activities/${task.id}`, other.token, { done: true }))
+        .status
+    ).toBe(404)
+    expect(
+      (await call("PATCH", `/v1/business/activities/${task.id}`, token, { done: true })).status
+    ).toBe(200)
+    const ticked = await call<Page>("GET", `/v1/business/leads/${lead.body.id}`, token)
+    expect(ticked.body.upcoming.map((entry) => entry.kind)).toEqual(["meeting"])
+    expect(ticked.body.history[0]).toMatchObject({ kind: "task_done", title: "إرسال عرض السعر" })
+    await call("PATCH", `/v1/business/activities/${task.id}`, token, { done: false })
+    expect(
+      (await call<Page>("GET", `/v1/business/leads/${lead.body.id}`, token)).body.upcoming
+    ).toHaveLength(2)
+
+    // The team's list of what is due holds both, the late task first, and only this company's.
+    type Due = { kind: string; late: boolean; lead: { id: string; name: string } | null }
+    const due = await call<{ items: Due[] }>("GET", "/v1/business/agenda", token)
+    expect(due.body.items.map((entry) => [entry.kind, entry.late, entry.lead?.name])).toEqual([
+      ["task", true, "سارة"],
+      ["meeting", false, "سارة"],
+    ])
+    expect(
+      (await call<{ items: Due[] }>("GET", "/v1/business/agenda", other.token)).body.items
+    ).toEqual([])
+
+    // Once a deal gives the lead its company, what was written on the lead shows on that page too.
+    await call("POST", "/v1/business/deals", token, {
+      leadId: lead.body.id,
+      title: "اشتراك سنوي",
+      amount: 12000,
+    })
+    const linked = await call<Page>("GET", `/v1/business/leads/${lead.body.id}`, token)
+    expect(linked.body.customer?.name).toBe("شركة البيان")
+    const company = await call<{ history: Event[] }>(
+      "GET",
+      `/v1/business/customers/${linked.body.customer?.id}`,
+      token
+    )
+    expect(company.body.history.map((event) => event.title)).toContain("مكالمة تعريفية")
+
+    // Another organization can neither read it nor write on it.
+    expect((await call("GET", `/v1/business/leads/${lead.body.id}`, other.token)).status).toBe(404)
+    expect(
+      (
+        await call("POST", `/v1/business/leads/${lead.body.id}/activities`, other.token, {
+          kind: "note",
+          subject: "x",
+        })
+      ).status
+    ).toBe(404)
   })
 
   it("is for organizations with the Ad Campaigns app, and keeps each one's leads apart", async () => {

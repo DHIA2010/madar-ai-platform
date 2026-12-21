@@ -1,7 +1,11 @@
 import type { BusinessDealRow, BusinessInvoiceRow, BusinessLeadRow } from "../schemas"
 
 import {
+  type CrmAccountRow,
+  type CrmActivityRow,
   type CrmClient,
+  type CrmContactRow,
+  type CrmQuoteRow,
   type CrmConnector,
   type CrmRead,
   CrmRefused,
@@ -27,6 +31,12 @@ const SCOPES = [
   "ZohoCRM.modules.accounts.READ",
   "ZohoCRM.modules.deals.READ",
   "ZohoCRM.modules.invoices.READ",
+  // The customer's page: quotations, and who was in touch (calls, meetings, tasks, notes).
+  "ZohoCRM.modules.quotes.READ",
+  "ZohoCRM.modules.calls.READ",
+  "ZohoCRM.modules.events.READ",
+  "ZohoCRM.modules.tasks.READ",
+  "ZohoCRM.modules.notes.READ",
   "ZohoCRM.settings.fields.READ",
   "ZohoCRM.users.READ",
 ].join(",")
@@ -37,6 +47,7 @@ const PER_PAGE = 200
 const MAX_PAGES = 100
 // Zoho lets the plain `page` number reach 2,000 records; after that it wants its page token.
 const PLAIN_PAGES = 10
+const FIELDS_KEPT_MS = 6 * 60 * 60_000
 
 // Only Zoho's own sign-in addresses are ever called with the app's secret.
 const ZOHO_ACCOUNTS = /^https:\/\/accounts\.zoho(?:cloud)?\.[a-z]{2,6}(?:\.[a-z]{2})?$/
@@ -235,10 +246,19 @@ export class ZohoCrmConnector implements CrmConnector {
   }
 
   // A module's fields as this company has them (their own names, their own extra fields).
+  // Each company's field lists, kept for a few hours: they change rarely, and Zoho counts every
+  // request against the company's daily allowance.
+  private readonly fieldCache = new Map<string, { at: number; fields: FieldMeta[] }>()
+
   private async fields(session: CrmSession, module: string): Promise<FieldMeta[]> {
+    const key = session.key ? `${session.key}:${module}` : null
+    const held = key ? this.fieldCache.get(key) : null
+    if (held && Date.now() - held.at < FIELDS_KEPT_MS) return held.fields
     try {
       const body = await this.get(session, "/settings/fields", { module })
-      return Array.isArray(body?.fields) ? (body.fields as FieldMeta[]) : []
+      const fields = Array.isArray(body?.fields) ? (body.fields as FieldMeta[]) : []
+      if (key && fields.length > 0) this.fieldCache.set(key, { at: Date.now(), fields })
+      return fields
     } catch (error) {
       if (error instanceof CrmRefused && error.signedOut) throw error
       return []
@@ -257,6 +277,7 @@ export class ZohoCrmConnector implements CrmConnector {
 
   async read(session: CrmSession, since: Date | null): Promise<CrmRead> {
     const warnings: string[] = []
+    const skipped: string[] = []
     const [leadFields, dealFields] = await Promise.all([
       this.fields(session, "Leads"),
       this.fields(session, "Deals"),
@@ -392,6 +413,7 @@ export class ZohoCrmConnector implements CrmConnector {
       if (error instanceof CrmRefused && error.signedOut) throw error
       // Many Zoho plans have no Invoices module; the rest of the read stands.
       warnings.push(error instanceof Error ? error.message : "Zoho: invoices could not be read")
+      skipped.push("Invoices")
     }
 
     const contactIds = new Set<string>()
@@ -417,6 +439,7 @@ export class ZohoCrmConnector implements CrmConnector {
       } catch (error) {
         if (error instanceof CrmRefused && error.signedOut) throw error
         warnings.push(error instanceof Error ? error.message : "Zoho: contacts could not be read")
+        skipped.push("Contacts")
         break
       }
     }
@@ -429,6 +452,7 @@ export class ZohoCrmConnector implements CrmConnector {
         externalId: zohoId(id),
         title: text(row.Deal_Name, 200),
         company: lookup(row.Account_Name).name,
+        customerExternalId: zohoId(lookup(row.Account_Name).id),
         email: contact?.email ?? null,
         phone: contact?.phone ?? null,
         leadExternalId: zohoId(leadOfDeal.get(id ?? "") ?? null),
@@ -457,6 +481,216 @@ export class ZohoCrmConnector implements CrmConnector {
       }
     })
 
+    // A module read whole, or named as skipped when Zoho will not give it (the plan lacks it, or
+    // this sign-in was made before Madar asked for it).
+    const readModule = async (
+      name: string,
+      wanted: string[],
+      extra: Record<string, string> = {}
+    ): Promise<Row[]> => {
+      try {
+        const known = has(await this.fields(session, name))
+        const rows = await this.list(session, name, wanted.filter(known), since, extra)
+        for (const row of rows) seen(row)
+        return rows
+      } catch (error) {
+        if (error instanceof CrmRefused && error.signedOut) throw error
+        warnings.push(error instanceof Error ? error.message : `Zoho: ${name} could not be read`)
+        skipped.push(name)
+        return []
+      }
+    }
+
+    // The companies (Zoho's accounts) and the people at them.
+    const accounts: CrmAccountRow[] = (
+      await readModule("Accounts", [
+        "Account_Name",
+        "Phone",
+        "Website",
+        "Industry",
+        "Billing_City",
+        "Owner",
+        "Parent_Account",
+        "Created_Time",
+        "Modified_Time",
+      ])
+    ).flatMap((row) => {
+      const externalId = zohoId(text(row.id, 60))
+      const name = text(row.Account_Name, 200)
+      if (!externalId || !name) return []
+      return [
+        {
+          externalId,
+          name,
+          email: null,
+          phone: text(row.Phone, 32),
+          website: text(row.Website, 200),
+          industry: text(row.Industry, 120),
+          city: text(row.Billing_City, 120),
+          owner: lookup(row.Owner).name?.slice(0, 120) ?? null,
+          parentExternalId: zohoId(lookup(row.Parent_Account).id),
+          createdAt: text(row.Created_Time, 40),
+        },
+      ]
+    })
+    const people: CrmContactRow[] = (
+      await readModule("Contacts", [
+        "Full_Name",
+        "First_Name",
+        "Last_Name",
+        "Title",
+        "Email",
+        "Phone",
+        "Mobile",
+        "Account_Name",
+        "Modified_Time",
+      ])
+    ).flatMap((row) => {
+      const externalId = zohoId(text(row.id, 60))
+      if (!externalId) return []
+      return [
+        {
+          externalId,
+          fullName:
+            text(row.Full_Name, 160) ??
+            text([row.First_Name, row.Last_Name].filter(Boolean).join(" "), 160),
+          title: text(row.Title, 120),
+          email: text(row.Email, 254),
+          phone: text(row.Mobile, 32) ?? text(row.Phone, 32),
+          customerExternalId: zohoId(lookup(row.Account_Name).id),
+        },
+      ]
+    })
+
+    const quotes: CrmQuoteRow[] = (
+      await readModule("Quotes", [
+        "Subject",
+        "Quote_Number",
+        "Quote_Stage",
+        "Grand_Total",
+        "Valid_Till",
+        "Account_Name",
+        "Deal_Name",
+        "Created_Time",
+        "Modified_Time",
+      ])
+    ).flatMap((row) => {
+      const externalId = zohoId(text(row.id, 60))
+      if (!externalId) return []
+      return [
+        {
+          externalId,
+          number: text(row.Quote_Number, 60),
+          subject: text(row.Subject, 200),
+          customer: lookup(row.Account_Name).name,
+          customerExternalId: zohoId(lookup(row.Account_Name).id),
+          dealExternalId: zohoId(lookup(row.Deal_Name).id),
+          amount: text(row.Grand_Total, 40),
+          status: text(row.Quote_Stage, 80),
+          issuedAt: text(row.Created_Time, 40),
+          validUntil: text(row.Valid_Till, 40),
+        },
+      ]
+    })
+
+    // Who was in touch. Each one names what it is about by the CRM's ids ("who": a lead or a
+    // contact; "what": an account or a deal); Madar matches those to its own records afterwards.
+    const refsOf = (row: Row) =>
+      [row.Who_Id, row.What_Id, row.Parent_Id]
+        .map((value) => zohoId(lookup(value).id))
+        .filter((ref): ref is string => Boolean(ref))
+    const activity = (
+      kind: CrmActivityRow["kind"],
+      rows: Row[],
+      subject: (row: Row) => string | null,
+      body: (row: Row) => string | null,
+      at: (row: Row) => string | null
+    ): CrmActivityRow[] =>
+      rows.flatMap((row) => {
+        const externalId = zohoId(text(row.id, 60))
+        const refs = refsOf(row)
+        if (!externalId || refs.length === 0) return []
+        return [
+          {
+            externalId,
+            kind,
+            subject: subject(row),
+            body: body(row),
+            owner: lookup(row.Owner).name?.slice(0, 120) ?? null,
+            at: at(row) ?? text(row.Created_Time, 40),
+            refs,
+          },
+        ]
+      })
+    const activities: CrmActivityRow[] = [
+      ...activity(
+        "call",
+        await readModule("Calls", [
+          "Subject",
+          "Call_Type",
+          "Call_Start_Time",
+          "Call_Result",
+          "Description",
+          "Owner",
+          "Who_Id",
+          "What_Id",
+          "Created_Time",
+          "Modified_Time",
+        ]),
+        (row) => text(row.Subject, 300) ?? text(row.Call_Type, 80),
+        (row) => text(row.Description, 4000) ?? text(row.Call_Result, 200),
+        (row) => text(row.Call_Start_Time, 40)
+      ),
+      ...activity(
+        "meeting",
+        await readModule("Events", [
+          "Event_Title",
+          "Start_DateTime",
+          "Description",
+          "Owner",
+          "Who_Id",
+          "What_Id",
+          "Created_Time",
+          "Modified_Time",
+        ]),
+        (row) => text(row.Event_Title, 300),
+        (row) => text(row.Description, 4000),
+        (row) => text(row.Start_DateTime, 40)
+      ),
+      ...activity(
+        "task",
+        await readModule("Tasks", [
+          "Subject",
+          "Status",
+          "Due_Date",
+          "Closed_Time",
+          "Description",
+          "Owner",
+          "Who_Id",
+          "What_Id",
+          "Created_Time",
+          "Modified_Time",
+        ]),
+        (row) => text(row.Subject, 300),
+        (row) => text(row.Description, 4000) ?? text(row.Status, 80),
+        (row) => text(row.Closed_Time, 40) ?? text(row.Due_Date, 40)
+      ),
+      ...activity(
+        "note",
+        await readModule("Notes", [
+          "Note_Title",
+          "Note_Content",
+          "Parent_Id",
+          "Owner",
+          "Created_Time",
+          "Modified_Time",
+        ]),
+        (row) => text(row.Note_Title, 300),
+        (row) => text(row.Note_Content, 4000),
+        (row) => text(row.Created_Time, 40)
+      ),
+    ]
+
     // The stage names this company has, in its own order; where Zoho says which stages close a
     // deal as won or lost, that is passed on so nobody has to match those by hand.
     const stages = picklist(dealFields, "Stage")
@@ -471,6 +705,10 @@ export class ZohoCrmConnector implements CrmConnector {
       leads,
       deals,
       invoices,
+      accounts,
+      contacts: people,
+      quotes,
+      activities,
       labels: {
         lead: uniq([
           ...picklist(leadFields, "Lead_Status").map((value) => value.display_value ?? null),
@@ -483,7 +721,8 @@ export class ZohoCrmConnector implements CrmConnector {
       },
       closed: { won: closing("Closed Won"), lost: closing("Closed Lost") },
       latest,
-      warning: warnings.length > 0 ? warnings.join(" · ").slice(0, 300) : null,
+      skipped: [...new Set(skipped)],
+      warning: warnings.length > 0 ? warnings[0].slice(0, 300) : null,
     }
   }
 }

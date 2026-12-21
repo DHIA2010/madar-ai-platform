@@ -1,12 +1,17 @@
 import type {
+  ActivityKind,
+  AgendaItem,
   BusinessBreakdown,
   BusinessCampaigns,
+  BusinessCustomerDetail,
+  BusinessCustomerListItem,
   BusinessDealListItem,
   BusinessInvoiceListItem,
   BusinessLeadDetail,
   BusinessLeadListItem,
   BusinessOverview,
   BusinessPlan,
+  BusinessQuote,
   BusinessRange,
   BusinessSetup,
   BusinessSubscription,
@@ -15,6 +20,7 @@ import type {
   CrmProvider,
   CrmStageChoices,
   CrmStatus,
+  CustomerInput,
   DealStage,
   DealStep,
   Granularity,
@@ -26,6 +32,7 @@ import type {
   MetaLeadsStatus,
   MetaLeadsSyncResult,
   Paged,
+  QuoteStatus,
   SearchReport,
   SearchStatus,
   SubscriptionInterval,
@@ -115,6 +122,47 @@ export const businessService = {
     client.get<BusinessBreakdown>(withQuery(path("campaigns", "breakdown"), query)),
 
   // Leads from Meta's instant forms.
+  // Customers: the companies behind the deals, each with everything that happened with it.
+  customers: (query: {
+    page: number
+    pageSize?: number
+    search?: string
+    scope?: "customers" | "all"
+  }) =>
+    client.get<Paged<BusinessCustomerListItem> & { counts: { customers: number; all: number } }>(
+      withQuery(path("customers"), query)
+    ),
+  customer: (id: string) => client.get<BusinessCustomerDetail>(path("customers", id)),
+  createCustomer: (input: CustomerInput & { name: string }) =>
+    client.post<typeof input, BusinessCustomerDetail>(path("customers"), input),
+  patchCustomer: (id: string, patch: CustomerInput) =>
+    client.patch<CustomerInput, BusinessCustomerDetail>(path("customers", id), patch),
+  // The customers this one may sit under (not itself, nor the ones under it).
+  customerParents: (id: string | null) =>
+    client.get<{ items: Array<{ id: string; name: string }> }>(
+      withQuery(path("customers", "parents"), id ? { for: id } : {})
+    ),
+  // Someone was in touch with the customer, written down here.
+  addCustomerActivity: (
+    id: string,
+    input: { kind: ActivityKind; subject: string; body?: string | null; at?: string | null }
+  ) =>
+    client.post<typeof input, BusinessCustomerDetail>(path("customers", id, "activities"), input),
+  removeActivity: (id: string) => client.delete<{ removed: boolean }>(path("activities", id)),
+  // A comment, a call, a meeting or a task on a potential customer (Madar's own CRM).
+  addLeadActivity: (
+    id: string,
+    input: { kind: ActivityKind; subject: string; body?: string | null; at?: string | null }
+  ) => client.post<typeof input, BusinessLeadDetail>(path("leads", id, "activities"), input),
+  // Meetings to come and tasks not done, across every lead and customer.
+  agenda: () => client.get<{ now: string; items: AgendaItem[] }>(path("agenda")),
+  setActivityDone: (id: string, done: boolean) =>
+    client.patch<{ done: boolean }, { done: boolean }>(path("activities", id), { done }),
+  // The quotations read from the company's CRM.
+  quotes: (query: { page: number; pageSize?: number; search?: string; status?: QuoteStatus }) =>
+    client.get<
+      Paged<BusinessQuote> & { statuses: Record<string, { count: number; amount: number }> }
+    >(withQuery(path("quotes"), query)),
   // The company's CRM: which one, how reading it stands, and what its stage names mean.
   crm: () => client.get<CrmStatus>(path("crm")),
   // The CRM's own sign-in page, to send the person to.

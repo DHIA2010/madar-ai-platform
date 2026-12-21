@@ -301,6 +301,7 @@ export function sampleBook(
         lostReason: stage === "lost" ? ["السعر", "اختار منافسًا", "تأجيل القرار"][next(3)] : null,
         openedAt: at(opened, 9).toISOString(),
         closedAt: stage === "open" ? null : at(closed, 12).toISOString(),
+        customerExternalId: null,
       })
       if (stage !== "won") continue
       subscribe(number, company, `lead${number}@sample.madar.test`, closed, "active")

@@ -19,6 +19,8 @@ export interface CrmClient {
 export interface CrmSession {
   accessToken: string
   apiDomain: string
+  // Names the company, for what a connector may keep between reads (a module's field list).
+  key?: string
 }
 
 export interface CrmTokens {
@@ -31,10 +33,66 @@ export interface CrmTokens {
   accountsServer: string
 }
 
+// A company the CRM keeps (Zoho's and Salesforce's "account", HubSpot's "company").
+export interface CrmAccountRow {
+  externalId: string
+  name: string
+  email: string | null
+  phone: string | null
+  website: string | null
+  industry: string | null
+  city: string | null
+  owner: string | null
+  // The group it belongs to, as the CRM's id of that account.
+  parentExternalId: string | null
+  createdAt: string | null
+}
+
+// A person at one of those companies.
+export interface CrmContactRow {
+  externalId: string
+  fullName: string | null
+  title: string | null
+  email: string | null
+  phone: string | null
+  customerExternalId: string | null
+}
+
+// A quotation written in the CRM.
+export interface CrmQuoteRow {
+  externalId: string
+  number: string | null
+  subject: string | null
+  customer: string | null
+  customerExternalId: string | null
+  dealExternalId: string | null
+  amount: string | null
+  // The CRM's own word for where the quotation stands.
+  status: string | null
+  issuedAt: string | null
+  validUntil: string | null
+}
+
+// Someone was in touch: a call, a meeting, a task or a note.
+export interface CrmActivityRow {
+  externalId: string
+  kind: "call" | "meeting" | "task" | "note"
+  subject: string | null
+  body: string | null
+  owner: string | null
+  at: string | null
+  // The CRM's ids of what it is about (a lead, a contact, an account, a deal), in any order.
+  refs: string[]
+}
+
 export interface CrmRead {
   leads: BusinessLeadRow[]
   deals: BusinessDealRow[]
   invoices: BusinessInvoiceRow[]
+  accounts: CrmAccountRow[]
+  contacts: CrmContactRow[]
+  quotes: CrmQuoteRow[]
+  activities: CrmActivityRow[]
   // The stage names that CRM has, in its own order, for the matching page.
   labels: { lead: string[]; deal: string[] }
   // The deal stages that CRM itself marks as closing a deal, won or lost (empty when it
@@ -42,7 +100,10 @@ export interface CrmRead {
   closed: { won: string[]; lost: string[] }
   // The latest change seen: the next read starts from here.
   latest: Date | null
-  // Something the CRM would not give (a module the plan lacks), in its words. The rest is kept.
+  // The parts the CRM would not give (a module the plan lacks, a permission the sign-in was not
+  // given), by name. The rest is kept.
+  skipped: string[]
+  // The CRM's own words for the first of those refusals.
   warning: string | null
 }
 
@@ -113,6 +174,7 @@ export function dealRow(known: Partial<BusinessDealRow>): BusinessDealRow {
     amount: null,
     owner: null,
     lostReason: null,
+    customerExternalId: null,
     openedAt: null,
     closedAt: null,
     ...known,

@@ -44,14 +44,22 @@ import {
 // Madar Business: the company's CRM. One system for each company -- Madar's own (built in, the
 // default) or the one it already runs, which Madar reads -- and one flow whichever it is.
 
-const OUTSIDE: Array<{ id: CrmId; name: string; mark: string; color: string }> = [
-  { id: "zoho", name: "Zoho CRM", mark: "Z", color: "#e42527" },
-  { id: "hubspot", name: "HubSpot", mark: "H", color: "#ff7a59" },
-  { id: "salesforce", name: "Salesforce", mark: "S", color: "#00a1e0" },
-  { id: "dynamics", name: "Microsoft Dynamics", mark: "D", color: "#0b53ce" },
-  { id: "pipedrive", name: "Pipedrive", mark: "P", color: "#017737" },
-  { id: "odoo", name: "Odoo", mark: "O", color: "#714b67" },
-  { id: "bitrix24", name: "Bitrix24", mark: "B", color: "#0b9fd8" },
+// Each system's own mark. Five have their brand icon (public/images/crm, from the open Simple
+// Icons set, in the brand's colour); Pipedrive and Bitrix24 are not in that set, so theirs is
+// drawn the way their app icons read: a "p" on black, a "24" on light blue.
+const OUTSIDE: Array<{
+  id: CrmId
+  name: string
+  icon?: string
+  mark?: { text: string; background: string }
+}> = [
+  { id: "zoho", name: "Zoho CRM", icon: ASSETS.crmZoho },
+  { id: "hubspot", name: "HubSpot", icon: ASSETS.crmHubspot },
+  { id: "salesforce", name: "Salesforce", icon: ASSETS.crmSalesforce },
+  { id: "dynamics", name: "Microsoft Dynamics", icon: ASSETS.crmDynamics },
+  { id: "pipedrive", name: "Pipedrive", mark: { text: "p", background: "#111827" } },
+  { id: "odoo", name: "Odoo", icon: ASSETS.crmOdoo },
+  { id: "bitrix24", name: "Bitrix24", mark: { text: "24", background: "#2fc6f6" } },
 ]
 
 // The flow every system is read into.
@@ -356,13 +364,29 @@ export function CrmPanel({
                   )}
                 >
                   <div className="flex items-center justify-between">
-                    <span
-                      className="flex size-10 items-center justify-center rounded-xl text-lg font-black text-white"
-                      style={{ background: entry.color }}
-                      aria-hidden
-                    >
-                      {entry.mark}
-                    </span>
+                    {entry.icon ? (
+                      <span
+                        className="flex size-10 items-center justify-center rounded-xl border border-border/70 bg-white"
+                        aria-hidden
+                      >
+                        <Image
+                          src={entry.icon}
+                          alt=""
+                          width={28}
+                          height={28}
+                          unoptimized
+                          className="size-7"
+                        />
+                      </span>
+                    ) : (
+                      <span
+                        className="flex size-10 items-center justify-center rounded-xl text-[17px] font-black leading-none text-white"
+                        style={{ background: entry.mark?.background }}
+                        aria-hidden
+                      >
+                        {entry.mark?.text}
+                      </span>
+                    )}
                     {current ? (
                       <span className={cn(tag, "bg-primary/10 text-primary")}>مربوط</span>
                     ) : !ready ? (
@@ -491,6 +515,25 @@ export function CrmPanel({
                     <span className="mt-1 block opacity-80" dir="ltr">
                       {status.detail}
                     </span>
+                  ) : null}
+                </p>
+              ) : null}
+              {(status.skipped ?? []).filter((part) => part !== "Invoices").length > 0 ? (
+                <p className="rounded-xl bg-sky-500/10 px-3.5 py-2.5 text-xs leading-6 text-sky-900 dark:text-sky-100">
+                  صار مدار يقرأ أكثر من {CRM_NAME[outside]}: الشركات وجهات الاتصال وعروض الأسعار
+                  والمكالمات والاجتماعات والملاحظات. بعضها يحتاج إذنًا جديدًا منكم:{" "}
+                  <span dir="ltr">
+                    {(status.skipped ?? []).filter((part) => part !== "Invoices").join(", ")}
+                  </span>
+                  . اضغطوا «إعادة الربط» مرة واحدة ليكتمل سجل كل عميل.
+                  {canManage ? (
+                    <button
+                      type="button"
+                      className="ms-2 font-bold underline underline-offset-2"
+                      onClick={() => connect(outside)}
+                    >
+                      إعادة الربط
+                    </button>
                   ) : null}
                 </p>
               ) : null}
