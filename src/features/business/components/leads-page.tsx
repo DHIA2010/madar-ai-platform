@@ -39,6 +39,7 @@ import {
   SkeletonBlock,
   SourceCell,
 } from "./business-ui"
+import { Chip } from "./campaigns-page"
 import { ImportDialog } from "./import-dialog"
 import { OwnerPicker } from "./owner-picker"
 
@@ -70,6 +71,9 @@ export function BusinessLeadsPage() {
   const [search, setSearch] = useState("")
   const [typed, setTyped] = useState("")
   const [status, setStatus] = useState<LeadStatus | "all">("all")
+  // Before the sales pipeline (new up to MQL), or every lead whatever became of it.
+  const [scope, setScope] = useState<"presales" | "all">("presales")
+  const presales = scope === "presales" && !ranged && status === "all"
   const [platform, setPlatform] = useState<LeadPlatform | "all">("all")
   const [page, setPage] = useState(1)
   const [importing, setImporting] = useState(false)
@@ -91,13 +95,14 @@ export function BusinessLeadsPage() {
         pageSize: PAGE_SIZE,
         search: search || undefined,
         status: status === "all" ? undefined : status,
+        scope: presales ? "presales" : undefined,
         platform: shownPlatform,
         campaign,
         owner,
         startDate: ranged ? from : undefined,
         endDate: ranged ? to : undefined,
       }),
-    [page, search, status, shownPlatform, campaign, owner, from, to]
+    [page, search, status, presales, shownPlatform, campaign, owner, from, to]
   )
   const total = list.data?.pagination.total ?? 0
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
@@ -106,7 +111,7 @@ export function BusinessLeadsPage() {
     <>
       <PageHeader
         title="العملاء المحتملون"
-        description="كل عميل محتمل والحملة التي جاءت به، وما آل إليه: صفقة، إيراد، أو لا شيء."
+        description="من التسجيل حتى التأهيل (MQL): تواصلوا وأهّلوا. من يتأهل للمبيعات ينتقل إلى «مسار المبيعات»."
       >
         {canManage ? (
           <>
@@ -159,6 +164,30 @@ export function BusinessLeadsPage() {
           </button>
         </div>
       ) : null}
+
+      {ranged ? null : (
+        <div className="flex flex-wrap gap-1.5">
+          <Chip
+            active={scope === "presales"}
+            onClick={() => {
+              setScope("presales")
+              setStatus("all")
+              setPage(1)
+            }}
+          >
+            قبل المبيعات
+          </Chip>
+          <Chip
+            active={scope === "all"}
+            onClick={() => {
+              setScope("all")
+              setPage(1)
+            }}
+          >
+            كل العملاء المحتملين
+          </Chip>
+        </div>
+      )}
 
       <Panel bodyClassName="p-0">
         <div className="flex flex-wrap items-center gap-2 border-b border-border/70 p-4">

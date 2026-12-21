@@ -1,10 +1,12 @@
 "use client"
 
 import { useState } from "react"
+import Link from "next/link"
 import { ChevronLeft, ChevronRight, ThumbsDown, Trophy } from "lucide-react"
 import { toast } from "sonner"
 
 import { cn } from "@/lib/utils"
+import { ROUTES } from "@/constants/routes"
 
 import { AppButton, AppInput } from "@/components/app"
 
@@ -143,12 +145,22 @@ export function DealsBoard({
                       )}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <p
-                          className="min-w-0 text-[13px] font-bold leading-5 text-foreground"
-                          dir="auto"
-                        >
-                          {deal.title}
-                        </p>
+                        {deal.leadId ? (
+                          <Link
+                            href={ROUTES.businessLead(deal.leadId)}
+                            className="min-w-0 text-[13px] font-bold leading-5 text-foreground hover:text-primary hover:underline"
+                            dir="auto"
+                          >
+                            {deal.title}
+                          </Link>
+                        ) : (
+                          <p
+                            className="min-w-0 text-[13px] font-bold leading-5 text-foreground"
+                            dir="auto"
+                          >
+                            {deal.title}
+                          </p>
+                        )}
                         {deal.platform ? (
                           <SourceIcon platform={deal.platform} className="size-5 shrink-0" />
                         ) : null}

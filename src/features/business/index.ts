@@ -7,7 +7,11 @@ export { BusinessConnectPage } from "./components/connect-page"
 export { CrmAccountCard } from "./components/crm-account-card"
 export { BusinessCustomerPage } from "./components/customer-page"
 export { BusinessCustomersPage } from "./components/customers-page"
-export { BusinessDealsPage, BusinessInvoicesPage } from "./components/deals-page"
+export {
+  BusinessDealsPage,
+  BusinessInvoicesPage,
+  BusinessPipelinePage,
+} from "./components/deals-page"
 export { BusinessLeadPage } from "./components/lead-page"
 export { BusinessLeadsPage } from "./components/leads-page"
 export { BusinessOverviewPage } from "./components/overview-page"

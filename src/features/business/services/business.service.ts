@@ -88,6 +88,7 @@ export interface LeadListQuery extends BusinessRange {
   pageSize?: number
   search?: string
   status?: LeadStatus
+  scope?: "presales" | "all"
   platform?: LeadPlatform
   campaign?: string
   // One salesperson's leads, by name.

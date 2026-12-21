@@ -61,6 +61,8 @@ export const businessSearchKeywordsSchema = z.object({
 export const businessLeadListSchema = z.object({
   ...page,
   status: z.enum(LEAD_STATUSES).optional(),
+  // presales: the leads still before the sales pipeline (new up to MQL, and the unqualified).
+  scope: z.enum(["presales", "all"]).optional(),
   platform: z.enum(LEAD_PLATFORMS).optional(),
   // One campaign's leads: its matchable name (campaign_key), with the platform above.
   campaign: z.string().trim().max(120).optional(),

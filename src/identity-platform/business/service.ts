@@ -1093,6 +1093,7 @@ export class BusinessService {
       pageSize: number
       search?: string
       status?: LeadStatus
+      scope?: "presales" | "all"
       platform?: LeadPlatform
       campaign?: string
       owner?: string
@@ -1109,6 +1110,8 @@ export class BusinessService {
       where.push(clause(values.length))
     }
     if (query.status) add((i) => `status = $${i}`, query.status)
+    // Before the sales pipeline: a lead that reached sales (SQL) or bought is followed there.
+    else if (query.scope === "presales") where.push(`status not in ('sql', 'converted')`)
     if (query.platform) add((i) => `platform = $${i}`, query.platform)
     if (query.owner !== undefined) {
       add((i) => `lower(coalesce(owner_name, '')) = $${i}`, query.owner.toLowerCase())
@@ -1265,7 +1268,30 @@ export class BusinessService {
       ]
     )
     if (!updated.rowCount) throw notFound()
+    if (patch.status === "sql") await this.enterPipeline(organizationId, id)
     return this.lead(organizationId, id)
+  }
+
+  // A lead handed to sales (SQL) in Madar's own CRM takes its place in the sales pipeline: an
+  // open deal at the first step, unless it has one already. With another CRM connected the
+  // pipeline is that CRM's own deals, so nothing is made here.
+  private async enterPipeline(organizationId: string, leadId: string) {
+    const crm = await this.db.query<{ provider: string }>(
+      `select provider from biz_crm where organization_id = $1`,
+      [organizationId]
+    )
+    if ((crm.rows[0]?.provider ?? "madar") !== "madar") return
+    const open = await this.db.query(
+      `select id from biz_deals where organization_id = $1 and lead_id = $2 and stage = 'open'`,
+      [organizationId, leadId]
+    )
+    if (open.rows.length > 0) return
+    const lead = await this.db.query<{ full_name: string | null; company: string | null }>(
+      `select full_name, company from biz_leads where organization_id = $1 and id = $2`,
+      [organizationId, leadId]
+    )
+    const title = (lead.rows[0]?.company || lead.rows[0]?.full_name || "صفقة جديدة").slice(0, 200)
+    await this.createDeal(organizationId, { leadId, title, amount: 0, stage: "open" })
   }
 
   async deleteLead(organizationId: string, id: string) {

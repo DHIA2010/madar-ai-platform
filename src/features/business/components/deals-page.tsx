@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import { FileSignature, Plus, Upload } from "lucide-react"
 
 import { cn } from "@/lib/utils"
@@ -16,7 +17,6 @@ import { businessService } from "../services/business.service"
 import type { DealStage, InvoiceStatus, QuoteStatus } from "../types/business.types"
 import {
   CRM_NAME,
-  DEAL_STAGE_LABEL,
   DEAL_STEP_LABEL,
   DealStagePill,
   formatDay,
@@ -122,13 +122,26 @@ function ListShell({
 }
 
 // The deals, each with the ad that brought its customer.
+// The closed, won deals.
 export function BusinessDealsPage() {
+  return <DealsScreen mode="won" />
+}
+
+// The sales pipeline (SQL): the open deals step by step, and the ones that were lost.
+export function BusinessPipelinePage() {
+  return <DealsScreen mode="pipeline" />
+}
+
+function DealsScreen({ mode }: { mode: "pipeline" | "won" }) {
   const { can } = usePermissions()
-  const [stage, setStage] = useState<DealStage | "all">("all")
+  const router = useRouter()
   const [page, setPage] = useState(1)
   const [importing, setImporting] = useState(false)
-  // The flow's steps side by side, or every deal (closed ones too) as a list.
+  // The pipeline: its steps side by side, or the deals that were lost as a list.
   const [view, setView] = useState<"board" | "list">("board")
+  const won = mode === "won"
+  const stage: DealStage = won ? "won" : "lost"
+  const listed = won || view === "list"
   const crm = useLoad(() => businessService.crm(), [])
   const outside = crm.data && crm.data.provider !== "madar" ? crm.data.provider : null
   const { typed, setTyped, search } = useTypedSearch()
@@ -138,7 +151,7 @@ export function BusinessDealsPage() {
         page,
         pageSize: PAGE_SIZE,
         search: search || undefined,
-        stage: stage === "all" ? undefined : stage,
+        stage,
       }),
     [page, search, stage]
   )
@@ -148,20 +161,32 @@ export function BusinessDealsPage() {
   return (
     <>
       <PageHeader
-        title="الصفقات"
-        description="كل صفقة ومرحلتها ومبلغها، والحملة التي جاءت بعميلها."
+        title={won ? "الصفقات" : "مسار المبيعات (SQL)"}
+        description={
+          won
+            ? "الصفقات التي أُغلقت وكُسبت، والحملة التي جاءت بعميل كل واحدة."
+            : "من تأهّل للمبيعات: متابعة واجتماعات وعرض سعر وتفاوض، حتى تُغلق الصفقة."
+        }
       >
-        <div className="flex gap-1 rounded-xl border border-border/70 bg-card p-1">
+        <div
+          className={cn(
+            "flex gap-1 rounded-xl border border-border/70 bg-card p-1",
+            won && "hidden"
+          )}
+        >
           {(
             [
               ["board", "المسار"],
-              ["list", "القائمة"],
+              ["list", "الخاسرة"],
             ] as const
           ).map(([key, label]) => (
             <button
               key={key}
               type="button"
-              onClick={() => setView(key)}
+              onClick={() => {
+                setView(key)
+                setPage(1)
+              }}
               className={cn(
                 "rounded-lg px-3 py-1.5 text-[13px] font-bold transition-colors",
                 view === key
@@ -180,38 +205,45 @@ export function BusinessDealsPage() {
         ) : null}
       </PageHeader>
 
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Summary
-          label="مكسوبة"
-          amount={stages?.won.amount ?? 0}
-          count={stages?.won.count ?? 0}
-          unit="صفقة"
-          tone="bg-emerald-500"
-        />
-        <Summary
-          label="مفتوحة في المسار"
-          amount={stages?.open.amount ?? 0}
-          count={stages?.open.count ?? 0}
-          unit="صفقة"
-          tone="bg-sky-500"
-        />
-        <Summary
-          label="خاسرة"
-          amount={stages?.lost.amount ?? 0}
-          count={stages?.lost.count ?? 0}
-          unit="صفقة"
-          tone="bg-rose-500"
-        />
+      <div className={cn("grid gap-4", won ? "sm:grid-cols-1" : "sm:grid-cols-2")}>
+        {won ? (
+          <Summary
+            label="مكسوبة"
+            amount={stages?.won.amount ?? 0}
+            count={stages?.won.count ?? 0}
+            unit="صفقة"
+            tone="bg-emerald-500"
+          />
+        ) : null}
+        {won ? null : (
+          <Summary
+            label="مفتوحة في المسار"
+            amount={stages?.open.amount ?? 0}
+            count={stages?.open.count ?? 0}
+            unit="صفقة"
+            tone="bg-sky-500"
+          />
+        )}
+        {won ? null : (
+          <Summary
+            label="خاسرة"
+            amount={stages?.lost.amount ?? 0}
+            count={stages?.lost.count ?? 0}
+            unit="صفقة"
+            tone="bg-rose-500"
+          />
+        )}
       </div>
-
       {outside ? (
         <p className="rounded-2xl border border-border/70 bg-muted/40 px-4 py-3 text-[13px] leading-6 text-muted-foreground">
           صفقاتكم تُقرأ من <span className="font-bold text-foreground">{CRM_NAME[outside]}</span>{" "}
-          وتُعرض هنا في مسار مدار. تحريك الصفقة يتم هناك، ويظهر هنا خلال ربع ساعة.
+          {won
+            ? ". إغلاق الصفقة يتم هناك، ويظهر هنا خلال ربع ساعة."
+            : "وتُعرض هنا في مسار مدار. تحريك الصفقة يتم هناك، ويظهر هنا خلال ربع ساعة."}
         </p>
       ) : null}
 
-      {view === "board" ? (
+      {!listed ? (
         <DealsBoard
           canManage={can("campaigns:manage")}
           outside={outside}
@@ -219,7 +251,7 @@ export function BusinessDealsPage() {
         />
       ) : null}
 
-      <Panel bodyClassName="p-0" className={view === "board" ? "hidden" : undefined}>
+      <Panel bodyClassName="p-0" className={listed ? undefined : "hidden"}>
         <div className="flex flex-wrap items-center gap-2 border-b border-border/70 p-4">
           <div className="w-full sm:w-64">
             <AppSearchInput
@@ -231,27 +263,17 @@ export function BusinessDealsPage() {
               }}
             />
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            {(["all", "open", "won", "lost"] as const).map((entry) => (
-              <Chip
-                key={entry}
-                active={stage === entry}
-                onClick={() => {
-                  setStage(entry)
-                  setPage(1)
-                }}
-              >
-                {entry === "all" ? "الكل" : DEAL_STAGE_LABEL[entry]}
-              </Chip>
-            ))}
-          </div>
         </div>
         <ListShell
           loading={list.loading}
           error={list.error}
           ready={list.data !== null}
           empty={list.data?.items.length === 0}
-          emptyText="لا صفقات هنا. استورد ملف الصفقات من نظامك، أو أضف صفقة من صفحة العميل المحتمل."
+          emptyText={
+            won
+              ? "لا صفقات مكسوبة بعد. تظهر هنا كل صفقة تُغلق كمكسوبة من «مسار المبيعات»."
+              : "لا صفقات خاسرة."
+          }
           onRetry={() => void list.reload()}
         >
           <table className="w-full">
@@ -268,7 +290,18 @@ export function BusinessDealsPage() {
             </thead>
             <tbody>
               {list.data?.items.map((deal) => (
-                <tr key={deal.id} className="border-b border-border/50 last:border-0">
+                <tr
+                  key={deal.id}
+                  onClick={
+                    deal.leadId
+                      ? () => router.push(ROUTES.businessLead(deal.leadId ?? ""))
+                      : undefined
+                  }
+                  className={cn(
+                    "border-b border-border/50 last:border-0",
+                    deal.leadId && "cursor-pointer hover:bg-accent/40"
+                  )}
+                >
                   <td className="max-w-72 px-4 py-3">
                     <div className="truncate text-[13px] font-bold text-foreground" dir="auto">
                       {deal.title}

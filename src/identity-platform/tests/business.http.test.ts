@@ -2109,12 +2109,30 @@ describe("Madar Business", () => {
       (await call<{ items: Due[] }>("GET", "/v1/business/agenda", other.token)).body.items
     ).toEqual([])
 
-    // Once a deal gives the lead its company, what was written on the lead shows on that page too.
-    await call("POST", "/v1/business/deals", token, {
-      leadId: lead.body.id,
-      title: "اشتراك سنوي",
-      amount: 12000,
-    })
+    // Before sales the lead is in the pre-sales list. Handed to sales (SQL) it leaves that list
+    // and takes its place in the sales pipeline: one open deal, made once.
+    type Row = { id: string }
+    const presales = async () =>
+      (await call<{ items: Row[] }>("GET", "/v1/business/leads?scope=presales", token)).body.items
+    expect(await presales()).toHaveLength(1)
+    const handed = await call<Page & { deals: Array<{ title: string; stage: string }> }>(
+      "PATCH",
+      `/v1/business/leads/${lead.body.id}`,
+      token,
+      { status: "sql" }
+    )
+    expect(handed.body.deals).toMatchObject([{ title: "شركة البيان", stage: "open" }])
+    await call("PATCH", `/v1/business/leads/${lead.body.id}`, token, { status: "sql" })
+    expect(
+      (await call<{ deals: unknown[] }>("GET", `/v1/business/leads/${lead.body.id}`, token)).body
+        .deals
+    ).toHaveLength(1)
+    expect(await presales()).toHaveLength(0)
+    expect(
+      (await call<{ items: Row[] }>("GET", "/v1/business/leads", token)).body.items
+    ).toHaveLength(1)
+
+    // The deal gave the lead its company: what was written on the lead shows on that page too.
     const linked = await call<Page>("GET", `/v1/business/leads/${lead.body.id}`, token)
     expect(linked.body.customer?.name).toBe("شركة البيان")
     const company = await call<{ history: Event[] }>(

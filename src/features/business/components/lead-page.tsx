@@ -4,6 +4,7 @@ import { type ReactNode, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import {
+  ArrowLeftCircle,
   ArrowRight,
   Building2,
   CalendarClock,
@@ -54,7 +55,8 @@ import { OwnerPicker } from "./owner-picker"
 // meetings, tasks, the status, the salesperson and the deals. With another CRM connected the
 // team works there, so the same page only shows what was read from it.
 
-const STATUSES: LeadStatus[] = ["new", "contacted", "mql", "sql", "unqualified", "converted"]
+// The statuses before sales. Past them the lead is followed in the sales pipeline.
+const STATUSES: LeadStatus[] = ["new", "contacted", "mql", "unqualified"]
 const ORIGIN_LABEL: Record<string, string> = {
   import: "ملف مستورد",
   form: "نموذج الموقع",
@@ -163,6 +165,7 @@ export function BusinessLeadPage({ id }: { id: string }) {
     )
   }
 
+  const inSales = lead.status === "sql" || lead.status === "converted"
   const name = lead.fullName || lead.company || lead.email || lead.phone || "عميل محتمل"
   const actions: Array<{ kind: ActivityKind; label: string; icon: ReactNode }> = [
     { kind: "note", label: "تعليق", icon: <MessageSquarePlus /> },
@@ -253,7 +256,22 @@ export function BusinessLeadPage({ id }: { id: string }) {
           <div className="mt-4 grid gap-4 border-t border-border/60 pt-4 sm:grid-cols-[minmax(0,1fr)_16rem]">
             <div>
               <h3 className="mb-2 text-xs font-bold text-muted-foreground">الحالة</h3>
-              <div className="flex flex-wrap gap-1.5">
+              {inSales ? (
+                <p className="mb-2 text-[13px] leading-6 text-muted-foreground">
+                  {lead.status === "converted"
+                    ? "أصبح عميلًا: صفقته مكسوبة."
+                    : "في مسار المبيعات (SQL): تتابعه المبيعات حتى تُغلق الصفقة."}{" "}
+                  <Link
+                    href={
+                      lead.status === "converted" ? ROUTES.businessDeals : ROUTES.businessPipeline
+                    }
+                    className="font-bold text-primary hover:underline"
+                  >
+                    {lead.status === "converted" ? "فتح الصفقات" : "فتح مسار المبيعات"}
+                  </Link>
+                </p>
+              ) : null}
+              <div className="flex flex-wrap items-center gap-1.5">
                 {STATUSES.map((entry) => (
                   <button
                     key={entry}
@@ -270,6 +288,21 @@ export function BusinessLeadPage({ id }: { id: string }) {
                     {LEAD_STATUS_LABEL[entry]}
                   </button>
                 ))}
+                {canWork && !inSales ? (
+                  <AppButton
+                    size="sm"
+                    icon={<ArrowLeftCircle />}
+                    disabled={busy}
+                    onClick={() =>
+                      act(
+                        () => businessService.patchLead(lead.id, { status: "sql" }),
+                        "انتقل إلى مسار المبيعات"
+                      )
+                    }
+                  >
+                    نقل إلى مسار المبيعات (SQL)
+                  </AppButton>
+                ) : null}
               </div>
             </div>
             <div>
@@ -426,7 +459,7 @@ export function BusinessLeadPage({ id }: { id: string }) {
             ) : null}
           </Panel>
 
-          <Panel title="الصفقات">
+          <Panel title="في مسار المبيعات">
             {lead.deals.length === 0 ? (
               <p className="py-2 text-[13px] text-muted-foreground">لا صفقات لهذا العميل بعد.</p>
             ) : (
