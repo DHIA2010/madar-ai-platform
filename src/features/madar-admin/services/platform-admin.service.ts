@@ -116,6 +116,16 @@ export const platformAdminService = {
     return client.get(`${ENDPOINT}/customers/${encodeURIComponent(organizationId)}`)
   },
 
+  // Moves the customer's organization to Madar Business, or back to Madar One.
+  setCustomerEdition(
+    organizationId: string,
+    edition: "one" | "business"
+  ): Promise<{ organizationId: string; edition: "one" | "business" }> {
+    return client.post(`${ENDPOINT}/customers/${encodeURIComponent(organizationId)}/edition`, {
+      edition,
+    })
+  },
+
   grantSubscription(
     organizationId: string,
     input: GrantSubscriptionInput

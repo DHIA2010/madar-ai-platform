@@ -85,6 +85,18 @@ export function MadarAdminCustomers() {
   const [grantTarget, setGrantTarget] = useState<{ id: string; name: string } | null>(null)
   const [detailReloadKey, setDetailReloadKey] = useState(0)
 
+  // Moves an organization between the two products (they share nothing on screen).
+  async function moveEdition(id: string, name: string, edition: "one" | "business") {
+    const target = edition === "business" ? "مدار للأعمال" : "مدار ون"
+    if (!window.confirm(`نقل «${name}» إلى ${target}؟ سيفتح حسابه في ${target} فقط.`)) return
+    try {
+      await platformAdminService.setCustomerEdition(id, edition)
+      toast.success(`أصبح «${name}» في ${target}`)
+    } catch {
+      toast.error("تعذر النقل. حاول مرة أخرى.")
+    }
+  }
+
   const summary = list.summary
   const kpis: MadarAdminKpi[] = [
     {
@@ -277,6 +289,16 @@ export function MadarAdminCustomers() {
                         onSelect={() => setGrantTarget({ id: customer.id, name: customer.name })}
                       >
                         تفعيل اشتراك
+                      </AppDropdownMenuItem>
+                      <AppDropdownMenuItem
+                        onSelect={() => void moveEdition(customer.id, customer.name, "business")}
+                      >
+                        نقل إلى مدار للأعمال
+                      </AppDropdownMenuItem>
+                      <AppDropdownMenuItem
+                        onSelect={() => void moveEdition(customer.id, customer.name, "one")}
+                      >
+                        إعادة إلى مدار ون
                       </AppDropdownMenuItem>
                     </AppDropdownMenuContent>
                   </AppDropdownMenu>

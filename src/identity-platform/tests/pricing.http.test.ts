@@ -871,8 +871,19 @@ describe("platform settings", () => {
       monthlyPriceHalalas: 900_000,
       yearlyPriceHalalas: null,
     })
-    // So does a Madar One account that opened Madar Business's pages on its device.
-    expect(await ads(shop.token, "/v1/pricing?edition=business")).toHaveLength(1)
+    // A Madar One account cannot ask for it by the address, nor buy it.
+    expect(
+      (await ads(shop.token, "/v1/pricing?edition=business")).some(
+        (pkg) => pkg.name === "مدار للأعمال"
+      )
+    ).toBe(false)
+    const outsider = await call<{ code?: string }>(
+      "POST",
+      "/v1/billing/moyasar/checkout",
+      shop.token,
+      { application: "advertising", packageId: business[0].id, interval: "monthly" }
+    )
+    expect(outsider.status).toBe(409)
     // Madar Admin sees every package.
     expect((await ads(staff.token, "/v1/platform-admin/pricing")).length).toBe(one.length + 1)
 

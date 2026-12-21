@@ -475,6 +475,23 @@ export class PlatformAdminService {
     }
   }
 
+  // Moves a customer's organization between the two products. Madar Business is entered only
+  // by signing up to it, so this is the one way an existing organization changes sides.
+  async setCustomerEdition(
+    actor: AuthenticatedActor,
+    organizationId: string,
+    edition: "one" | "business"
+  ) {
+    requirePlatformAdmin(actor)
+    return this.db.withTransaction(async () => {
+      await this.requireOrganization(organizationId)
+      await this.applySettingsPatch(organizationId, {
+        edition: edition === "business" ? "business" : null,
+      })
+      return { organizationId, edition }
+    })
+  }
+
   // Turns an application (or the bundle) on for a customer from Madar Admin -- a deal agreed
   // outside checkout, a goodwill extension, ... -- optionally on one of its packages. The price is
   // whatever staff entered (the package's own price is only prefilled); null = complimentary,

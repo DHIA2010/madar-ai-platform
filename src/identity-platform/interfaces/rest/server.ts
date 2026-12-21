@@ -4121,11 +4121,9 @@ export function createIdentityApiServer(
         if (!pricingService) {
           return send(503, { code: "PRICING_UNAVAILABLE", message: "Pricing is unavailable." })
         }
-        // An offer past its last day isn't shown to customers. Madar Business (the organization's
-        // own edition, or its pages opened on this device) is shown its own plan.
-        const business =
-          url.searchParams.get("edition") === "business" ||
-          (await pricingService.isBusinessOrganization(actor.organizationId))
+        // An offer past its last day isn't shown to customers. A Madar Business organization is
+        // shown its own plan, and nobody else is.
+        const business = await pricingService.isBusinessOrganization(actor.organizationId)
         const catalog = await pricingService.getCatalog({
           includeInactive: false,
           audience: business ? "business" : "one",

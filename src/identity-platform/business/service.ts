@@ -1184,6 +1184,28 @@ export class BusinessService {
     return found.rows
   }
 
+  // Whether the organization signed up to Madar Business (or Madar's staff moved it there).
+  // Asked on every request, so the answer is kept for half a minute.
+  private readonly editions = new Map<string, { at: number; business: boolean }>()
+  async isBusinessEdition(organizationId: string) {
+    const held = this.editions.get(organizationId)
+    if (held && Date.now() - held.at < 30_000) return held.business
+    const found = await this.db.query<{ settings: Record<string, unknown> | string | null }>(
+      `select settings from organizations where id = $1`,
+      [organizationId]
+    )
+    const raw = found.rows[0]?.settings ?? null
+    let settings: Record<string, unknown> | null = null
+    try {
+      settings = typeof raw === "string" ? JSON.parse(raw) : raw
+    } catch {
+      settings = null
+    }
+    const business = settings?.edition === "business"
+    this.editions.set(organizationId, { at: Date.now(), business })
+    return business
+  }
+
   async lead(organizationId: string, id: string) {
     const found = await this.db.query<LeadRecord>(
       `select * from biz_leads where organization_id = $1 and id = $2`,

@@ -35,6 +35,9 @@ export const subscriptionListQuerySchema = pageQuerySchema.extend({
   planTier: optional(planTier),
 })
 
+// Which product the customer's organization opens in.
+export const customerEditionSchema = z.object({ edition: z.enum(["one", "business"]) })
+
 export const grantSubscriptionSchema = z.object({
   application,
   packageId: z.string().uuid().nullable().default(null),

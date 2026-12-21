@@ -3,6 +3,7 @@
 import { type ReactNode, useEffect, useState } from "react"
 import Image from "next/image"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import { BadgeCheck, LineChart, Target, Users } from "lucide-react"
 import { toast } from "sonner"
 
@@ -16,18 +17,21 @@ import { useWorkspace } from "@/features/workspace"
 
 import { useBusinessShell } from "@/hooks/use-business-shell"
 
-// Wraps every Madar Business page: turns its menu and look on for this device, and -- for an
-// organization that has not started the Ad Campaigns app it runs on -- shows the way in.
+// Wraps every Madar Business page. Only a Madar Business organization sees it; one that has not
+// started the Ad Campaigns app it runs on is shown the way in.
 export function BusinessArea({ children }: { children: ReactNode }) {
   const { currentOrganization, startApplicationTrial } = useWorkspace()
-  const { active, enter } = useBusinessShell()
+  const { edition, loaded } = useBusinessShell()
+  const router = useRouter()
   const [starting, setStarting] = useState(false)
 
+  // Madar Business is not part of Madar One: an organization of that product goes back to it.
+  const outsider = loaded && !edition
   useEffect(() => {
-    if (!active) enter()
-  }, [active, enter])
+    if (outsider) router.replace(ROUTES.dashboard)
+  }, [outsider, router])
 
-  if (!currentOrganization) return null
+  if (!currentOrganization || outsider) return null
   const settings = currentOrganization.settings
   const ready = getActiveApplications(settings).includes("advertising")
   if (ready) {

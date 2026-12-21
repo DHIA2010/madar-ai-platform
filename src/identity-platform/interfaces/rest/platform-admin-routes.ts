@@ -7,6 +7,7 @@ import {
   flagOverrideSchema,
   updateStaffSchema,
   customerListQuerySchema,
+  customerEditionSchema,
   grantSubscriptionSchema,
   setExtraBranchesSchema,
   addonPriceSchema,
@@ -223,6 +224,12 @@ export async function handlePlatformAdminRoute(input: {
   const customerMatch = path.match(/^\/customers\/([^/]+)$/)
   if (method === "GET" && customerMatch) {
     return send(200, await service.getCustomer(actor, customerMatch[1]))
+  }
+
+  const customerEditionMatch = path.match(/^\/customers\/([^/]+)\/edition$/)
+  if (method === "POST" && customerEditionMatch) {
+    const { edition } = customerEditionSchema.parse(await readJsonBody())
+    return send(200, await service.setCustomerEdition(actor, customerEditionMatch[1], edition))
   }
 
   const customerSubscriptionsMatch = path.match(/^\/customers\/([^/]+)\/subscriptions$/)

@@ -131,6 +131,8 @@ export async function handleBusinessRoute(input: {
   }
   if (!service) return send(503, unavailable)
   if (!actor.modulePermissions.includes("campaigns:view")) throw ERRORS.forbidden()
+  // Madar Business is its own product: a Madar One organization has no way into it.
+  if (!(await service.isBusinessEdition(actor.organizationId))) throw ERRORS.forbidden()
   const requireManage = () => {
     if (!actor.modulePermissions.includes("campaigns:manage")) throw ERRORS.forbidden()
   }

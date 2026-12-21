@@ -219,10 +219,13 @@ export class PricingService {
   // cheaper Ad Campaigns packages (the application underneath is the same).
   async assertPurchaseAllowed(organizationId: string, purchase: ResolvedPurchase) {
     if (purchase.application !== "advertising") return
-    if (purchase.package.entitlements.businessEdition === true) return
-    if (await this.isBusinessOrganization(organizationId)) {
-      throw purchaseUnavailable("Madar Business is sold as its own plan.")
+    const business = await this.isBusinessOrganization(organizationId)
+    // Each product buys its own plans only.
+    if (purchase.package.entitlements.businessEdition === true) {
+      if (!business) throw purchaseUnavailable("This plan is for Madar Business accounts.")
+      return
     }
+    if (business) throw purchaseUnavailable("Madar Business is sold as its own plan.")
   }
 
   async getPackage(packageId: string): Promise<PlatformPackage> {

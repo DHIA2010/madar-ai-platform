@@ -63,7 +63,7 @@ async function call<T = Record<string, never>>(
   return { status: response.status, body: (text ? JSON.parse(text) : null) as T }
 }
 
-async function signIn(email: string, orgName: string, advertising = true) {
+async function signIn(email: string, orgName: string, advertising = true, business = true) {
   const password = "VeryStrongPassword123!"
   const registration = await call<{ verificationToken: string }>(
     "POST",
@@ -102,7 +102,10 @@ async function signIn(email: string, orgName: string, advertising = true) {
       actor.organizationId,
       orgName,
       actor.userId,
-      JSON.stringify({ advertisingEnabled: advertising }),
+      JSON.stringify({
+        advertisingEnabled: advertising,
+        ...(business ? { edition: "business" } : {}),
+      }),
     ]
   )
   if (actor.workspaceId) {
@@ -2177,6 +2180,10 @@ describe("Madar Business", () => {
   it("is for organizations with the Ad Campaigns app, and keeps each one's leads apart", async () => {
     const without = await signIn("owner@none.test", "No Ads Co", false)
     expect((await call("GET", "/v1/business/overview", without.token)).status).toBe(403)
+    // A Madar One organization, even one that runs ad campaigns, has no way into it.
+    const shop = await signIn("owner@one.test", "Madar One Shop", true, false)
+    expect((await call("GET", "/v1/business/overview", shop.token)).status).toBe(403)
+    expect((await call("GET", "/v1/business/leads", shop.token)).status).toBe(403)
 
     const one = await signIn("owner@one.test", "One Co")
     const two = await signIn("owner@two.test", "Two Co")
