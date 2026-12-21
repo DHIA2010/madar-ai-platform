@@ -33,7 +33,7 @@ import {
 
 import { type ApplicationCategoryId, getActiveApplications } from "@/features/applications"
 import { Can } from "@/features/authentication"
-import { useBusinessShell } from "@/features/business"
+import { CrmAccountCard, useBusinessShell } from "@/features/business"
 import { useWorkspace } from "@/features/workspace"
 
 import { useConnectionsCenter } from "../hooks"
@@ -535,8 +535,8 @@ export function ConnectionsOverview() {
       </div>
 
       {/* Platform cards */}
-      {categoryFilteredRecords.length > 0 ? (
-        <div className="mb-3.5 grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+      {categoryFilteredRecords.length > 0 || inBusiness ? (
+        <div className="mb-3.5 grid gap-3.5 empty:hidden sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
           {categoryFilteredRecords.map((record) => {
             const statusMeta = connectionStatusMeta(record.connection.status, t)
             return (
@@ -596,6 +596,8 @@ export function ConnectionsOverview() {
               </div>
             )
           })}
+          {/* Madar Business: the company's CRM sits with its other linked accounts. */}
+          {inBusiness ? <CrmAccountCard /> : null}
         </div>
       ) : null}
 

@@ -4,6 +4,7 @@ export { BrandLogo, BrandSwitch, BusinessAuthPanel, NotInBusiness } from "./comp
 export { BusinessArea } from "./components/business-area"
 export { BusinessCampaignsPage } from "./components/campaigns-page"
 export { BusinessConnectPage } from "./components/connect-page"
+export { CrmAccountCard } from "./components/crm-account-card"
 export { BusinessCustomerPage } from "./components/customer-page"
 export { BusinessCustomersPage } from "./components/customers-page"
 export { BusinessDealsPage, BusinessInvoicesPage } from "./components/deals-page"
