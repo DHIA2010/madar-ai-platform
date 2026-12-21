@@ -7,7 +7,21 @@ import type { WhatsAppCampaignsService } from "../../whatsapp/campaigns"
 type Send = (status: number, body: unknown) => void
 
 const audienceSchema = z.object({
-  kind: z.enum(["all", "recent", "inactive", "never", "spent", "loyalty"]),
+  kind: z.enum([
+    "all",
+    "recent",
+    "inactive",
+    "never",
+    "spent",
+    "loyalty",
+    "biz_leads",
+    "biz_pipeline",
+    "biz_customers",
+    "biz_source",
+  ]),
+  status: z.enum(["new", "contacted", "mql", "sql", "unqualified", "converted"]).optional(),
+  stage: z.string().trim().max(120).optional(),
+  platform: z.string().trim().max(20).optional(),
   days: z.number().int().min(1).max(3650).optional(),
   minAmount: z.number().min(0).max(100_000_000).optional(),
   minPoints: z.number().int().min(0).max(100_000_000).optional(),
@@ -59,11 +73,13 @@ export async function handleWhatsAppCampaignRoute(input: {
   if (!service) {
     return send(503, { code: "WHATSAPP_UNAVAILABLE", message: "WhatsApp is unavailable." })
   }
+  const has = (permission: string) => (actor.modulePermissions as string[]).includes(permission)
   const requireView = () => {
-    if (!actor.modulePermissions.includes("customers:view")) throw ERRORS.forbidden()
+    // Madar Business reaches the campaigns with the permission its sales pages use.
+    if (!has("customers:view") && !has("campaigns:view")) throw ERRORS.forbidden()
   }
   const requireEdit = () => {
-    if (!actor.modulePermissions.includes("customers:edit")) throw ERRORS.forbidden()
+    if (!has("customers:edit") && !has("campaigns:manage")) throw ERRORS.forbidden()
   }
   const org = actor.organizationId
   const path = url.pathname.slice("/v1/customers/campaigns".length)

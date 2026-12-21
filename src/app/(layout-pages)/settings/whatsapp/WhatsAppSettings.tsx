@@ -42,6 +42,7 @@ import {
 } from "@/features/settings/services/whatsapp-connection.service"
 import { runEmbeddedSignup } from "@/features/settings/services/whatsapp-embedded-signup"
 
+import { useBusinessShell } from "@/hooks/use-business-shell"
 import { usePermissions } from "@/features/authentication"
 
 import { Button } from "@/components/ui/button"
@@ -65,7 +66,10 @@ export default function WhatsAppSettings() {
   const [overview, setOverview] = useState<WhatsAppConnectionOverview | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
   // Which way the page is showing -- starts on the one in use, the merchant can look at the other.
-  const [view, setView] = useState<WhatsAppSendMode>("web")
+  const [chosenView, setView] = useState<WhatsAppSendMode>("web")
+  // Madar Business has one use for it: its campaigns, sent from the business number.
+  const business = useBusinessShell().active
+  const view: WhatsAppSendMode = business ? "business" : chosenView
   const [saving, setSaving] = useState(false)
   const [phase, setPhase] = useState<SignupPhase>("idle")
   // Automatic sending from the business number comes with the WhatsApp messaging app.
@@ -185,11 +189,15 @@ export default function WhatsAppSettings() {
         </span>
         <div>
           <h1 className={cn("text-[22px] font-extrabold leading-tight", HEADING)}>{t("title")}</h1>
-          <p className={cn("mt-1 text-[13px]", MUTED)}>{t("subtitle")}</p>
+          <p className={cn("mt-1 text-[13px]", MUTED)}>
+            {business
+              ? "اربط رقم واتساب منشأتك لترسل منه حملاتك إلى عملائك المحتملين وعملائك."
+              : t("subtitle")}
+          </p>
         </div>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className={cn("grid gap-4 md:grid-cols-2", business && "hidden")}>
         <ModeCard
           mode="web"
           icon={<MonitorSmartphone className="size-5" />}
@@ -208,7 +216,7 @@ export default function WhatsAppSettings() {
         />
       </div>
 
-      {view === "business" && plan && (plan.graceUntil || !plan.autoSend) ? (
+      {!business && view === "business" && plan && (plan.graceUntil || !plan.autoSend) ? (
         <div
           className={cn(
             "rounded-[14px] border px-4 py-3 text-[13px] leading-6",
@@ -258,7 +266,7 @@ export default function WhatsAppSettings() {
         />
       )}
 
-      <WhatsAppMessageTexts canEdit={can("settings:edit")} />
+      {business ? null : <WhatsAppMessageTexts canEdit={can("settings:edit")} />}
     </div>
   )
 }
@@ -416,7 +424,16 @@ function BusinessGuide({
   const tConnected = useTranslations("settings.whatsapp.connected")
   const before = t.raw("before") as Array<{ title: string; body: string }>
   const steps = t.raw("steps") as string[]
-  const after = t.raw("after") as string[]
+  // Madar Business sends campaigns from the number, not invoices: what follows connecting is its own.
+  const business = useBusinessShell().active
+  const after = business
+    ? [
+        "ترسل حملاتك من «حملات واتساب» إلى عملائك المحتملين وعملائك من رقم منشأتك",
+        "إن ربطت تطبيق واتساب للأعمال: يبقى يعمل في جوالك، وتظهر فيه الرسائل التي يرسلها مدار",
+        "كل رسالة حملة تظهر في سجل العميل الذي وصلته",
+        "يمكنك فصل الرقم في أي وقت",
+      ]
+    : (t.raw("after") as string[])
   const busy = phase !== "idle"
 
   return (
@@ -501,7 +518,11 @@ function BusinessGuide({
             <Clock className="mt-0.5 size-4 shrink-0 text-[#d48a00]" />
             <div>
               <p className="text-[13px] font-bold text-[#6b4e00]">{t("unavailableTitle")}</p>
-              <p className="mt-1 text-[12px] leading-6 text-[#7a5a00]">{t("unavailableBody")}</p>
+              <p className="mt-1 text-[12px] leading-6 text-[#7a5a00]">
+                {business
+                  ? "ننتظر اعتماد Meta لتطبيق مدار لربط أرقام المنشآت. جهّز ما تحتاجه الآن، وسيُفعَّل الربط هنا فور الاعتماد."
+                  : t("unavailableBody")}
+              </p>
             </div>
           </div>
         ) : null}

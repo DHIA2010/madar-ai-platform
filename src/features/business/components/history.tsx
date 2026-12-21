@@ -6,6 +6,7 @@ import {
   CheckSquare,
   FileSignature,
   Handshake,
+  MessageCircle,
   MessageSquarePlus,
   PhoneCall,
   Receipt,
@@ -111,6 +112,11 @@ export const EVENT: Record<
     label: "أُنجزت مهمة",
   },
   note: { icon: <StickyNote />, tone: "bg-amber-500/10 text-amber-600", label: "تعليق" },
+  whatsapp: {
+    icon: <MessageCircle />,
+    tone: "bg-emerald-500/10 text-emerald-600",
+    label: "رسالة حملة واتساب",
+  },
 }
 
 // The lines themselves, newest first. `onRemove` set: what was written here by hand can go.

@@ -95,7 +95,9 @@ export class WhatsAppMessagingAccess {
       subscribed,
       autoSend: subscribed || addon !== null || graceUntil !== null,
       customReports: subscribed || addon !== null,
-      campaigns: advanced || graceUntil !== null,
+      // Madar Business comes with them, as part of its one plan.
+      campaigns:
+        advanced || graceUntil !== null || settingsRow.rows[0]?.settings?.edition === "business",
       addonUntil: addon?.currentPeriodEnd ?? null,
       graceUntil,
     }

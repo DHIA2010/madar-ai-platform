@@ -253,6 +253,115 @@ describe("WhatsAppCampaignsService", () => {
     })
   })
 
+  it("sends Madar Business campaigns to the people of the sales flow, and writes it in their history", async () => {
+    const sent = stubMeta()
+    await connect()
+    const offer = await campaigns.createOffer(organizationId, offerInput, userId)
+    await database.query(`update whatsapp_offers set status = 'APPROVED' where id = $1`, [offer.id])
+    const lead = async (
+      n: number,
+      name: string,
+      phone: string | null,
+      status: string,
+      platform = "meta_ads"
+    ) => {
+      const id = `40000000-0000-0000-0000-${String(n).padStart(12, "0")}`
+      await database.query(
+        `insert into biz_leads (id, organization_id, full_name, phone, status, platform)
+         values ($1, $2, $3, $4, $5, $6)`,
+        [id, organizationId, name, phone, status, platform]
+      )
+      return id
+    }
+    const fresh = await lead(1, "سارة الحربي", "0551230011", "new")
+    const qualified = await lead(2, "فهد", "0551230012", "mql", "snapchat_ads")
+    const withSales = await lead(3, "ماجد", "0551230013", "sql")
+    const buyer = await lead(4, "ليان", "0551230014", "converted")
+    await lead(5, "مستبعد", "0551230015", "unqualified")
+    await lead(6, "بلا جوال", null, "new")
+    await database.query(
+      `insert into biz_deals (id, organization_id, origin, lead_id, title, stage, step, amount)
+       values ('50000000-0000-0000-0000-000000000001', $1, 'manual', $2, 'صفقة', 'open', 'proposal', 9000)`,
+      [organizationId, withSales]
+    )
+
+    // Who each group reaches: before sales (not the ruled out), one status, the pipeline and one
+    // of its stages, the ones that bought, and the ones one ad platform brought.
+    const count = async (audience: Parameters<typeof campaigns.preview>[1]) =>
+      (await campaigns.preview(organizationId, audience)).count
+    expect(await count({ kind: "biz_leads" })).toBe(2)
+    expect(await count({ kind: "biz_leads", status: "mql" })).toBe(1)
+    expect(await count({ kind: "biz_pipeline" })).toBe(1)
+    expect(await count({ kind: "biz_pipeline", stage: "proposal" })).toBe(1)
+    expect(await count({ kind: "biz_pipeline", stage: "negotiation" })).toBe(0)
+    expect(await count({ kind: "biz_customers" })).toBe(1)
+    expect(await count({ kind: "biz_source", platform: "snapchat_ads" })).toBe(1)
+    // The shop's customers are another list altogether.
+    expect(await count({ kind: "all" })).toBe(0)
+
+    const created = await campaigns.createCampaign(
+      organizationId,
+      {
+        name: "متابعة المحتملين",
+        offerId: offer.id,
+        audience: { kind: "biz_leads" },
+        scheduledAt: new Date(Date.now() + 3_600_000).toISOString(),
+        consentConfirmed: true,
+      },
+      userId
+    )
+    await database.query(
+      `update whatsapp_campaigns set scheduled_at = now() - interval '1 minute' where id = $1`,
+      [created.id]
+    )
+    expect(await campaigns.runDue()).toMatchObject({ sent: 2, failed: 0 })
+    expect(sent.filter((entry) => entry.path.endsWith("/messages"))).toHaveLength(2)
+
+    // Each one has the message in their history.
+    const history = await database.query<{ lead_id: string; kind: string; subject: string }>(
+      `select lead_id, kind, subject from biz_activities where organization_id = $1`,
+      [organizationId]
+    )
+    expect(history.rows.map((row) => row.lead_id).sort()).toEqual([fresh, qualified].sort())
+    expect(history.rows[0]).toMatchObject({ kind: "whatsapp", subject: "متابعة المحتملين" })
+
+    // A deal won by one of them in the days after counts as the campaign's.
+    await database.query(
+      `insert into biz_deals (id, organization_id, origin, lead_id, title, stage, amount, closed_at)
+       values ('50000000-0000-0000-0000-000000000002', $1, 'manual', $2, 'اشتراك', 'won', 12000,
+         now() + interval '1 day')`,
+      [organizationId, qualified]
+    )
+    expect((await campaigns.getCampaign(organizationId, created.id)).stats).toMatchObject({
+      sent: 2,
+      orders: 1,
+      sales: 12000,
+    })
+
+    // "Stop" from one of them: left out of the next campaign.
+    await campaigns.handleWebhook({
+      entry: [
+        {
+          changes: [
+            {
+              value: {
+                metadata: { phone_number_id: "8800" },
+                messages: [
+                  { from: "966551230011", type: "button", button: { text: "إيقاف العروض" } },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    })
+    expect(await campaigns.preview(organizationId, { kind: "biz_leads" })).toMatchObject({
+      count: 1,
+      optedOut: 1,
+    })
+    expect(buyer).toBeTruthy()
+  })
+
   it("waits for the next pass when Meta says to slow down", async () => {
     stubMeta({ sendError: { code: 130429 } })
     await connect()

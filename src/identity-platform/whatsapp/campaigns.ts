@@ -27,13 +27,31 @@ const LINK_BASE = (
 ).replace(/\/$/, "")
 const STATUS_CHECK_MS = 2 * 60_000
 
-export type AudienceKind = "all" | "recent" | "inactive" | "never" | "spent" | "loyalty"
+export type AudienceKind =
+  | "all"
+  | "recent"
+  | "inactive"
+  | "never"
+  | "spent"
+  | "loyalty"
+  // Madar Business: the people of its sales flow.
+  | "biz_leads"
+  | "biz_pipeline"
+  | "biz_customers"
+  | "biz_source"
 export interface CampaignAudience {
   kind: AudienceKind
   days?: number
   minAmount?: number
   minPoints?: number
+  // biz_leads: one lead status (none: everyone still before sales).
+  status?: string
+  // biz_pipeline: one stage of the pipeline (none: all of it).
+  stage?: string
+  // biz_source: the ad platform that brought them.
+  platform?: string
 }
+const isBusinessAudience = (audience: CampaignAudience) => audience.kind.startsWith("biz_")
 
 export interface OfferInput {
   title: string
@@ -318,7 +336,10 @@ export class WhatsAppCampaignsService {
   async audience(
     organizationId: string,
     audience: CampaignAudience
-  ): Promise<Array<{ customerId: string; name: string; phone: string }>> {
+  ): Promise<
+    Array<{ customerId: string | null; leadId?: string | null; name: string; phone: string }>
+  > {
+    if (isBusinessAudience(audience)) return this.businessAudience(organizationId, audience)
     const rows = await this.db.query<Row>(
       `SELECT c.id, c.name, c.phone, s.last_at, s.total
          FROM customers c
@@ -375,11 +396,84 @@ export class WhatsAppCampaignsService {
     return result
   }
 
+  // Madar Business: the people of the sales flow. A potential customer by status, the ones sales
+  // is working on (by pipeline stage), the ones that bought, or the ones one ad platform brought.
+  private async businessAudience(
+    organizationId: string,
+    audience: CampaignAudience
+  ): Promise<Array<{ customerId: null; leadId: string; name: string; phone: string }>> {
+    const leads = await this.db.query<Row>(
+      `SELECT id, full_name, company, phone, status, platform, customer_id
+         FROM biz_leads
+        WHERE organization_id = $1 AND phone IS NOT NULL AND marketing_opt_out_at IS NULL
+        ORDER BY lead_at ASC`,
+      [organizationId]
+    )
+    let inPipeline = new Set<string>()
+    if (audience.kind === "biz_pipeline") {
+      const open = await this.db.query<Row>(
+        `SELECT lead_id, step, stage_label FROM biz_deals
+          WHERE organization_id = $1 AND stage = 'open' AND lead_id IS NOT NULL`,
+        [organizationId]
+      )
+      const stage = audience.stage?.trim()
+      inPipeline = new Set(
+        open.rows
+          .filter((deal) => !stage || deal.stage_label === stage || deal.step === stage)
+          .map((deal) => String(deal.lead_id))
+      )
+    }
+    let bought = new Set<string>()
+    if (audience.kind === "biz_customers") {
+      const customers = await this.db.query<Row>(
+        `SELECT id FROM biz_customers WHERE organization_id = $1 AND customer_since IS NOT NULL`,
+        [organizationId]
+      )
+      bought = new Set(customers.rows.map((row) => String(row.id)))
+    }
+    const keep = (row: Row) => {
+      switch (audience.kind) {
+        case "biz_pipeline":
+          return inPipeline.has(String(row.id))
+        case "biz_customers":
+          return (
+            row.status === "converted" ||
+            (row.customer_id !== null && bought.has(String(row.customer_id)))
+          )
+        case "biz_source":
+          return row.platform === audience.platform
+        default:
+          // Before sales: one status, or everyone not yet handed to sales and not ruled out.
+          return audience.status
+            ? row.status === audience.status
+            : ["new", "contacted", "mql"].includes(String(row.status))
+      }
+    }
+    const seen = new Set<string>()
+    const result: Array<{ customerId: null; leadId: string; name: string; phone: string }> = []
+    for (const row of leads.rows) {
+      if (!keep(row)) continue
+      const phone = toWhatsAppNumber(String(row.phone))
+      if (!phone || seen.has(phone)) continue
+      seen.add(phone)
+      result.push({
+        customerId: null,
+        leadId: String(row.id),
+        name: String(row.full_name ?? row.company ?? ""),
+        phone,
+      })
+    }
+    return result
+  }
+
   async preview(organizationId: string, audience: CampaignAudience) {
     const people = await this.audience(organizationId, audience)
     const optedOut = await this.db.query<{ count: string | number }>(
-      `SELECT COUNT(*) AS count FROM customers
-        WHERE organization_id = $1 AND deleted_at IS NULL AND marketing_opt_out_at IS NOT NULL`,
+      isBusinessAudience(audience)
+        ? `SELECT COUNT(*) AS count FROM biz_leads
+            WHERE organization_id = $1 AND marketing_opt_out_at IS NOT NULL`
+        : `SELECT COUNT(*) AS count FROM customers
+            WHERE organization_id = $1 AND deleted_at IS NULL AND marketing_opt_out_at IS NOT NULL`,
       [organizationId]
     )
     return {
@@ -413,8 +507,20 @@ export class WhatsAppCampaignsService {
     if (campaign.started_at) {
       const from = new Date(campaign.started_at as string)
       const to = new Date(from.getTime() + Number(campaign.track_days ?? 7) * 86_400_000)
-      const bought = await this.db.query<Row>(
-        `SELECT COUNT(*) AS orders, COALESCE(SUM(i.total_amount), 0) AS sales
+      const bought = isBusinessAudience(parseAudience(campaign.audience))
+        ? await this.db.query<Row>(
+            `SELECT COUNT(*) AS orders, COALESCE(SUM(d.amount), 0) AS sales
+               FROM biz_deals d
+              WHERE d.organization_id = $1 AND d.stage = 'won'
+                AND d.closed_at >= $2 AND d.closed_at <= $3
+                AND d.lead_id IN (
+                  SELECT lead_id FROM whatsapp_campaign_recipients
+                   WHERE campaign_id = $4 AND lead_id IS NOT NULL
+                     AND status IN ('sent', 'delivered', 'read'))`,
+            [campaign.organization_id, from.toISOString(), to.toISOString(), campaign.id]
+          )
+        : await this.db.query<Row>(
+            `SELECT COUNT(*) AS orders, COALESCE(SUM(i.total_amount), 0) AS sales
            FROM pos_invoices i
           WHERE i.organization_id = $1 AND i.status <> 'cancelled'
             AND i.created_at >= $2 AND i.created_at <= $3
@@ -422,8 +528,8 @@ export class WhatsAppCampaignsService {
               SELECT customer_id FROM whatsapp_campaign_recipients
                WHERE campaign_id = $4 AND customer_id IS NOT NULL
                  AND status IN ('sent', 'delivered', 'read'))`,
-        [campaign.organization_id, from.toISOString(), to.toISOString(), campaign.id]
-      )
+            [campaign.organization_id, from.toISOString(), to.toISOString(), campaign.id]
+          )
       orders = Number(bought.rows[0]?.orders ?? 0)
       sales = money(bought.rows[0]?.sales)
     }
@@ -561,9 +667,18 @@ export class WhatsAppCampaignsService {
       for (const person of people) {
         await this.db.query(
           `INSERT INTO whatsapp_campaign_recipients
-             (id, campaign_id, organization_id, customer_id, name, phone, token)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-          [randomUUID(), id, organizationId, person.customerId, person.name, person.phone, token()]
+             (id, campaign_id, organization_id, customer_id, lead_id, name, phone, token)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [
+            randomUUID(),
+            id,
+            organizationId,
+            person.customerId,
+            person.leadId ?? null,
+            person.name,
+            person.phone,
+            token(),
+          ]
         )
       }
     })
@@ -657,7 +772,11 @@ export class WhatsAppCampaignsService {
         ? await this.db.query<Row>(`SELECT marketing_opt_out_at FROM customers WHERE id = $1`, [
             recipient.customer_id,
           ])
-        : null
+        : recipient.lead_id
+          ? await this.db.query<Row>(`SELECT marketing_opt_out_at FROM biz_leads WHERE id = $1`, [
+              recipient.lead_id,
+            ])
+          : null
       if (out?.rows[0]?.marketing_opt_out_at) {
         await this.db.query(
           `UPDATE whatsapp_campaign_recipients SET status = 'failed', error = $2 WHERE id = $1`,
@@ -687,6 +806,9 @@ export class WhatsAppCampaignsService {
           [recipient.id, waId]
         )
         sent += 1
+        if (recipient.lead_id) {
+          await this.noteOnLead(organizationId, String(recipient.lead_id), campaign, offer)
+        }
       } catch (error) {
         const code = Number(
           (error instanceof WhatsAppApiError
@@ -726,6 +848,33 @@ export class WhatsAppCampaignsService {
     )
     if (Number(left.rows[0]?.count ?? 0) === 0) await finish("sent")
     return { sent, failed }
+  }
+
+  // Madar Business: the message shows in the history of the person it went to.
+  private async noteOnLead(organizationId: string, leadId: string, campaign: Row, offer: Row) {
+    try {
+      const lead = await this.db.query<Row>(
+        `SELECT customer_id FROM biz_leads WHERE organization_id = $1 AND id = $2`,
+        [organizationId, leadId]
+      )
+      if (!lead.rows[0]) return
+      await this.db.query(
+        `INSERT INTO biz_activities (id, organization_id, origin, customer_id, lead_id, kind,
+           subject, body, happened_at)
+         VALUES ($1, $2, 'campaign', $3, $4, 'whatsapp', $5, $6, now())`,
+        [
+          randomUUID(),
+          organizationId,
+          lead.rows[0].customer_id ?? null,
+          leadId,
+          String(campaign.name).slice(0, 300),
+          String(offer.body ?? "").slice(0, 4000) || null,
+        ]
+      )
+    } catch (error) {
+      // The message went out. Its line in the history is not worth failing the send for.
+      console.error("whatsapp.campaign_history_failed", { leadId, error })
+    }
   }
 
   // ---- What comes back ----
@@ -846,6 +995,21 @@ export class WhatsAppCampaignsService {
                 await this.db.query(
                   `UPDATE customers SET marketing_opt_out_at = now() WHERE id = $1`,
                   [customer.id]
+                )
+              }
+            }
+            // Madar Business: the same for a potential customer with that number.
+            const leads = await this.db.query<Row>(
+              `SELECT id, phone FROM biz_leads
+                WHERE organization_id = $1 AND phone IS NOT NULL
+                  AND marketing_opt_out_at IS NULL`,
+              [organizationId]
+            )
+            for (const lead of leads.rows) {
+              if (toWhatsAppNumber(String(lead.phone)) === from) {
+                await this.db.query(
+                  `UPDATE biz_leads SET marketing_opt_out_at = now() WHERE id = $1`,
+                  [lead.id]
                 )
               }
             }

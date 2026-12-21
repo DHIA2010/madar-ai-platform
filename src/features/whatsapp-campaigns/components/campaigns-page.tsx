@@ -34,6 +34,7 @@ import {
   type WhatsAppOffer,
 } from "../services/campaigns.service"
 
+import { useBusinessShell } from "@/hooks/use-business-shell"
 import { type Locale, localeDirection } from "@/i18n/locales"
 
 const PANEL =
@@ -152,6 +153,25 @@ function Badge({ tone, children }: { tone: string; children: React.ReactNode }) 
   )
 }
 
+// Madar Business: the lead statuses and ad platforms a campaign can be aimed at.
+const BIZ_STATUS: Record<string, { ar: string; en: string }> = {
+  new: { ar: "جديد", en: "New" },
+  contacted: { ar: "تم التواصل", en: "Contacted" },
+  mql: { ar: "مؤهل تسويقيًا (MQL)", en: "MQL" },
+  unqualified: { ar: "غير مؤهل", en: "Unqualified" },
+}
+const BIZ_PLATFORM: Record<string, { ar: string; en: string }> = {
+  google_ads: { ar: "إعلانات جوجل", en: "Google Ads" },
+  meta_ads: { ar: "إعلانات ميتا", en: "Meta Ads" },
+  snapchat_ads: { ar: "إعلانات سناب شات", en: "Snapchat Ads" },
+  tiktok_ads: { ar: "إعلانات تيك توك", en: "TikTok Ads" },
+}
+const BIZ_STEPS = [
+  { value: "qualification", ar: "تأهيل", en: "Qualification" },
+  { value: "proposal", ar: "عرض سعر", en: "Proposal" },
+  { value: "negotiation", ar: "تفاوض", en: "Negotiation" },
+]
+
 function audienceLabel(audience: CampaignAudience, tx: (a: string, e: string) => string) {
   const days = audience.days ?? 30
   switch (audience.kind) {
@@ -170,6 +190,24 @@ function audienceLabel(audience: CampaignAudience, tx: (a: string, e: string) =>
       return tx(
         `أعضاء الولاء (${audience.minPoints ?? 0} نقطة فأكثر)`,
         `Loyalty members (${audience.minPoints ?? 0}+ points)`
+      )
+    case "biz_leads":
+      return audience.status
+        ? tx(
+            `عملاء محتملون: ${BIZ_STATUS[audience.status]?.ar ?? audience.status}`,
+            `Leads: ${BIZ_STATUS[audience.status]?.en ?? audience.status}`
+          )
+        : tx("العملاء المحتملون قبل المبيعات", "Leads before sales")
+    case "biz_pipeline":
+      return audience.stage
+        ? tx(`مسار المبيعات: ${audience.stage}`, `Sales pipeline: ${audience.stage}`)
+        : tx("كل من في مسار المبيعات", "Everyone in the sales pipeline")
+    case "biz_customers":
+      return tx("العملاء (من اشترى)", "Customers (who bought)")
+    case "biz_source":
+      return tx(
+        `جاؤوا من ${BIZ_PLATFORM[audience.platform ?? ""]?.ar ?? audience.platform}`,
+        `Came from ${BIZ_PLATFORM[audience.platform ?? ""]?.en ?? audience.platform}`
       )
     default:
       return tx("كل العملاء", "All customers")
@@ -320,6 +358,7 @@ function readAsBase64(file: File): Promise<string> {
 export function WhatsAppCampaignsPage() {
   const locale = useLocale() as Locale
   const { tx, ar } = useTx()
+  const business = useBusinessShell().active
   const [connected, setConnected] = useState<boolean | null>(null)
   // Campaigns are in the WhatsApp messaging app's advanced package; graceUntil is the free period
   // of businesses that ran campaigns before the app existed.
@@ -378,10 +417,12 @@ export function WhatsAppCampaignsPage() {
               {tx("حملات واتساب", "WhatsApp campaigns")}
             </h1>
             <p className={cn("text-[13px]", MUTED)}>
-              {tx(
-                "أرسل عروضك لعملائك من رقمك التجاري، وتابع من قرأ ومن نقر ومن اشترى.",
-                "Send offers to your customers from your business number, and see who read, clicked and bought."
-              )}
+              {business
+                ? "راسل عملاءك المحتملين وعملاءك من رقم منشأتك، وتابع من قرأ ومن نقر ومن أُغلقت صفقته."
+                : tx(
+                    "أرسل عروضك لعملائك من رقمك التجاري، وتابع من قرأ ومن نقر ومن اشترى.",
+                    "Send offers to your customers from your business number, and see who read, clicked and bought."
+                  )}
             </p>
           </div>
         </div>
@@ -460,7 +501,9 @@ export function WhatsAppCampaignsPage() {
           </h2>
           <p className={cn("text-[13px] leading-6", MUTED)}>
             {tx(
-              "الحملات تُرسل من رقم واتساب الخاص بمتجرك عبر Meta. تحاسبك Meta على كل رسالة تسويقية من حسابك مباشرة، ومدار لا يأخذ أي رسوم إضافية.",
+              business
+                ? "الحملات تُرسل من رقم واتساب الخاص بمنشأتك عبر Meta. تحاسبك Meta على كل رسالة تسويقية من حسابك مباشرة، ومدار لا يأخذ أي رسوم إضافية."
+                : "الحملات تُرسل من رقم واتساب الخاص بمتجرك عبر Meta. تحاسبك Meta على كل رسالة تسويقية من حسابك مباشرة، ومدار لا يأخذ أي رسوم إضافية.",
               "Campaigns go out from your store's own WhatsApp number through Meta. Meta bills your account for each marketing message; Madar adds nothing."
             )}
           </p>
@@ -689,6 +732,7 @@ function Metric({
 }
 
 function CampaignRow({ campaign, onOpen }: { campaign: WhatsAppCampaign; onOpen: () => void }) {
+  const business = useBusinessShell().active
   const { tx, ar, num, money, date } = useTx()
   const status = CAMPAIGN_STATUS[campaign.status]
   const { stats } = campaign
@@ -727,12 +771,12 @@ function CampaignRow({ campaign, onOpen }: { campaign: WhatsAppCampaign; onOpen:
         <Metric icon={MousePointerClick} label={tx("نقرات", "Clicks")} value={num(stats.clicked)} />
         <Metric
           icon={ShoppingBag}
-          label={tx("طلبات بعدها", "Orders after")}
+          label={business ? "صفقات مكسوبة بعدها" : tx("طلبات بعدها", "Orders after")}
           value={num(stats.orders)}
         />
         <Metric
           icon={ShoppingBag}
-          label={tx("مبيعات بعدها", "Sales after")}
+          label={business ? "إيراد الصفقات" : tx("مبيعات بعدها", "Sales after")}
           value={money(stats.sales)}
           tone="text-[#047857]"
         />
@@ -951,6 +995,12 @@ function OfferDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (
   )
 }
 
+const BIZ_AUDIENCES: Array<{ kind: AudienceKind; ar: string; en: string }> = [
+  { kind: "biz_leads", ar: "العملاء المحتملون", en: "Leads" },
+  { kind: "biz_pipeline", ar: "مسار المبيعات", en: "Sales pipeline" },
+  { kind: "biz_customers", ar: "العملاء", en: "Customers" },
+  { kind: "biz_source", ar: "حسب مصدر الإعلان", en: "By ad source" },
+]
 const AUDIENCES: Array<{ kind: AudienceKind; ar: string; en: string }> = [
   { kind: "all", ar: "كل العملاء", en: "All customers" },
   { kind: "recent", ar: "اشتروا مؤخرًا", en: "Bought recently" },
@@ -974,7 +1024,12 @@ function CampaignDialog({
   const { tx, ar, num } = useTx()
   const [name, setName] = useState("")
   const [offerId, setOfferId] = useState(offers[0]?.id ?? "")
-  const [kind, setKind] = useState<AudienceKind>("all")
+  const business = useBusinessShell().active
+  const [kind, setKind] = useState<AudienceKind>(business ? "biz_leads" : "all")
+  // Madar Business: one lead status, one pipeline stage, one ad platform (empty: all of them).
+  const [leadStatus, setLeadStatus] = useState("")
+  const [stage, setStage] = useState("")
+  const [platform, setPlatform] = useState("meta_ads")
   const [days, setDays] = useState("30")
   const [minAmount, setMinAmount] = useState("500")
   const [minPoints, setMinPoints] = useState("100")
@@ -992,8 +1047,11 @@ function CampaignDialog({
     if (kind === "recent" || kind === "inactive") return { kind, days: Number(days) || 30 }
     if (kind === "spent") return { kind, minAmount: Number(minAmount) || 0 }
     if (kind === "loyalty") return { kind, minPoints: Number(minPoints) || 0 }
+    if (kind === "biz_leads") return leadStatus ? { kind, status: leadStatus } : { kind }
+    if (kind === "biz_pipeline") return stage ? { kind, stage } : { kind }
+    if (kind === "biz_source") return { kind, platform }
     return { kind }
-  }, [kind, days, minAmount, minPoints])
+  }, [kind, days, minAmount, minPoints, leadStatus, stage, platform])
   const audienceKey = JSON.stringify(audience)
 
   useEffect(() => {
@@ -1127,7 +1185,7 @@ function CampaignDialog({
           <div>
             <span className={LABEL}>{tx("لمن؟", "Who gets it?")}</span>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {AUDIENCES.map((entry) => (
+              {(business ? BIZ_AUDIENCES : AUDIENCES).map((entry) => (
                 <button
                   key={entry.kind}
                   type="button"
@@ -1143,6 +1201,43 @@ function CampaignDialog({
                 </button>
               ))}
             </div>
+            {kind === "biz_leads" || kind === "biz_pipeline" || kind === "biz_source" ? (
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {(kind === "biz_leads"
+                  ? [
+                      { value: "", ar: "كل من قبل المبيعات", en: "All before sales" },
+                      ...Object.entries(BIZ_STATUS).map(([value, words]) => ({ value, ...words })),
+                    ]
+                  : kind === "biz_pipeline"
+                    ? [{ value: "", ar: "كل المراحل", en: "All stages" }, ...BIZ_STEPS]
+                    : Object.entries(BIZ_PLATFORM).map(([value, words]) => ({ value, ...words }))
+                ).map((entry) => {
+                  const chosen =
+                    kind === "biz_leads" ? leadStatus : kind === "biz_pipeline" ? stage : platform
+                  const choose =
+                    kind === "biz_leads"
+                      ? setLeadStatus
+                      : kind === "biz_pipeline"
+                        ? setStage
+                        : setPlatform
+                  return (
+                    <button
+                      key={entry.value || "all"}
+                      type="button"
+                      onClick={() => choose(entry.value)}
+                      className={cn(
+                        "h-9 rounded-full border px-3 text-[12.5px] font-bold transition",
+                        chosen === entry.value
+                          ? "border-[#2563eb] bg-[#eff6ff] text-[#2563eb]"
+                          : "border-[#e1e7f0] bg-white text-[#0b1738] hover:border-[#c7d9ff]"
+                      )}
+                    >
+                      {ar ? entry.ar : entry.en}
+                    </button>
+                  )
+                })}
+              </div>
+            ) : null}
             {kind === "recent" || kind === "inactive" ? (
               <label className="mt-3 flex items-center gap-2 text-[13px]">
                 <span className={HEADING}>
@@ -1279,6 +1374,7 @@ function CampaignDetail({
   onClose: () => void
   onChanged: () => void
 }) {
+  const business = useBusinessShell().active
   const { tx, ar, num, money, date } = useTx()
   const [campaign, setCampaign] = useState<
     (WhatsAppCampaign & { recipientsList: CampaignRecipient[] }) | null
@@ -1356,7 +1452,11 @@ function CampaignDetail({
             <Metric icon={MessageCircle} label={tx("ردود", "Replies")} value={num(stats.replied)} />
             <Metric
               icon={ShoppingBag}
-              label={tx(`مبيعات ${campaign.trackDays} أيام`, `Sales, ${campaign.trackDays} days`)}
+              label={
+                business
+                  ? `صفقات مكسوبة خلال ${campaign.trackDays} أيام`
+                  : tx(`مبيعات ${campaign.trackDays} أيام`, `Sales, ${campaign.trackDays} days`)
+              }
               value={money(stats.sales)}
               tone="text-[#047857]"
             />

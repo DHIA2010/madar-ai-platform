@@ -4,13 +4,27 @@ import { createSessionManager } from "@/infrastructure/identity"
 // WhatsApp marketing campaigns' API (identity-platform/whatsapp/campaigns.ts,
 // /v1/customers/campaigns/*).
 
-export type AudienceKind = "all" | "recent" | "inactive" | "never" | "spent" | "loyalty"
+export type AudienceKind =
+  | "all"
+  | "recent"
+  | "inactive"
+  | "never"
+  | "spent"
+  | "loyalty"
+  // Madar Business: the people of its sales flow.
+  | "biz_leads"
+  | "biz_pipeline"
+  | "biz_customers"
+  | "biz_source"
 
 export interface CampaignAudience {
   kind: AudienceKind
   days?: number
   minAmount?: number
   minPoints?: number
+  status?: string
+  stage?: string
+  platform?: string
 }
 
 export interface WhatsAppOffer {

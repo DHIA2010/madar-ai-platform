@@ -613,7 +613,7 @@ export class BusinessCustomersService {
     // What was written on a lead in Madar follows the lead to its customer.
     const loose = await this.db.query<{ id: string; lead_id: string }>(
       `select id, lead_id from biz_activities
-       where organization_id = $1 and origin = 'manual' and lead_id is not null
+       where organization_id = $1 and origin in ('manual', 'campaign') and lead_id is not null
          and customer_id is null`,
       org
     )

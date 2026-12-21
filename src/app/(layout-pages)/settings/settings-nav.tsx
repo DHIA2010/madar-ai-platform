@@ -78,7 +78,9 @@ export function SettingsNav() {
   const sections = SECTIONS.filter(
     (section) =>
       !(business && section.sellingOnly) &&
-      (!section.applications ||
+      // Madar Business sends its WhatsApp campaigns from its own number, connected here.
+      ((business && section.key === "whatsapp") ||
+        !section.applications ||
         section.applications.some((app) => activeApplications.includes(app)))
   )
 

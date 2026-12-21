@@ -575,6 +575,7 @@ export interface CustomerEvent {
     | "subscription_started"
     | "subscription_cancelled"
     | "task_done"
+    | "whatsapp"
     | ActivityKind
   title: string | null
   detail: string | null
