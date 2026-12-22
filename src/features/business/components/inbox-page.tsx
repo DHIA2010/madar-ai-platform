@@ -424,7 +424,14 @@ function ChannelsDialog({
                 </p>
                 {data.problem ? (
                   <p className="text-amber-700 dark:text-amber-300" dir="auto">
-                    لم يكتمل الاشتراك في رسائل الصفحة: {data.problem}
+                    {data.problem.startsWith("missing permissions")
+                      ? `لم تُمنح كل الصلاحيات عند تسجيل الدخول، فلن تصل بعض الرسائل. افصلوا الصفحة واربطوها من جديد ووافقوا على كل الصلاحيات. (${data.problem})`
+                      : `لم يكتمل الاشتراك في رسائل الصفحة: ${data.problem}`}
+                  </p>
+                ) : null}
+                {data.sending && !data.sending.includes("messages") ? (
+                  <p className="text-amber-700 dark:text-amber-300">
+                    Meta لا ترسل رسائل هذه الصفحة إلى مدار حاليًا. افصلوا الصفحة واربطوها من جديد.
                   </p>
                 ) : null}
               </div>

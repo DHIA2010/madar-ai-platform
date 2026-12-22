@@ -77,6 +77,8 @@ const callGraph: GraphCall = async ({ url, method, token, query, body }) => {
 }
 
 interface Page {
+  // The permissions the person did not grant at sign-in (Meta then sends nothing for them).
+  missing?: string[]
   id: string
   name: string | null
   token: string
@@ -112,6 +114,8 @@ export class BusinessSocialService {
     const row = found.rows[0]
     const pages = row ? [] : await this.waiting(organizationId)
     return {
+      // What Meta says it sends Madar for this Page, asked now (null: could not ask).
+      sending: row ? await this.subscribedFields(organizationId) : null,
       connected: Boolean(row),
       pageName: row?.page_name ? String(row.page_name) : null,
       // Messenger comes with the Page; Instagram only when an account is linked to it.
@@ -171,6 +175,24 @@ export class BusinessSocialService {
     let pages: Page[]
     try {
       const userToken = await app.exchangeCode(code)
+      // What the person actually granted: Facebook lets them untick a permission, and one the
+      // app was never given is silently left out.
+      const granted = await this.graph({
+        url: `${app.graphUrl}/me/permissions`,
+        method: "GET",
+        token: userToken,
+      })
+        .then((found) =>
+          ((found.data as Row[] | undefined) ?? [])
+            .filter((entry) => entry.status === "granted")
+            .map((entry) => String(entry.permission))
+        )
+        .catch(() => null)
+      const missing = granted
+        ? ["pages_messaging", "pages_manage_metadata", "instagram_manage_messages"].filter(
+            (scope) => !granted.includes(scope)
+          )
+        : []
       const listed = await this.graph({
         url: `${app.graphUrl}/me/accounts`,
         method: "GET",
@@ -190,6 +212,7 @@ export class BusinessSocialService {
             token: String(page.access_token),
             instagramId: instagram?.id ? String(instagram.id) : null,
             instagramUsername: instagram?.username ? String(instagram.username) : null,
+            missing,
           }
         })
     } catch {
@@ -260,6 +283,9 @@ export class BusinessSocialService {
     } catch (error) {
       problem = error instanceof Error ? error.message.slice(0, 500) : "Meta refused."
     }
+    if (page.missing?.length) {
+      problem = `missing permissions: ${page.missing.join(", ")}${problem ? ` | ${problem}` : ""}`
+    }
     await this.db.query(`delete from biz_social_channels where organization_id = $1`, [
       organizationId,
     ])
@@ -298,6 +324,26 @@ export class BusinessSocialService {
       organizationId,
     ])
     return this.status(organizationId)
+  }
+
+  private async subscribedFields(organizationId: string): Promise<string[] | null> {
+    try {
+      const context = await this.context(organizationId)
+      if (!context) return null
+      const app = await this.app()
+      const found = await this.graph({
+        url: `${app.graphUrl}/${context.pageId}/subscribed_apps`,
+        method: "GET",
+        token: context.token,
+        query: { fields: "id,subscribed_fields" },
+      })
+      const mine = ((found.data as Row[] | undefined) ?? []).find(
+        (entry) => String(entry.id) === app.clientId
+      )
+      return ((mine?.subscribed_fields as string[] | undefined) ?? []).map(String)
+    } catch {
+      return null
+    }
   }
 
   // ---- What the inbox needs ----

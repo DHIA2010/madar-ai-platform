@@ -288,6 +288,8 @@ export interface InboxSocial {
   // null: the Page has no Instagram account linked.
   instagram: { username: string | null } | null
   problem: string | null
+  // What Meta says it sends Madar for the Page, asked now (null: could not be asked).
+  sending?: string[] | null
   // Signed in with several Pages: one is still to be chosen.
   choose: Array<{ id: string; name: string | null; instagram: string | null }>
 }

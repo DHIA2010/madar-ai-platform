@@ -796,6 +796,17 @@ export class BusinessInboxService {
     for (const entry of body.entry ?? []) {
       if (!entry.id || !entry.messaging?.length) continue
       const organizationId = await social.ownerOf(channel, entry.id)
+      // One line per event Meta sends (ids and counts only), so "it didn't arrive" can be told
+      // apart from "it arrived for a Page nobody connected".
+      console.log(
+        JSON.stringify({
+          event: "business.social_webhook",
+          channel,
+          account: entry.id,
+          messages: entry.messaging.length,
+          connected: Boolean(organizationId),
+        })
+      )
       if (!organizationId || !(await this.deps.isBusiness(organizationId))) continue
       let context: SocialContext | null | undefined
       for (const event of entry.messaging) {

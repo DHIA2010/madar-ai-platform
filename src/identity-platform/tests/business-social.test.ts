@@ -22,6 +22,8 @@ let now: Date
 let calls: Array<{ method: string; path: string; body?: unknown }>
 let pages: Array<Record<string, unknown>>
 let next: WrittenReply
+// What the person ticked in Facebook's window.
+let granted: string[]
 
 const graph: GraphCall = async ({ url, method, token, body }) => {
   const path = new URL(url).pathname.replace(/^\/v[\d.]+/, "")
@@ -29,6 +31,12 @@ const graph: GraphCall = async ({ url, method, token, body }) => {
   if (path === "/me/accounts") {
     expect(token).toBe("user-token")
     return { data: pages }
+  }
+  if (path === "/me/permissions") {
+    return { data: granted.map((permission) => ({ permission, status: "granted" })) }
+  }
+  if (path.endsWith("/subscribed_apps") && method === "GET") {
+    return { data: [{ id: "app-1", subscribed_fields: ["messages"] }] }
   }
   if (path.endsWith("/subscribed_apps")) return { success: true }
   if (path.endsWith("/messages")) return { message_id: `mid.out.${calls.length}` }
@@ -55,6 +63,7 @@ beforeEach(async () => {
   }
   now = new Date("2026-12-22T10:00:00Z")
   calls = []
+  granted = ["pages_messaging", "pages_manage_metadata", "instagram_manage_messages"]
   next = { reply: "أهلًا، الكشف 150 ريالًا.", handoff: false }
   pages = [
     {
@@ -118,6 +127,8 @@ describe("BusinessSocialService", () => {
       pageName: "عيادة النخبة",
       instagram: { username: "nokhba.clinic" },
       problem: null,
+      // Meta says it sends this Page's messages.
+      sending: ["messages"],
     })
     expect(
       calls.some((call) => call.method === "POST" && call.path === "/page-1/subscribed_apps")
@@ -138,6 +149,15 @@ describe("BusinessSocialService", () => {
     expect((await social.status(other)).connected).toBe(false)
 
     expect(await social.disconnect(org)).toMatchObject({ connected: false })
+    expect(calls.at(-1)).toMatchObject({ method: "DELETE", path: "/page-1/subscribed_apps" })
+
+    // A permission left unticked in Facebook's window is said, not hidden.
+    granted = ["pages_messaging", "pages_manage_metadata"]
+    expect(await social.complete("code", stateOf(await social.start(org, user)))).toBe("connected")
+    expect((await social.status(org)).problem).toBe(
+      "missing permissions: instagram_manage_messages"
+    )
+    await social.disconnect(org)
     expect(calls.at(-1)).toMatchObject({ method: "DELETE", path: "/page-1/subscribed_apps" })
   })
 
