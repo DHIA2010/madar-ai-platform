@@ -270,6 +270,8 @@ export const ROUTES = {
   blogPost: (slug: string) => `/blog/${slug}`,
   blogCategory: (category: string) => `/blog/category/${category}`,
   solutions: "/solutions",
+  // Madar One's cashier on a page of its own.
+  cashierLanding: "/cashier",
   // The "مخزون واحد" ad's landing page.
   unifiedInventory: "/unified-inventory",
   solution: (slug: string) => `/solutions/${slug}`,
