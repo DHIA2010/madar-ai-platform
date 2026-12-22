@@ -452,7 +452,260 @@ export const REPORT_CATALOG: CatalogDataSource[] = [
       },
     ],
   },
+  // ---- Madar Business: the sales flow. Shown to Madar Business organizations only. ----
+  {
+    key: "biz_leads",
+    label: "العملاء المحتملون",
+    category: "marketing",
+    application: "business",
+    fromClause: "biz_leads l",
+    orgScopeExpr: "l.organization_id",
+    workspaceScopeExpr: null,
+    dateExpr: "l.lead_at",
+    fields: [
+      {
+        key: "lead_count",
+        label: "عدد العملاء المحتملين",
+        description: "عدد العملاء المحتملين الذين سجّلوا في الفترة، بحسب تاريخ تسجيلهم.",
+        sqlExpr: "l.id",
+        allowedAggregations: COUNT_ONLY,
+      },
+    ],
+    dimensions: [
+      {
+        key: "status",
+        label: "الحالة",
+        sqlExpr:
+          "case l.status when 'new' then 'جديد' when 'contacted' then 'تم التواصل' when 'mql' then 'مؤهل تسويقيًا (MQL)' when 'sql' then 'مؤهل للمبيعات (SQL)' when 'unqualified' then 'غير مؤهل' when 'converted' then 'أصبح عميلًا' else l.status end",
+      },
+      {
+        key: "source",
+        label: "المصدر",
+        sqlExpr:
+          "case l.platform when 'google_ads' then 'إعلانات جوجل' when 'meta_ads' then 'إعلانات ميتا' when 'snapchat_ads' then 'إعلانات سناب شات' when 'tiktok_ads' then 'إعلانات تيك توك' when 'chatgpt_ads' then 'إعلانات ChatGPT' when 'organic' then 'بحث مجاني' when 'social' then 'تواصل اجتماعي' when 'email' then 'بريد إلكتروني' when 'referral' then 'إحالة من موقع' when 'direct' then 'زيارة مباشرة' when 'other' then 'مصدر آخر' else 'غير معروف' end",
+      },
+      { key: "campaign", label: "الحملة", sqlExpr: "coalesce(l.utm_campaign, 'بلا حملة')" },
+      { key: "owner", label: "المندوب", sqlExpr: "coalesce(l.owner_name, 'بلا مندوب')" },
+    ],
+    filterFields: [
+      {
+        key: "status",
+        label: "الحالة",
+        sqlExpr:
+          "case l.status when 'new' then 'جديد' when 'contacted' then 'تم التواصل' when 'mql' then 'مؤهل تسويقيًا (MQL)' when 'sql' then 'مؤهل للمبيعات (SQL)' when 'unqualified' then 'غير مؤهل' when 'converted' then 'أصبح عميلًا' else l.status end",
+        allowedOperators: ["eq", "neq"],
+      },
+      {
+        key: "source",
+        label: "المصدر",
+        sqlExpr:
+          "case l.platform when 'google_ads' then 'إعلانات جوجل' when 'meta_ads' then 'إعلانات ميتا' when 'snapchat_ads' then 'إعلانات سناب شات' when 'tiktok_ads' then 'إعلانات تيك توك' when 'chatgpt_ads' then 'إعلانات ChatGPT' when 'organic' then 'بحث مجاني' when 'social' then 'تواصل اجتماعي' when 'email' then 'بريد إلكتروني' when 'referral' then 'إحالة من موقع' when 'direct' then 'زيارة مباشرة' when 'other' then 'مصدر آخر' else 'غير معروف' end",
+        allowedOperators: ["eq", "neq"],
+      },
+      {
+        key: "owner",
+        label: "المندوب",
+        sqlExpr: "coalesce(l.owner_name, 'بلا مندوب')",
+        allowedOperators: ["eq", "neq"],
+      },
+    ],
+  },
+  {
+    key: "biz_deals",
+    label: "الصفقات (بتاريخ فتحها)",
+    category: "sales",
+    application: "business",
+    fromClause: "biz_deals d left join biz_leads l on l.id = d.lead_id",
+    orgScopeExpr: "d.organization_id",
+    workspaceScopeExpr: null,
+    dateExpr: "d.opened_at",
+    fields: [
+      {
+        key: "deal_count",
+        label: "عدد الصفقات",
+        description: "عدد الصفقات التي فُتحت في الفترة، أيًّا كانت حالتها الآن.",
+        sqlExpr: "d.id",
+        allowedAggregations: COUNT_ONLY,
+      },
+      {
+        key: "deal_amount",
+        label: "قيمة الصفقات",
+        description: "مجموع (أو متوسط) قيمة الصفقات التي فُتحت في الفترة.",
+        sqlExpr: "d.amount",
+        allowedAggregations: SUM_AVG,
+      },
+    ],
+    dimensions: [
+      {
+        key: "stage",
+        label: "الحالة",
+        sqlExpr:
+          "case d.stage when 'open' then 'مفتوحة' when 'won' then 'مكسوبة' when 'lost' then 'خاسرة' else d.stage end",
+      },
+      {
+        key: "step",
+        label: "المرحلة",
+        sqlExpr:
+          "coalesce(d.stage_label, case d.stage when 'won' then 'مكسوبة' when 'lost' then 'خاسرة' else case coalesce(d.step, 'qualification') when 'proposal' then 'عرض سعر' when 'negotiation' then 'تفاوض' else 'تأهيل' end end)",
+      },
+      { key: "owner", label: "المندوب", sqlExpr: "coalesce(d.owner_name, 'بلا مندوب')" },
+      {
+        key: "source",
+        label: "مصدر العميل",
+        sqlExpr:
+          "case l.platform when 'google_ads' then 'إعلانات جوجل' when 'meta_ads' then 'إعلانات ميتا' when 'snapchat_ads' then 'إعلانات سناب شات' when 'tiktok_ads' then 'إعلانات تيك توك' when 'chatgpt_ads' then 'إعلانات ChatGPT' when 'organic' then 'بحث مجاني' when 'social' then 'تواصل اجتماعي' when 'email' then 'بريد إلكتروني' when 'referral' then 'إحالة من موقع' when 'direct' then 'زيارة مباشرة' when 'other' then 'مصدر آخر' else 'غير معروف' end",
+      },
+      { key: "company", label: "الشركة", sqlExpr: "coalesce(d.company, 'غير محددة')" },
+    ],
+    filterFields: [
+      {
+        key: "stage",
+        label: "الحالة",
+        sqlExpr:
+          "case d.stage when 'open' then 'مفتوحة' when 'won' then 'مكسوبة' when 'lost' then 'خاسرة' else d.stage end",
+        allowedOperators: ["eq", "neq"],
+      },
+      {
+        key: "owner",
+        label: "المندوب",
+        sqlExpr: "coalesce(d.owner_name, 'بلا مندوب')",
+        allowedOperators: ["eq", "neq"],
+      },
+    ],
+  },
+  {
+    key: "biz_closed_deals",
+    label: "الصفقات المغلقة (بتاريخ إغلاقها)",
+    category: "sales",
+    application: "business",
+    fromClause:
+      "(select * from biz_deals where stage <> 'open' and closed_at is not null) d left join biz_leads l on l.id = d.lead_id",
+    orgScopeExpr: "d.organization_id",
+    workspaceScopeExpr: null,
+    dateExpr: "d.closed_at",
+    fields: [
+      {
+        key: "closed_count",
+        label: "عدد الصفقات المغلقة",
+        description:
+          "عدد الصفقات التي أُغلقت في الفترة، مكسوبة أو خاسرة (استخدم فلتر الحالة لإحداهما).",
+        sqlExpr: "d.id",
+        allowedAggregations: COUNT_ONLY,
+      },
+      {
+        key: "closed_amount",
+        label: "قيمة الصفقات المغلقة",
+        description:
+          "مجموع (أو متوسط) قيمة الصفقات التي أُغلقت في الفترة. مع فلتر «مكسوبة» هو الإيراد.",
+        sqlExpr: "d.amount",
+        allowedAggregations: SUM_AVG,
+      },
+    ],
+    dimensions: [
+      {
+        key: "stage",
+        label: "النتيجة",
+        sqlExpr:
+          "case d.stage when 'open' then 'مفتوحة' when 'won' then 'مكسوبة' when 'lost' then 'خاسرة' else d.stage end",
+      },
+      { key: "owner", label: "المندوب", sqlExpr: "coalesce(d.owner_name, 'بلا مندوب')" },
+      {
+        key: "source",
+        label: "مصدر العميل",
+        sqlExpr:
+          "case l.platform when 'google_ads' then 'إعلانات جوجل' when 'meta_ads' then 'إعلانات ميتا' when 'snapchat_ads' then 'إعلانات سناب شات' when 'tiktok_ads' then 'إعلانات تيك توك' when 'chatgpt_ads' then 'إعلانات ChatGPT' when 'organic' then 'بحث مجاني' when 'social' then 'تواصل اجتماعي' when 'email' then 'بريد إلكتروني' when 'referral' then 'إحالة من موقع' when 'direct' then 'زيارة مباشرة' when 'other' then 'مصدر آخر' else 'غير معروف' end",
+      },
+      { key: "lost_reason", label: "سبب الخسارة", sqlExpr: "coalesce(d.lost_reason, 'لم يُذكر')" },
+      { key: "company", label: "الشركة", sqlExpr: "coalesce(d.company, 'غير محددة')" },
+    ],
+    filterFields: [
+      {
+        key: "stage",
+        label: "النتيجة",
+        sqlExpr:
+          "case d.stage when 'open' then 'مفتوحة' when 'won' then 'مكسوبة' when 'lost' then 'خاسرة' else d.stage end",
+        allowedOperators: ["eq", "neq"],
+      },
+      {
+        key: "owner",
+        label: "المندوب",
+        sqlExpr: "coalesce(d.owner_name, 'بلا مندوب')",
+        allowedOperators: ["eq", "neq"],
+      },
+    ],
+  },
+  {
+    key: "biz_customers",
+    label: "العملاء",
+    category: "customers",
+    application: "business",
+    fromClause: "(select * from biz_customers where customer_since is not null) c",
+    orgScopeExpr: "c.organization_id",
+    workspaceScopeExpr: null,
+    dateExpr: "c.customer_since",
+    fields: [
+      {
+        key: "customer_count",
+        label: "عدد العملاء الجدد",
+        description:
+          "عدد الشركات التي أصبحت عميلًا في الفترة (أول صفقة مكسوبة أو فاتورة أو اشتراك).",
+        sqlExpr: "c.id",
+        allowedAggregations: COUNT_ONLY,
+      },
+    ],
+    dimensions: [
+      { key: "owner", label: "المسؤول", sqlExpr: "coalesce(c.owner_name, 'بلا مسؤول')" },
+      { key: "city", label: "المدينة", sqlExpr: "coalesce(c.city, 'غير محددة')" },
+      { key: "industry", label: "القطاع", sqlExpr: "coalesce(c.industry, 'غير محدد')" },
+    ],
+    filterFields: [],
+  },
+  {
+    key: "biz_activities",
+    label: "نشاط الفريق",
+    category: "sales",
+    application: "business",
+    fromClause: "biz_activities a",
+    orgScopeExpr: "a.organization_id",
+    workspaceScopeExpr: null,
+    dateExpr: "a.happened_at",
+    fields: [
+      {
+        key: "activity_count",
+        label: "عدد مرات التواصل",
+        description:
+          "عدد المكالمات والاجتماعات والمهام والتعليقات ورسائل الحملات المسجلة في الفترة.",
+        sqlExpr: "a.id",
+        allowedAggregations: COUNT_ONLY,
+      },
+    ],
+    dimensions: [
+      {
+        key: "kind",
+        label: "النوع",
+        sqlExpr:
+          "case a.kind when 'call' then 'مكالمة' when 'meeting' then 'اجتماع' when 'task' then 'مهمة' when 'note' then 'تعليق' when 'whatsapp' then 'رسالة واتساب' else a.kind end",
+      },
+      { key: "owner", label: "من", sqlExpr: "coalesce(a.owner_name, 'غير محدد')" },
+    ],
+    filterFields: [
+      {
+        key: "kind",
+        label: "النوع",
+        sqlExpr:
+          "case a.kind when 'call' then 'مكالمة' when 'meeting' then 'اجتماع' when 'task' then 'مهمة' when 'note' then 'تعليق' when 'whatsapp' then 'رسالة واتساب' else a.kind end",
+        allowedOperators: ["eq", "neq"],
+      },
+    ],
+  },
 ]
+
+// The sources an organization may build with: Madar Business sees its own sales flow and its
+// ad numbers; Madar One never sees Madar Business's.
+export function sourceAllowed(application: CatalogApplication, business: boolean): boolean {
+  if (business) return application === "business" || application === "advertising"
+  return application !== "business"
+}
 
 export function findDataSource(key: string): CatalogDataSource | undefined {
   return REPORT_CATALOG.find((source) => source.key === key)

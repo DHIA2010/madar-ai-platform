@@ -11,6 +11,7 @@ import {
   BookText,
   Cable,
   CreditCard,
+  FileBarChart,
   FileSignature,
   FileText,
   Globe,
@@ -108,6 +109,7 @@ export function BusinessSidebar({ onHoverChange, ...props }: BusinessSidebarProp
         { title: "نظرة عامة", url: ROUTES.business, icon: <LayoutDashboard />, exact: true },
         { title: "أداء الحملات", url: ROUTES.businessCampaigns, icon: <Target /> },
         { title: "التحليل التفصيلي", url: ROUTES.businessAnalytics, icon: <ChartNoAxesCombined /> },
+        { title: "التقارير", url: ROUTES.businessReports, icon: <FileBarChart /> },
       ],
     },
     {

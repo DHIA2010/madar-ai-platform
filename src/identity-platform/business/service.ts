@@ -2,6 +2,7 @@ import { type CrmProvider, type DealStep, FlowReader, PLAIN_FLOW, type StageMap 
 import type { CrmAccountRow, CrmActivityRow, CrmContactRow, CrmQuoteRow } from "./crm/connector"
 import type { BusinessCrmService } from "./crm/service"
 import { BusinessCustomersService } from "./customers"
+import { BusinessReportsService } from "./reports"
 import { randomBytes, randomUUID } from "node:crypto"
 
 import type { AuthenticatedActor } from "../application/dto/identity-dtos"
@@ -1183,6 +1184,9 @@ export class BusinessService {
     )
     return found.rows
   }
+
+  // The ready reports over the sales flow's records (business/reports.ts).
+  readonly reports = new BusinessReportsService(this.db, () => this.now())
 
   // Whether the organization signed up to Madar Business (or Madar's staff moved it there).
   // Asked on every request, so the answer is kept for half a minute.

@@ -13,6 +13,8 @@ import type {
   BusinessPlan,
   BusinessQuote,
   BusinessRange,
+  BusinessReport,
+  BusinessReportMeta,
   BusinessSetup,
   BusinessSubscription,
   BusinessTimeline,
@@ -155,6 +157,10 @@ export const businessService = {
     id: string,
     input: { kind: ActivityKind; subject: string; body?: string | null; at?: string | null }
   ) => client.post<typeof input, BusinessLeadDetail>(path("leads", id, "activities"), input),
+  // The ready reports, and one of them for a period.
+  reports: () => client.get<{ items: BusinessReportMeta[] }>(path("reports")),
+  report: (key: string, query: BusinessRange) =>
+    client.get<BusinessReport>(withQuery(path("reports", key), query)),
   // Meetings to come and tasks not done, across every lead and customer.
   agenda: () => client.get<{ now: string; items: AgendaItem[] }>(path("agenda")),
   setActivityDone: (id: string, done: boolean) =>

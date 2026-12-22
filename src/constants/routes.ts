@@ -16,6 +16,8 @@ export const ROUTES = {
   businessCustomers: "/business/customers",
   businessCustomer: (id: string) => `/business/customers/${id}`,
   businessAgenda: "/business/agenda",
+  businessReports: "/business/reports",
+  businessReport: (key: string) => `/business/reports/${key}`,
   businessWhatsApp: "/business/whatsapp",
   businessTeam: "/business/team",
   businessInvoices: "/business/invoices",

@@ -294,6 +294,17 @@ export async function handleBusinessRoute(input: {
   if (method === "GET" && path === "/team/member") {
     return send(200, await service.teamMember(org, businessTeamMemberSchema.parse(query(url))))
   }
+  // The ready reports: the list of them, and one for a period.
+  if (method === "GET" && path === "/reports") {
+    return send(200, { items: service.reports.list() })
+  }
+  const report = path.match(/^\/reports\/([a-z-]{3,40})$/)
+  if (method === "GET" && report) {
+    return send(
+      200,
+      await service.reports.run(org, report[1], businessRangeSchema.parse(query(url)))
+    )
+  }
   if (method === "GET" && path === "/team/names") {
     return send(200, { items: await service.team.names(org) })
   }

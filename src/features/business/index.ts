@@ -15,6 +15,7 @@ export {
 export { BusinessLeadPage } from "./components/lead-page"
 export { BusinessLeadsPage } from "./components/leads-page"
 export { BusinessOverviewPage } from "./components/overview-page"
+export { BusinessReportPage, BusinessReportsPage } from "./components/reports-page"
 export { BusinessSearchPage } from "./components/search-page"
 export { BusinessSubscriptionsPage } from "./components/subscriptions-page"
 export { BusinessTeamPage } from "./components/team-page"

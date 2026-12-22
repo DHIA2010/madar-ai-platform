@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { createIdentityPlatform } from "../bootstrap/create-identity-platform"
 import { FlowReader } from "../business/crm/flow"
+import { type CrmConnector, dealRow, leadRow } from "../business/crm/connector"
 import { BusinessCrmService } from "../business/crm/service"
 import { ZohoCrmConnector } from "../business/crm/zoho"
 import { BusinessMetaLeadsService } from "../business/meta-leads"
@@ -2263,6 +2264,309 @@ describe("Madar Business", () => {
     await new Promise((resolve) => setTimeout(resolve, 150))
     expect(await leads()).toHaveLength(2)
     expect((await call("GET", "/v1/business/leads", shop.token)).status).toBe(403)
+  })
+
+  it("gives the ready reports of the sales flow, each one adding up to what the pages show", async () => {
+    const { token } = await signIn("owner@reports.test", "Reports Co")
+    const other = await signIn("owner@reports-other.test", "Other Reports Co")
+    await call("POST", "/v1/business/sample", token, {})
+    type Report = {
+      key: string
+      ranged: boolean
+      columns: Array<{ key: string; format: string }>
+      rows: Array<Record<string, string | number | null>>
+      totals: Record<string, string | number | null> | null
+    }
+    const listed = await call<{ items: Array<{ key: string; title: string }> }>(
+      "GET",
+      "/v1/business/reports",
+      token
+    )
+    const keys = listed.body.items.map((item) => item.key)
+    expect(keys).toEqual([
+      "lead-sources",
+      "lead-statuses",
+      "pipeline",
+      "won-lost",
+      "lost-reasons",
+      "salespeople",
+      "team-activity",
+      "top-customers",
+    ])
+    // A wide period, so the whole sample is in it.
+    const wide = "startDate=2020-01-01&endDate=2099-12-31"
+    const run = async (key: string, as = token) =>
+      call<Report>("GET", `/v1/business/reports/${key}?${wide}`, as)
+    const sum = (report: Report, column: string) =>
+      report.rows.reduce((total, row) => total + Number(row[column] ?? 0), 0)
+
+    const reports = new Map<string, Report>()
+    for (const key of keys) {
+      const report = await run(key)
+      expect(report.status).toBe(200)
+      // Every row has every column, and nothing else.
+      const columns = report.body.columns.map((column) => column.key).sort()
+      for (const row of report.body.rows) expect(Object.keys(row).sort()).toEqual(columns)
+      reports.set(key, report.body)
+    }
+
+    // The leads, by source and by status, are the same leads.
+    const leads = (
+      await call<{ pagination: { total: number } }>("GET", "/v1/business/leads?scope=all", token)
+    ).body.pagination.total
+    const sources = reports.get("lead-sources")!
+    expect(sources.totals?.leads).toBe(leads)
+    expect(sum(sources, "leads")).toBe(leads)
+    expect(reports.get("lead-statuses")!.totals?.leads).toBe(leads)
+    expect(sources.rows.length).toBeGreaterThan(1)
+
+    // The deals: what is open now, and what closed.
+    const stages = (
+      await call<{ stages: Record<string, { count: number; amount: number }> }>(
+        "GET",
+        "/v1/business/deals",
+        token
+      )
+    ).body.stages
+    const pipeline = reports.get("pipeline")!
+    expect(pipeline.ranged).toBe(false)
+    expect(pipeline.totals?.deals).toBe(stages.open.count)
+    expect(pipeline.totals?.amount).toBe(stages.open.amount)
+    const closed = reports.get("won-lost")!
+    expect(closed.totals?.won).toBe(stages.won.count)
+    expect(closed.totals?.wonAmount).toBe(stages.won.amount)
+    expect(closed.totals?.lost).toBe(stages.lost.count)
+    expect(reports.get("lost-reasons")!.totals?.deals).toBe(stages.lost.count)
+    const people = reports.get("salespeople")!
+    expect(people.totals?.won).toBe(stages.won.count)
+    expect(sum(people, "wonAmount")).toBeCloseTo(stages.won.amount, 2)
+    expect(reports.get("top-customers")!.rows.length).toBeGreaterThan(0)
+
+    // A period with nothing in it: empty, not an error. An unknown report: not found.
+    const empty = await call<Report>(
+      "GET",
+      "/v1/business/reports/lead-sources?startDate=2001-01-01&endDate=2001-01-31",
+      token
+    )
+    expect(empty.body.rows).toEqual([])
+    expect(empty.body.totals?.leads).toBe(0)
+    expect((await call("GET", "/v1/business/reports/nothing", token)).status).toBe(404)
+    // Another organization's reports are its own.
+    expect((await run("lead-sources", other.token)).body.rows).toEqual([])
+  })
+
+  it("lets Madar Business build custom reports from its own sales flow, and nobody else's", async () => {
+    const { token } = await signIn("owner@builder.test", "Builder Co")
+    const shop = await signIn("owner@builder-shop.test", "Builder Shop", true, false)
+    await call("POST", "/v1/business/sample", token, {})
+    type Source = { key: string; application: string }
+    const sourcesOf = async (as: string) =>
+      (await call<Source[]>("GET", "/v1/reports/catalog", as)).body.map((source) => source.key)
+
+    // Madar Business builds from its sales flow (and its ad numbers); Madar One never sees it.
+    const mine = await sourcesOf(token)
+    expect(mine).toEqual(
+      expect.arrayContaining([
+        "biz_leads",
+        "biz_deals",
+        "biz_closed_deals",
+        "biz_customers",
+        "biz_activities",
+      ])
+    )
+    expect(mine).not.toContain("sales")
+    const theirs = await sourcesOf(shop.token)
+    expect(theirs).toContain("sales")
+    expect(theirs.some((key) => key.startsWith("biz_"))).toBe(false)
+
+    // Each source answers a question, grouped its own way.
+    type Result = { total: number; series: Array<{ label: string; value: number }> }
+    const preview = (input: Record<string, unknown>) =>
+      call<Result & Record<string, unknown>>("POST", "/v1/reports/kpis/preview", token, {
+        filters: [],
+        timeGrouping: "none",
+        compareEnabled: false,
+        workspaceId: null,
+        range: { from: "2020-01-01T00:00:00.000Z", to: "2099-12-31T00:00:00.000Z" },
+        ...input,
+      })
+    const leads = (
+      await call<{ pagination: { total: number } }>("GET", "/v1/business/leads?scope=all", token)
+    ).body.pagination.total
+    for (const [dataSource, field, aggregation, groupByDimension] of [
+      ["biz_leads", "lead_count", "count", "status"],
+      ["biz_leads", "lead_count", "count", "source"],
+      ["biz_deals", "deal_amount", "sum", "step"],
+      ["biz_closed_deals", "closed_amount", "sum", "stage"],
+      ["biz_closed_deals", "closed_count", "count", "lost_reason"],
+      ["biz_customers", "customer_count", "count", "owner"],
+      ["biz_activities", "activity_count", "count", "kind"],
+    ]) {
+      const answer = await preview({ dataSource, field, aggregation, groupByDimension })
+      expect([dataSource, groupByDimension, answer.status]).toEqual([
+        dataSource,
+        groupByDimension,
+        200,
+      ])
+    }
+    const counted = await preview({
+      dataSource: "biz_leads",
+      field: "lead_count",
+      aggregation: "count",
+      groupByDimension: null,
+    })
+    expect(JSON.stringify(counted.body)).toContain(String(leads))
+  })
+
+  it("shows one outside CRM's records only while it is the connected one", async () => {
+    const { token, actor } = await signIn("owner@switch.test", "Switch Co")
+    const org = actor.organizationId
+    // A person Madar's own form caught: theirs whatever CRM is connected.
+    const setup = await call<{ captureKey: string }>("GET", "/v1/business/setup", token)
+    await call("POST", `/v1/public/business/leads/${setup.body.captureKey}`, undefined, {
+      name: "من النموذج",
+      phone: "0559990001",
+    })
+
+    // Two CRMs, each with one person, one company and one deal of its own.
+    const fake = (provider: "zoho" | "hubspot", person: string): CrmConnector => ({
+      provider,
+      authorizeUrl: () => "https://crm.test/authorize",
+      exchange: async () => ({
+        refreshToken: `${provider}-refresh`,
+        accessToken: `${provider}-access`,
+        expiresIn: 3600,
+        apiDomain: "https://crm.test",
+        accountsServer: "https://crm.test",
+      }),
+      renew: async () => ({
+        accessToken: `${provider}-access`,
+        expiresIn: 3600,
+        apiDomain: "https://crm.test",
+      }),
+      account: async () => `${provider}@switch.test`,
+      revoke: async () => undefined,
+      read: async () => ({
+        leads: [
+          leadRow({
+            externalId: `${provider}:lead`,
+            fullName: person,
+            phone: `05588${provider.length}0001`,
+          }),
+        ],
+        deals: [
+          dealRow({
+            externalId: `${provider}:deal`,
+            title: `صفقة ${person}`,
+            company: `شركة ${person}`,
+            customerExternalId: `${provider}:company`,
+            leadExternalId: `${provider}:lead`,
+            stage: "Closed Won",
+            amount: "5000",
+          }),
+        ],
+        invoices: [],
+        accounts: [
+          {
+            externalId: `${provider}:company`,
+            name: `شركة ${person}`,
+            email: null,
+            phone: null,
+            website: null,
+            industry: null,
+            city: null,
+            owner: null,
+            parentExternalId: null,
+            createdAt: null,
+          },
+        ],
+        contacts: [],
+        quotes: [],
+        activities: [],
+        labels: { lead: [], deal: ["Closed Won"] },
+        closed: { won: ["Closed Won"], lost: [] },
+        latest: null,
+        skipped: [],
+        warning: null,
+      }),
+    })
+    const crm = new BusinessCrmService(
+      database,
+      (plain) => `sealed:${plain}`,
+      (sealed) => sealed.replace(/^sealed:/, ""),
+      async () => ({ clientId: "id", clientSecret: "secret" }),
+      { zoho: fake("zoho", "من زوهو"), hubspot: fake("hubspot", "من هبسبوت") },
+      new BusinessService(database, null, null)
+    )
+    const connect = async (provider: "zoho" | "hubspot") => {
+      const start = await crm.start(org, actor.userId, provider, "https://api.test")
+      const state = new URL(start.url).searchParams.get("state") ?? ""
+      // The fake's address carries no state of its own: it is read from what Madar saved.
+      const saved = await database.query<{ state: string }>(
+        `select state from biz_crm_states where organization_id = $1 order by created_at desc`,
+        [org]
+      )
+      await crm.callback({ state: state || saved.rows[0].state, code: "code" })
+      await crm.sync(org)
+    }
+    const seen = async () => ({
+      leads: (
+        await call<{ items: Array<{ fullName: string }> }>(
+          "GET",
+          "/v1/business/leads?scope=all",
+          token
+        )
+      ).body.items
+        .map((lead) => lead.fullName)
+        .sort(),
+      deals: (
+        await call<{ items: Array<{ title: string }> }>("GET", "/v1/business/deals", token)
+      ).body.items.map((deal) => deal.title),
+      customers: (
+        await call<{ items: Array<{ name: string }> }>(
+          "GET",
+          "/v1/business/customers?scope=all",
+          token
+        )
+      ).body.items.map((customer) => customer.name),
+    })
+
+    await connect("zoho")
+    expect(await seen()).toEqual({
+      leads: ["من النموذج", "من زوهو"].sort(),
+      deals: ["صفقة من زوهو"],
+      customers: ["شركة من زوهو"],
+    })
+
+    // Switched to HubSpot: Zoho's records are set aside, the form's person stays.
+    await connect("hubspot")
+    expect(await seen()).toEqual({
+      leads: ["من النموذج", "من هبسبوت"].sort(),
+      deals: ["صفقة من هبسبوت"],
+      customers: ["شركة من هبسبوت"],
+    })
+    // Set aside, not deleted.
+    const kept = await database.query<{ count: string | number }>(
+      `select count(*) as count from biz_leads where origin = 'zoho'`
+    )
+    expect(Number(kept.rows[0].count)).toBe(1)
+
+    // Back to Zoho: its own records return, and HubSpot's are set aside in turn.
+    await connect("zoho")
+    expect(await seen()).toEqual({
+      leads: ["من النموذج", "من زوهو"].sort(),
+      deals: ["صفقة من زوهو"],
+      customers: ["شركة من زوهو"],
+    })
+    // Nothing was read twice into a second copy.
+    const copies = await database.query<{ count: string | number }>(
+      `select count(*) as count from biz_leads where origin in ('zoho', 'hubspot')`
+    )
+    expect(Number(copies.rows[0].count)).toBe(2)
+
+    // On Madar's own CRM, what the last CRM gave stays.
+    await crm.useMadar(org)
+    expect((await seen()).leads).toEqual(["من النموذج", "من زوهو"].sort())
   })
 
   it("is for organizations with the Ad Campaigns app, and keeps each one's leads apart", async () => {

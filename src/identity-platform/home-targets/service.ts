@@ -3,7 +3,7 @@ import { z } from "zod"
 import { ERRORS } from "../application/errors/IdentityError"
 import type { PostgresDatabase } from "../infrastructure/postgres/database"
 
-export const HOME_TARGET_SCOPES = ["campaigns", "stores", "pos"] as const
+export const HOME_TARGET_SCOPES = ["campaigns", "stores", "pos", "business"] as const
 export type HomeTargetScope = (typeof HOME_TARGET_SCOPES)[number]
 
 // The KPIs each tab can set a target on (the same names the tabs' numbers use).
@@ -22,6 +22,21 @@ export const HOME_TARGET_KPIS: Record<HomeTargetScope, readonly string[]> = {
   ],
   stores: ["totalSales", "totalOrders", "averageOrderValue"],
   pos: ["totalSales", "netSales", "invoiceCount", "avgInvoiceValue", "customerCount", "returns"],
+  // Madar Business's overview: the sales flow from the ad to the won deal.
+  business: [
+    "leads",
+    "mql",
+    "sql",
+    "won",
+    "revenue",
+    "winRate",
+    "pipeline",
+    "collected",
+    "spend",
+    "costPerLead",
+    "costPerWon",
+    "roas",
+  ],
 }
 
 export const homeTargetInputSchema = z.object({

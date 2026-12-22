@@ -27,6 +27,8 @@ import { ROUTES } from "@/constants/routes"
 
 import { AppButton } from "@/components/app"
 
+import { HomeTargetCard } from "@/features/home-targets"
+
 import { useLoad } from "../hooks/use-load"
 import { businessService } from "../services/business.service"
 import type { BusinessNote, BusinessOverview, BusinessSetup } from "../types/business.types"
@@ -199,6 +201,69 @@ function Dashboard({ data, loading }: { data: BusinessOverview; loading: boolean
           value={formatMoney(totals.collected, currency)}
         />
       </div>
+
+      {/* The team's goal for one of these numbers over the chosen period; each number keeps its own. */}
+      <HomeTargetCard
+        scope="business"
+        defaultKpi="revenue"
+        kpis={[
+          {
+            key: "revenue",
+            label: "الإيراد من الصفقات المكسوبة",
+            value: totals.revenue,
+            format: "currency",
+          },
+          { key: "won", label: "الصفقات المكسوبة", value: totals.won, format: "count" },
+          { key: "leads", label: "العملاء المحتملون", value: totals.leads, format: "count" },
+          { key: "mql", label: "المؤهلون تسويقيًا (MQL)", value: totals.mql, format: "count" },
+          { key: "sql", label: "المؤهلون للمبيعات (SQL)", value: totals.sql, format: "count" },
+          {
+            key: "winRate",
+            label: "نسبة كسب الصفقات",
+            value: (totals.winRate ?? 0) * 100,
+            format: "percent",
+          },
+          {
+            key: "pipeline",
+            label: "فرص مفتوحة في المسار",
+            value: totals.pipeline,
+            format: "currency",
+          },
+          {
+            key: "collected",
+            label: "المحصّل من الفواتير",
+            value: totals.collected,
+            format: "currency",
+          },
+          {
+            key: "roas",
+            label: "العائد على الإنفاق الإعلاني",
+            value: totals.roas ?? 0,
+            format: "ratio",
+          },
+          {
+            key: "spend",
+            label: "الإنفاق الإعلاني",
+            value: totals.spend,
+            format: "currency",
+            lowerIsBetter: true,
+          },
+          {
+            key: "costPerLead",
+            label: "تكلفة العميل المحتمل",
+            value: totals.costPerLead ?? 0,
+            format: "currency",
+            lowerIsBetter: true,
+          },
+          {
+            key: "costPerWon",
+            label: "تكلفة الصفقة المكسوبة",
+            value: totals.costPerWon ?? 0,
+            format: "currency",
+            lowerIsBetter: true,
+          },
+        ]}
+      />
 
       <div className="grid gap-5 xl:grid-cols-5">
         <Panel

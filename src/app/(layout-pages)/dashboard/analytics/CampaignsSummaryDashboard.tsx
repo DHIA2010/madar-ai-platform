@@ -57,7 +57,7 @@ import {
   TOOLTIP_STYLE,
 } from "@/features/reports/components/chart-constants"
 
-import { HomeTargetCard } from "./HomeTargetCard"
+import { HomeTargetCard } from "@/features/home-targets"
 
 import { type Locale, localeDirection } from "@/i18n/locales"
 

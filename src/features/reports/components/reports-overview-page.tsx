@@ -1,6 +1,7 @@
 "use client"
 
 import { type ReactNode, useEffect, useMemo, useState } from "react"
+import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useLocale, useTranslations } from "next-intl"
 import {
@@ -52,6 +53,7 @@ import { useWorkspace } from "@/features/workspace"
 
 import { type CustomReport, reportService } from "../services"
 
+import { useBusinessShell } from "@/hooks/use-business-shell"
 import { type Locale, localeDirection } from "@/i18n/locales"
 
 const HEADING = "text-[#0b1738]"
@@ -743,9 +745,15 @@ export function ReportsOverviewPage() {
     ...getActiveApplications(currentOrganization?.settings),
     ...applicationsFromEntitlements(entitlements),
   ]
-  const customReportsEnabled = activeApplications.includes("customReports")
+  // Madar Business has its own ready reports on its own page: here it only builds custom ones.
+  const business = useBusinessShell().active
+  const customReportsEnabled = business || activeApplications.includes("customReports")
   const [selectedTab, setSelectedTab] = useState<"ready" | "custom">("ready")
-  const activeTab = selectedTab === "custom" && !customReportsEnabled ? "ready" : selectedTab
+  const activeTab = business
+    ? "custom"
+    : selectedTab === "custom" && !customReportsEnabled
+      ? "ready"
+      : selectedTab
   const [readyMade, setReadyMade] = useState<CustomReport[]>([])
   const [custom, setCustom] = useState<CustomReport[]>([])
   const [loadingReady, setLoadingReady] = useState(true)
@@ -827,12 +835,27 @@ export function ReportsOverviewPage() {
           <FileBarChart2 className="size-5" />
         </span>
         <div>
-          <h1 className={cn("text-[19px] font-extrabold", HEADING)}>{t("title")}</h1>
-          <p className={cn("mt-0.5 text-[12.5px]", MUTED)}>{t("subtitle")}</p>
+          <h1 className={cn("text-[19px] font-extrabold", HEADING)}>
+            {business ? "تقاريري المخصصة" : t("title")}
+          </h1>
+          <p className={cn("mt-0.5 text-[12.5px]", MUTED)}>
+            {business
+              ? "تقارير تبنيها من عملائك المحتملين وصفقاتك وعملائك ونشاط فريقك."
+              : t("subtitle")}
+          </p>
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-2">
+      {business ? (
+        <Link
+          href={ROUTES.businessReports}
+          className="inline-flex w-fit items-center gap-1.5 text-[12.5px] font-semibold text-[#5b6b85] hover:text-[#0b1738]"
+        >
+          كل التقارير
+        </Link>
+      ) : null}
+
+      <div className={cn("flex flex-wrap gap-2", business && "hidden")}>
         <button
           type="button"
           onClick={() => setSelectedTab("ready")}

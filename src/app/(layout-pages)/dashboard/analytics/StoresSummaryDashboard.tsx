@@ -18,7 +18,7 @@ import { Loader2, Package, Receipt, Wallet } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 import { AppDateRangeFilter } from "@/components/app"
-import { HomeTargetCard } from "./HomeTargetCard"
+import { HomeTargetCard } from "@/features/home-targets"
 import {
   orderListService,
   type OrderRecord,

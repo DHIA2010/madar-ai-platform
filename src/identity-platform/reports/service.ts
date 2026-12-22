@@ -2,7 +2,13 @@ import type { AuthenticatedActor } from "../application/dto/identity-dtos"
 import { ERRORS, IdentityError } from "../application/errors/IdentityError"
 import type { PostgresDatabase } from "../infrastructure/postgres/database"
 
-import { findDataSource, findField, REPORT_CATALOG, type CatalogApplication } from "./catalog"
+import {
+  findDataSource,
+  findField,
+  REPORT_CATALOG,
+  sourceAllowed,
+  type CatalogApplication,
+} from "./catalog"
 import { executeKpi, getFilterFieldValues } from "./query-builder"
 import { ReportsRepository } from "./repository"
 import { ensureSystemReportsSeeded } from "./seed"
@@ -95,6 +101,17 @@ export class ReportsService {
         allowedOperators: filterField.allowedOperators,
       })),
     }))
+  }
+
+  // What one organization may build with (see sourceAllowed).
+  getCatalogFor(business: boolean) {
+    return this.getCatalog().filter((source) => sourceAllowed(source.application, business))
+  }
+
+  // Whether a KPI reads a source this organization may build with.
+  kpiAllowed(dataSource: string, business: boolean) {
+    const source = findDataSource(dataSource)
+    return source ? sourceAllowed(source.application, business) : !business
   }
 
   // Scoped to one activated application's own data sources -- the generic query tools expose

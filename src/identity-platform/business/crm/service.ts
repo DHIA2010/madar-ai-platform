@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto"
+import { randomBytes, randomUUID } from "node:crypto"
 
 import { IdentityError } from "../../application/errors/IdentityError"
 import type { PostgresDatabase } from "../../infrastructure/postgres/database"
@@ -123,6 +123,8 @@ export class BusinessCrmService {
     private readonly connectors: Partial<Record<ExternalCrm, CrmConnector>>,
     // Madar Business's own books: saves what a read found, and re-reads stages after a change.
     private readonly book: {
+      // Madar Business's customers: re-linked after records are set aside or brought back.
+      customers?: { link(organizationId: string): Promise<unknown> }
       importCrm(
         organizationId: string,
         provider: CrmProvider,
@@ -323,6 +325,8 @@ export class BusinessCrmService {
         problem: null,
         detail: null,
       })
+      // The records of the CRM it had before are set aside; this one's own come back.
+      await this.showOnly(pending.organization_id, pending.provider)
       this.access.set(pending.organization_id, {
         token: tokens.accessToken,
         expiresAt: Date.now() + Math.max(tokens.expiresIn - 120, 60) * 1000,
@@ -335,6 +339,72 @@ export class BusinessCrmService {
       console.error("[business] connecting the CRM failed", error)
       return back("failed")
     }
+  }
+
+  // One outside CRM's records show only while it is the connected one. Switching to another
+  // sets the first one's records aside -- moved to an id no page reads, not deleted -- and brings
+  // back the new one's own from an earlier connection, as they were. (Back on Madar's own CRM,
+  // what the last CRM gave stays and is Madar's to edit.)
+  private async showOnly(organizationId: string, provider: ExternalCrm) {
+    const tables = [
+      "biz_leads",
+      "biz_deals",
+      "biz_invoices",
+      "biz_customers",
+      "biz_customer_contacts",
+      "biz_quotes",
+      "biz_activities",
+    ]
+    let moved = 0
+    const move = async (origin: string, from: string, to: string) => {
+      for (const table of tables) {
+        const done = await this.db.query(
+          `update ${table} set organization_id = $3 where organization_id = $1 and origin = $2`,
+          [from, origin, to]
+        )
+        moved += done.rowCount ?? 0
+      }
+    }
+    const parked = await this.db.query<{ provider: string; parked_id: string }>(
+      `select provider, parked_id from biz_crm_parked where organization_id = $1`,
+      [organizationId]
+    )
+    const parkedId = new Map(parked.rows.map((row) => [row.provider, row.parked_id]))
+    for (const other of CRM_PROVIDERS) {
+      if (other === "madar") continue
+      if (other === provider) {
+        // Its own records from before come back.
+        const held = parkedId.get(other)
+        if (held) {
+          await move(other, held, organizationId)
+          await this.db.query(
+            `delete from biz_crm_parked where organization_id = $1 and provider = $2`,
+            [organizationId, other]
+          )
+        }
+        continue
+      }
+      const left = await this.db.query(
+        `select id from biz_leads where organization_id = $1 and origin = $2
+         union all select id from biz_deals where organization_id = $1 and origin = $2
+         union all select id from biz_customers where organization_id = $1 and origin = $2
+         limit 1`,
+        [organizationId, other]
+      )
+      if (left.rows.length === 0) continue
+      let held = parkedId.get(other)
+      if (!held) {
+        held = randomUUID()
+        await this.db.query(
+          `insert into biz_crm_parked (organization_id, provider, parked_id) values ($1, $2, $3)`,
+          [organizationId, other, held]
+        )
+      }
+      await move(other, organizationId, held)
+    }
+    // The companies Madar made from the deals that just left (or came back) follow them.
+    if (moved > 0) await this.book.customers?.link(organizationId).catch(() => undefined)
+    return moved
   }
 
   // Back to Madar's own CRM. What was read stays, and is Madar's to edit from now on.
@@ -439,6 +509,8 @@ export class BusinessCrmService {
         ...(await this.session(organizationId, row, connector)),
         key: organizationId,
       }
+      // Records left from another CRM (connected before this rule existed) are set aside too.
+      await this.showOnly(organizationId, row.provider)
       const before = BusinessCrmService.seen(row)
       const cursor =
         row.cursor_at && (before.reads ?? 1) >= READS

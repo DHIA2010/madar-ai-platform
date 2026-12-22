@@ -19,7 +19,7 @@ import {
 import { ReadyReportFilterBar } from "@/features/reports/components/ready-report-filter-bar"
 import { PosSummaryPaymentDonut } from "@/features/reports/components/pos-summary-payment-donut"
 import { PosSummaryTrendChart } from "@/features/reports/components/pos-summary-trend-chart"
-import { HomeTargetCard } from "./HomeTargetCard"
+import { HomeTargetCard } from "@/features/home-targets"
 
 import { type Locale, localeDirection } from "@/i18n/locales"
 

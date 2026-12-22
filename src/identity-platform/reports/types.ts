@@ -12,6 +12,8 @@ export type CatalogApplication =
   | "expenses"
   | "ai"
   | "customReports"
+  // Madar Business: the sales flow (leads, deals, customers, who was in touch).
+  | "business"
   | "promotions"
   | "invoicing"
   | "accounting"

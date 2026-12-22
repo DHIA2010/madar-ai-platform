@@ -238,6 +238,31 @@ export interface LeadUpcoming {
   own: boolean
 }
 
+// The ready reports: what each one is, and one of them for a period.
+export interface BusinessReportMeta {
+  key: string
+  title: string
+  description: string
+  // False: the report shows things as they stand now, whatever the period.
+  ranged: boolean
+  group: string
+}
+export interface BusinessReportColumn {
+  key: string
+  label: string
+  format: "text" | "number" | "money" | "percent" | "days" | "date" | "month" | "platform"
+}
+export interface BusinessReport {
+  key: string
+  title: string
+  description: string
+  ranged: boolean
+  range: { startDate: string; endDate: string }
+  columns: BusinessReportColumn[]
+  rows: Array<Record<string, string | number | null>>
+  totals: Record<string, string | number | null> | null
+}
+
 // One line of the team's list of what is due.
 export interface AgendaItem extends LeadUpcoming {
   lead: { id: string; name: string | null } | null

@@ -7,14 +7,19 @@ import { toast } from "sonner"
 
 import { cn } from "@/lib/utils"
 
-import { HEADING, MUTED, PANEL } from "@/features/reports/components/ready-report-field"
-
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-
 import {
-  type HomeTargetScope,
-  homeTargetsService,
-} from "@/features/home-targets/home-targets.service"
+  AppPopover as Popover,
+  AppPopoverContent as PopoverContent,
+  AppPopoverTrigger as PopoverTrigger,
+} from "@/components/app"
+
+import { type HomeTargetScope, homeTargetsService } from "../home-targets.service"
+
+// The same look as the ready reports' panels (page-local copies, as every feature keeps them).
+const PANEL =
+  "rounded-[16px] border border-[#e1e7f0] bg-white shadow-[0_1px_2px_rgba(11,23,56,0.04)]"
+const HEADING = "text-[#0b1738]"
+const MUTED = "text-[#6b7b96]"
 
 export type TargetKpiFormat = "currency" | "percent" | "count" | "ratio" | "decimal"
 

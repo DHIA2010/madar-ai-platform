@@ -1,7 +1,7 @@
 import { createHttpDataClient } from "@/infrastructure/data/api/http-data-client"
 import { createSessionManager } from "@/infrastructure/identity"
 
-export type HomeTargetScope = "campaigns" | "stores" | "pos"
+export type HomeTargetScope = "campaigns" | "stores" | "pos" | "business"
 
 export interface HomeTargets {
   // The KPI the tab's target card shows, or null before anyone picked one.

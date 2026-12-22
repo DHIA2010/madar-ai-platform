@@ -4762,13 +4762,22 @@ export function createIdentityApiServer(
       }
 
       if (reportsService) {
+        // Each product builds from its own records: Madar Business from its sales flow.
+        const inBusiness = async () =>
+          (await businessService?.isBusinessEdition(actor.organizationId)) ?? false
         if (method === "GET" && url.pathname === "/v1/reports/catalog") {
-          return send(200, reportsService.getCatalog())
+          return send(200, reportsService.getCatalogFor(await inBusiness()))
         }
 
         if (method === "GET" && url.pathname === "/v1/reports/kpis") {
           if (!actor.modulePermissions.includes("reports:view")) throw ERRORS.forbidden()
-          return send(200, await reportsService.listKpis(actor))
+          const business = await inBusiness()
+          return send(
+            200,
+            (await reportsService.listKpis(actor)).filter((kpi) =>
+              reportsService.kpiAllowed(kpi.dataSource, business)
+            )
+          )
         }
 
         if (method === "POST" && url.pathname === "/v1/reports/kpis") {
