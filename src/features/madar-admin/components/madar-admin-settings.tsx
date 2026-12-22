@@ -46,6 +46,41 @@ type GeneralSettings = Pick<
 // shows on every customer's dashboard, maintenance mode keeps everyone but Madar staff out, and
 // turning sign-ups off closes registration. Trial length and renewal policy live on the packages
 // page, next to the prices they go with.
+// Brings what the CRM already holds (the site's forms and sign-ups from before the email was
+// written) into that account. Safe to press again: a lead already there is not added twice.
+function OwnLeadsImport() {
+  const [state, setState] = useState<"idle" | "working">("idle")
+  const [result, setResult] = useState<string | null>(null)
+  return (
+    <div className="mt-4 flex flex-wrap items-center gap-3">
+      <button
+        type="button"
+        disabled={state === "working"}
+        onClick={async () => {
+          setState("working")
+          setResult(null)
+          try {
+            const done = await platformAdminService.importOwnLeads()
+            setResult(
+              done.ready
+                ? `أُضيف ${done.added} عميلًا محتملًا من أصل ${done.found} في CRM إدارة مدار. الباقي موجود في الحساب من قبل.`
+                : "احفظ بريد مالك حساب مدار للأعمال أولًا، ثم أعد المحاولة."
+            )
+          } catch {
+            setResult("تعذّر الجلب. حاول مرة أخرى.")
+          } finally {
+            setState("idle")
+          }
+        }}
+        className="rounded-[10px] border border-border bg-white px-4 py-2 text-sm font-bold text-foreground hover:bg-slate-50 disabled:opacity-60"
+      >
+        {state === "working" ? "جارٍ الجلب…" : "جلب العملاء السابقين إلى الحساب"}
+      </button>
+      {result ? <span className="text-sm text-muted-foreground">{result}</span> : null}
+    </div>
+  )
+}
+
 export function MadarAdminSettings() {
   const [settings, setSettings] = useState<GeneralSettings | null>(null)
   const [saving, setSaving] = useState(false)
@@ -410,14 +445,15 @@ export function MadarAdminSettings() {
       </AppCard>
 
       <AppCard
-        title="عملاء مدار للأعمال المحتملون إلى حسابنا"
+        title="عملاء مدار المحتملون إلى حسابنا في مدار للأعمال"
         state={settings === null ? "loading" : "idle"}
         className="rounded-2xl border-border/60 shadow-sm"
       >
         <p className="mt-1 text-sm leading-6 text-muted-foreground">
-          نبيع مدار للأعمال من حسابنا نحن في مدار للأعمال. اكتب بريد مالك ذلك الحساب، فيصله كل طلب
-          تواصل من نموذج مدار للأعمال وكل تسجيل جديد فيه كعميل محتمل، مع الإعلان الذي جاء به. تبقى
-          هذه العملاء تصل إلى CRM إدارة مدار كما هي. اتركه فارغًا للإيقاف.
+          نتابع مبيعاتنا من حسابنا نحن في مدار للأعمال. اكتب بريد مالك ذلك الحساب، فيصله كل طلب
+          تواصل من نماذج موقع مدار (مدار ون ومدار للأعمال) وكل تسجيل جديد في أي منهما كعميل محتمل،
+          مع الإعلان الذي جاء به، وفي ملاحظته اسم المنتج. تبقى هذه العملاء تصل إلى CRM إدارة مدار
+          كما هي. اتركه فارغًا للإيقاف.
         </p>
         <label className="mt-3 block text-sm font-semibold text-foreground md:w-1/2">
           بريد مالك الحساب
@@ -432,6 +468,7 @@ export function MadarAdminSettings() {
             onChange={(event) => update("ownLeadsAccountEmail", event.target.value)}
           />
         </label>
+        <OwnLeadsImport />
       </AppCard>
 
       <AppCard

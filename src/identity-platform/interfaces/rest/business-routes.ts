@@ -351,7 +351,7 @@ export async function handleBusinessRoute(input: {
     if (file && method === "GET") {
       return send(200, await inbox.mediaOf(org, file[1], file[2]))
     }
-    const chat = path.match(new RegExp(`^/inbox/${UUID}(/reply|/attach|/ai)?$`))
+    const chat = path.match(new RegExp(`^/inbox/${UUID}(/reply|/attach|/ai|/lead)?$`))
     if (chat) {
       const [, id, action] = chat
       if (!action && method === "GET") return send(200, await inbox.thread(org, id))
@@ -366,6 +366,10 @@ export async function handleBusinessRoute(input: {
           201,
           await inbox.attach(org, id, inboxAttachSchema.parse(await body()), actor.userId)
         )
+      }
+      if (action === "/lead" && method === "POST") {
+        requireManage()
+        return send(200, await inbox.addLead(org, id))
       }
       if (action === "/ai" && method === "POST") {
         requireManage()

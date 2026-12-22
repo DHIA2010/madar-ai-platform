@@ -242,6 +242,11 @@ export const platformAdminService = {
     return client.patch(`${ENDPOINT}/settings`, patch)
   },
 
+  // Brings the leads the CRM already holds into the Madar Business account Madar sells from.
+  importOwnLeads(): Promise<{ found: number; added: number; ready: boolean }> {
+    return client.post(`${ENDPOINT}/settings/own-leads/import`, {})
+  },
+
   getWhatsAppConfig(): Promise<AdminWhatsAppConfig> {
     return client.get(`${ENDPOINT}/settings/whatsapp`)
   },

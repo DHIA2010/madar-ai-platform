@@ -149,7 +149,7 @@ import { SuppliersService } from "../../procurement/suppliers-service"
 import { StockCountsService } from "../../inventory/stock-counts-service"
 import { notify, NotificationsService } from "../../notifications/service"
 import { BillingOverviewService } from "../../billing/overview-service"
-import { SalesLeadService } from "../../sales-leads/service"
+import { BUSINESS_TYPE_LABEL, SalesLeadService } from "../../sales-leads/service"
 import {
   activatePendingInvoices,
   type CustomerAccountActivator,
@@ -1451,20 +1451,72 @@ export function createIdentityApiServer(
     phone: string | null
     notes: string | null
     attribution: LeadAttribution | null
+    // When the lead really came (an older one being brought over); now when not said.
+    leadAt?: Date | null
   }) => {
     try {
       const account = (await container.platformSettings.get()).ownLeadsAccountEmail
-      if (!account || !ownLeadsTarget) return
+      if (!account || !ownLeadsTarget) return null
       // The ad that first brought them, when the site knew one.
       const first = lead.attribution?.first ?? null
       const last = lead.attribution?.last ?? null
       const touch = first?.source || first?.clickId ? first : (last ?? first)
-      await ownLeadsTarget.receiveOwnLead(account, { ...lead, attribution: touch })
+      return await ownLeadsTarget.receiveOwnLead(account, { ...lead, attribution: touch })
     } catch (error) {
       console.error("business.own_lead_failed", {
         message: error instanceof Error ? error.message : String(error),
       })
+      return null
     }
+  }
+  // The leads Madar Admin's CRM already holds from the site's forms and sign-ups, brought into
+  // the account Madar sells from (asked for from Madar Admin). A lead already there by its
+  // mobile or email is not added twice.
+  const importOwnLeads = async () => {
+    const database = container.infrastructure.database
+    const account = (await container.platformSettings.get()).ownLeadsAccountEmail
+    if (!database || !account || !ownLeadsTarget) return { found: 0, added: 0, ready: false }
+    const rows = await database.query<{
+      company_name: string | null
+      contact_name: string | null
+      phone: string | null
+      email: string | null
+      source: string
+      tags: unknown
+      attribution: unknown
+      created_at: string | Date
+    }>(
+      `SELECT company_name, contact_name, phone, email, source, tags, attribution, created_at
+       FROM crm_leads WHERE source IN ('website', 'signup')
+       ORDER BY created_at LIMIT 5000`
+    )
+    const parsed = <T>(value: unknown, fallback: T): T => {
+      if (value === null || value === undefined) return fallback
+      if (typeof value !== "string") return value as T
+      try {
+        return JSON.parse(value) as T
+      } catch {
+        return fallback
+      }
+    }
+    let added = 0
+    for (const row of rows.rows) {
+      const tags = parsed<string[]>(row.tags, [])
+      const business = tags.includes(BUSINESS_TYPE_LABEL.b2b)
+      const saved = await sendOwnLead({
+        fullName: row.contact_name,
+        company: row.company_name,
+        email: row.email,
+        phone: row.phone,
+        notes: `${business ? "مدار للأعمال" : "مدار ون"}: ${
+          row.source === "signup" ? "سجّل حسابًا جديدًا" : "طلب تواصل من الموقع"
+        }${tags.length > 0 ? ` (${tags.join(" · ").slice(0, 300)})` : ""}`,
+        attribution: parsed<LeadAttribution | null>(row.attribution, null),
+        leadAt: new Date(row.created_at),
+      })
+      if (saved?.created) added += 1
+    }
+    return { found: rows.rows.length, added, ready: true }
   }
   const billingOverviewService = container.infrastructure.database
     ? new BillingOverviewService(container.infrastructure.database)
@@ -2378,17 +2430,18 @@ export function createIdentityApiServer(
           })
           // Invoices it paid before it had an account switch their apps on now.
           if (leadId) await activatePendingInvoices(container.infrastructure.database, leadId)
-          // A new Madar Business account is a lead of the account Madar sells it from.
-          if (command.product === "business") {
-            void sendOwnLead({
-              fullName: command.fullName,
-              company: command.organizationName ?? null,
-              email: command.email,
-              phone: command.phone ?? null,
-              notes: "سجّل حسابًا جديدًا في مدار للأعمال (تجربة مجانية)",
-              attribution: command.attribution ?? null,
-            })
-          }
+          // A new account, of either product, is a lead of the account Madar sells from.
+          void sendOwnLead({
+            fullName: command.fullName,
+            company: command.organizationName ?? null,
+            email: command.email,
+            phone: command.phone ?? null,
+            notes:
+              command.product === "business"
+                ? "مدار للأعمال: سجّل حسابًا جديدًا (تجربة مجانية)"
+                : "مدار ون: سجّل حسابًا جديدًا (تجربة مجانية)",
+            attribution: command.attribution ?? null,
+          })
         }
         return send(201, registered)
       }
@@ -2917,14 +2970,19 @@ export function createIdentityApiServer(
               },
               { ipAddress: context.ipAddress, userAgent: context.userAgent }
             )
-        // Madar Business's own form also lands in the Madar Business account Madar sells from.
-        if (!body.website && body.businessType === "b2b") {
+        // Madar's own forms, of either product, also land in the account Madar sells from.
+        if (!body.website) {
           void sendOwnLead({
             fullName: body.contactName ?? null,
             company: body.companyName,
             email: body.email,
             phone: body.phone,
-            notes: "طلب تواصل من نموذج مدار للأعمال",
+            notes:
+              body.businessType === "b2b"
+                ? "مدار للأعمال: طلب تواصل من النموذج"
+                : `مدار ون: طلب تواصل من الموقع${
+                    body.businessType ? ` (${BUSINESS_TYPE_LABEL[body.businessType]})` : ""
+                  }`,
             attribution: body.attribution ?? null,
           })
         }
@@ -4001,6 +4059,7 @@ export function createIdentityApiServer(
           : null,
         prospects: crmProspectFinder,
         places: crmPlacesDirectory,
+        importOwnLeads,
         salesDocuments: salesDocumentsService,
         whatsapp: whatsAppPlatformService,
         whatsappTemplates: whatsAppTemplatesService,

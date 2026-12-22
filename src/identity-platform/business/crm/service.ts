@@ -189,9 +189,20 @@ export class BusinessCrmService {
 
   // The page's whole picture: which system, how the last read went, and what each of that
   // system's stage names means in Madar's flow right now.
+  // The companies whose outside records were already checked since this server started.
+  private readonly tidied = new Set<string>()
+
   async status(organizationId: string) {
     const row = await this.row(organizationId)
     const provider: CrmProvider = row?.provider ?? "madar"
+    // A company that went back to Madar's CRM before outside records were put aside on the
+    // way: done once, the first time its CRM is looked at.
+    if (provider === "madar" && !this.tidied.has(organizationId)) {
+      this.tidied.add(organizationId)
+      await this.showOnly(organizationId, "madar").catch((error: unknown) =>
+        console.error("business.crm_tidy_failed", error)
+      )
+    }
     const external = provider === "madar" ? null : provider
     const available: ExternalCrm[] = []
     for (const candidate of CRM_PROVIDERS) {
@@ -345,7 +356,8 @@ export class BusinessCrmService {
   // sets the first one's records aside -- moved to an id no page reads, not deleted -- and brings
   // back the new one's own from an earlier connection, as they were. (Back on Madar's own CRM,
   // what the last CRM gave stays and is Madar's to edit.)
-  private async showOnly(organizationId: string, provider: ExternalCrm) {
+  // `provider` "madar": every outside CRM's records are put aside.
+  private async showOnly(organizationId: string, provider: CrmProvider) {
     const tables = [
       "biz_leads",
       "biz_deals",
@@ -407,7 +419,9 @@ export class BusinessCrmService {
     return moved
   }
 
-  // Back to Madar's own CRM. What was read stays, and is Madar's to edit from now on.
+  // Back to Madar's own CRM. What was read from the outside CRM is put aside with it (not
+  // deleted: connecting that CRM again brings it back), so the company sees only what is its
+  // own in Madar.
   async useMadar(organizationId: string) {
     const row = await this.row(organizationId)
     if (row && row.provider !== "madar" && row.sealed_refresh_token && row.accounts_server) {
@@ -429,6 +443,8 @@ export class BusinessCrmService {
       problem: null,
       detail: null,
     })
+    await this.showOnly(organizationId, "madar")
+    this.tidied.add(organizationId)
     return this.status(organizationId)
   }
 

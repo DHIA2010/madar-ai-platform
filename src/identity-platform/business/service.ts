@@ -2533,6 +2533,8 @@ export class BusinessService {
         referrer: string | null
         landingPage: string | null
       } | null
+      // When the lead really came (an older one brought over); now when not said.
+      leadAt?: Date | null
     }
   ) {
     const email = ownerEmail.trim().toLowerCase()
@@ -2569,7 +2571,7 @@ export class BusinessService {
       landingPage: from?.landingPage ?? null,
       referrer: from?.referrer ?? null,
       notes: lead.notes?.slice(0, 2000) || null,
-      leadAt: null,
+      leadAt: lead.leadAt ?? null,
       // Madar's own site saw the visit: nothing known means a direct visit.
       hasTracking: from !== null,
     })

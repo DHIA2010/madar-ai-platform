@@ -181,6 +181,8 @@ export const businessService = {
   ) => client.post<typeof input, InboxThread>(path("inbox", id, "attach"), input),
   inboxMedia: (id: string, messageId: string) =>
     client.get<InboxMediaFile>(path("inbox", id, "media", messageId)),
+  addInboxLead: (id: string) =>
+    client.post<Record<string, never>, InboxThread>(path("inbox", id, "lead"), {}),
   setInboxAi: (id: string, on: boolean) =>
     client.post<{ on: boolean }, InboxThread>(path("inbox", id, "ai"), { on }),
   inboxSocial: () => client.get<InboxSocial>(path("inbox", "social")),

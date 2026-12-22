@@ -147,7 +147,7 @@ const save = (enabled: boolean) =>
   )
 
 describe("BusinessInboxService", () => {
-  it("keeps every conversation, and makes the person a potential customer", async () => {
+  it("keeps every conversation, and makes the person a potential customer only when asked", async () => {
     // The AI is off until the company turns it on.
     await receive("السلام عليكم، كم سعر الكشف؟")
     expect(sent).toEqual([])
@@ -163,12 +163,22 @@ describe("BusinessInboxService", () => {
       status: "open",
     })
     expect(listed.items[0].replyUntil).not.toBeNull()
-    // A potential customer, from WhatsApp.
+    // Writing in does not make someone a potential customer.
+    expect(listed.items[0].leadId).toBeNull()
+    expect((await database.query(`select id from biz_leads`)).rows).toHaveLength(0)
+    // The team adds them from the conversation; a second press adds nothing more.
+    const added = await inbox.addLead(org, listed.items[0].id)
+    expect(added.leadId).not.toBeNull()
+    expect((await inbox.addLead(org, listed.items[0].id)).leadId).toBe(added.leadId)
     const lead = await database.query<{ full_name: string; origin: string; phone: string }>(
       `select full_name, origin, phone from biz_leads where id = $1`,
-      [listed.items[0].leadId]
+      [added.leadId]
     )
     expect(lead.rows[0]).toMatchObject({ full_name: "سارة الحربي", origin: "whatsapp" })
+    // Not another company's conversation to add.
+    await expect(inbox.addLead(shop, listed.items[0].id)).rejects.toMatchObject({
+      code: "BUSINESS_NOT_FOUND",
+    })
 
     // Meta sending the same message again adds nothing, and a second message joins the first.
     await receive("السلام عليكم، كم سعر الكشف؟", "966551230001", "8800", "wamid.same")

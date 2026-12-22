@@ -931,4 +931,49 @@ describe("CRM", () => {
       ["sales@madar.test", STAFF_EMAIL].sort()
     )
   })
+
+  it("brings the leads it already holds into the Madar Business account Madar sells from", async () => {
+    const staff = await signIn(STAFF_EMAIL, "Madar HQ")
+    const sales = await signIn("sales@own.test", "Madar Sales", {
+      advertisingEnabled: true,
+      edition: "business",
+    })
+    const leads = async () =>
+      (
+        (await (
+          await fetch(`${baseUrl}/v1/business/leads`, { headers: headers(sales.token) })
+        ).json()) as { items: Array<{ company: string | null; notes?: string | null }> }
+      ).items
+    // Two requests came before any account was named: they are in the CRM only.
+    await submitWebsiteLead({
+      companyName: "مطعم قديم",
+      phone: "0552220001",
+      businessType: "restaurant",
+    })
+    await submitWebsiteLead({ companyName: "شركة قديمة", phone: "0552220002", businessType: "b2b" })
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(await leads()).toHaveLength(0)
+    type Imported = { found: number; added: number; ready: boolean }
+    // Without an account named, nothing is brought.
+    expect((await post<Imported>(staff.token, "/settings/own-leads/import")).body.ready).toBe(false)
+
+    await container.platformSettings.update({ ownLeadsAccountEmail: "sales@own.test" }, "test")
+    const first = await post<Imported>(staff.token, "/settings/own-leads/import")
+    expect(first.body.ready).toBe(true)
+    expect(first.body.added).toBeGreaterThanOrEqual(2)
+    const brought = (await leads()).map((lead) => lead.company)
+    expect(brought).toEqual(expect.arrayContaining(["مطعم قديم", "شركة قديمة"]))
+    // Pressed again, nothing is added twice.
+    expect((await post<Imported>(staff.token, "/settings/own-leads/import")).body.added).toBe(0)
+    // Only Madar Admin staff may ask for it.
+    expect(
+      (
+        await fetch(`${baseUrl}/v1/platform-admin/settings/own-leads/import`, {
+          method: "POST",
+          headers: headers(sales.token),
+          body: "{}",
+        })
+      ).status
+    ).toBe(403)
+  })
 })

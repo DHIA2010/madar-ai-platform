@@ -1852,16 +1852,17 @@ describe("Madar Business", () => {
     )
     expect(kept.body.platform).toBe("snapchat_ads")
 
-    // Back to Madar's own CRM: the sign-in is dropped, what was read stays.
+    // Back to Madar's own CRM: the sign-in is dropped, and what Zoho gave is put aside with it.
     const madar = await crm.useMadar(actor.organizationId)
     expect(madar).toMatchObject({ provider: "madar", connected: false })
     expect(
       asked.some((entry) => entry.path.startsWith("accounts.zoho.sa/oauth/v2/token/revoke"))
     ).toBe(true)
     expect((await crm.sync(actor.organizationId)).leads).toMatchObject({ created: 0, updated: 0 })
+    // Only the company's own lead (from its website) is left to see; Zoho's two are kept aside.
     expect(
       (await call<{ items: unknown[] }>("GET", "/v1/business/leads", token)).body.items
-    ).toHaveLength(3)
+    ).toHaveLength(1)
   })
 
   it("lets Madar's own CRM move a deal through the flow's steps", async () => {
@@ -2236,12 +2237,12 @@ describe("Madar Business", () => {
       platform: "snapchat_ads",
       utmCampaign: "Madar Business - Leads",
     })
-    // Madar One's own form stays out of it.
+    // Madar One's own form lands there too, said to be Madar One's.
     await form("محل تجزئة", "0551110003", "retail")
-    await new Promise((resolve) => setTimeout(resolve, 150))
-    expect(await leads()).toHaveLength(1)
+    const withShop = await until(2)
+    expect(withShop.some((lead) => lead.company === "محل تجزئة")).toBe(true)
 
-    // A new Madar Business sign-up lands there too. A Madar One sign-up does not.
+    // A new sign-up of either product lands there as well.
     const register = (email: string, product?: string) =>
       call("POST", "/v1/auth/register", undefined, {
         email,
@@ -2252,8 +2253,8 @@ describe("Madar Business", () => {
       })
     expect((await register("new@company.test", "business")).status).toBe(201)
     expect((await register("new@shop.test")).status).toBe(201)
-    const all = await until(2)
-    expect(all).toHaveLength(2)
+    const all = await until(4)
+    expect(all).toHaveLength(4)
     expect(
       all.some((lead) => lead.fullName === "سارة الحربي" && lead.company === "شركة جديدة")
     ).toBe(true)
@@ -2262,7 +2263,7 @@ describe("Madar Business", () => {
     await container.platformSettings.update({ ownLeadsAccountEmail: "owner@oneshop.test" }, "test")
     await form("شركة أخرى", "0551110004", "b2b")
     await new Promise((resolve) => setTimeout(resolve, 150))
-    expect(await leads()).toHaveLength(2)
+    expect(await leads()).toHaveLength(4)
     expect((await call("GET", "/v1/business/leads", shop.token)).status).toBe(403)
   })
 
@@ -2564,8 +2565,11 @@ describe("Madar Business", () => {
     )
     expect(Number(copies.rows[0].count)).toBe(2)
 
-    // On Madar's own CRM, what the last CRM gave stays.
+    // On Madar's own CRM every outside CRM's records are put aside: only its own are left.
     await crm.useMadar(org)
+    expect(await seen()).toEqual({ leads: ["من النموذج"], deals: [], customers: [] })
+    // Not deleted: connecting Zoho again brings them back.
+    await connect("zoho")
     expect((await seen()).leads).toEqual(["من النموذج", "من زوهو"].sort())
   })
 

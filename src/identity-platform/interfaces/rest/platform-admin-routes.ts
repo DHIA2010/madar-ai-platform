@@ -140,6 +140,8 @@ export async function handlePlatformAdminRoute(input: {
   prospects?: CrmProspectFinder | null
   // The free directory of Saudi businesses; absent where there is no database.
   places?: CrmPlacesDirectory | null
+  // Brings the leads the CRM already holds into the account Madar sells from.
+  importOwnLeads?: (() => Promise<{ found: number; added: number; ready: boolean }>) | null
   salesDocuments: SalesDocumentsService | null
   whatsapp: WhatsAppPlatformService | null
   whatsappTemplates: WhatsAppTemplatesService | null
@@ -453,6 +455,11 @@ export async function handlePlatformAdminRoute(input: {
 
   // WhatsApp Business Platform setup -- see whatsapp/platform-config.ts. Holds secrets, so even
   // reading it needs settings:manage.
+  if (method === "POST" && path === "/settings/own-leads/import") {
+    requirePlatformPermission(actor, "settings:manage")
+    if (!input.importOwnLeads) return send(503, { code: "UNAVAILABLE", message: "Unavailable." })
+    return send(200, await input.importOwnLeads())
+  }
   if (path.startsWith("/settings/whatsapp")) {
     requirePlatformPermission(actor, "settings:manage")
     if (!whatsapp) return send(503, { code: "WHATSAPP_UNAVAILABLE", message: "Unavailable." })

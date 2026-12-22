@@ -229,9 +229,12 @@ describe("BusinessSocialService", () => {
         message: { text: "أهلًا، الكشف 150 ريالًا." },
       },
     })
+    // Not a potential customer until the team says so.
+    expect(listed.items[0].leadId).toBeNull()
+    const added = await inbox.addLead(org, listed.items[0].id)
     const lead = await database.query<{ full_name: string; origin: string; external_id: string }>(
       `select full_name, origin, external_id from biz_leads where id = $1`,
-      [listed.items[0].leadId]
+      [added.leadId]
     )
     expect(lead.rows[0]).toMatchObject({
       full_name: "سارة الحربي",

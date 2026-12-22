@@ -689,6 +689,27 @@ export class BusinessInboxService {
     return this.thread(organizationId, id)
   }
 
+  // The team says this person is a potential customer: saved as one (the one already known by
+  // that mobile, when there is one) and tied to the conversation.
+  async addLead(organizationId: string, id: string) {
+    const row = await this.conversation(organizationId, id)
+    if (!row.lead_id) {
+      const channel = channelOf(row)
+      const leadId = await this.deps.captureLead(organizationId, {
+        name: row.contact_name ? String(row.contact_name) : null,
+        phone: channel === "whatsapp" ? String(row.contact_key) : null,
+        channel,
+        key: String(row.contact_key),
+      })
+      if (!leadId) throw refuse("BUSINESS_INBOX_LEAD_FAILED", "The lead could not be saved.")
+      await this.db.query(
+        `update biz_conversations set lead_id = $3 where organization_id = $1 and id = $2`,
+        [organizationId, id, leadId]
+      )
+    }
+    return this.thread(organizationId, id)
+  }
+
   // Lets the AI answer this conversation again, or stops it.
   async setAi(organizationId: string, id: string, on: boolean) {
     await this.conversation(organizationId, id)
@@ -919,14 +940,9 @@ export class BusinessInboxService {
     )
     if (!row) {
       const id = randomUUID()
-      const leadId = await this.deps
-        .captureLead(organizationId, {
-          name: message.name,
-          phone: channel === "whatsapp" ? message.phone : null,
-          channel,
-          key: message.phone,
-        })
-        .catch(() => null)
+      // Someone writing is a conversation, not yet a potential customer: the team adds them
+      // from the conversation when they are one (addLead).
+      const leadId: string | null = null
       await this.db.query(
         `insert into biz_conversations (id, organization_id, channel, contact_key, contact_name,
            lead_id, last_text, last_message_at, last_inbound_at, unread, created_at)

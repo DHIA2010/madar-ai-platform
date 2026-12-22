@@ -658,6 +658,17 @@ function Thread({
               >
                 صفحة العميل المحتمل
               </Link>
+            ) : canManage ? (
+              <button
+                type="button"
+                disabled={busy}
+                className="font-semibold text-primary hover:underline disabled:opacity-60"
+                onClick={() =>
+                  void act(() => businessService.addInboxLead(id), "أُضيف إلى العملاء المحتملين")
+                }
+              >
+                + إضافة كعميل محتمل
+              </button>
             ) : null}
           </p>
         </div>
