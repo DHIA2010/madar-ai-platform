@@ -2,6 +2,7 @@ import { type CrmProvider, type DealStep, FlowReader, PLAIN_FLOW, type StageMap 
 import type { CrmAccountRow, CrmActivityRow, CrmContactRow, CrmQuoteRow } from "./crm/connector"
 import type { BusinessCrmService } from "./crm/service"
 import { BusinessCustomersService } from "./customers"
+import type { BusinessInboxService } from "./inbox"
 import { BusinessReportsService } from "./reports"
 import { randomBytes, randomUUID } from "node:crypto"
 
@@ -447,6 +448,9 @@ export class BusinessService {
   crm: BusinessCrmService | null = null
   // The reader of Meta's instant-form leads, when the server has Meta set up.
   metaLeads: BusinessMetaLeadsService | null = null
+  // The conversations inbox and its AI (business/inbox.ts); set once the server has the
+  // company's WhatsApp connection to give it.
+  inbox: BusinessInboxService | null = null
 
   // Saves what that reader found: one lead per Meta lead, with its campaign, ad set and ad.
   importMetaLeads(organizationId: string, rows: BusinessLeadRow[]) {
@@ -2438,7 +2442,7 @@ export class BusinessService {
 
   // One lead that reached the organization from outside (its form, or Madar itself): merged
   // into the person already known by that email or mobile, or added.
-  private async saveCaptured(organizationId: string, input: LeadInput) {
+  private async saveCaptured(organizationId: string, input: LeadInput, origin = "form") {
     if (!input.fullName && !input.company && !input.email && !input.phone) {
       throw notValid("The lead has no name, company, email or phone.")
     }
@@ -2456,7 +2460,37 @@ export class BusinessService {
       await this.mergeLead(organizationId, known.rows[0].id, input, true)
       return { id: known.rows[0].id, created: false }
     }
-    return { id: await this.insertLead(organizationId, "form", input), created: true }
+    return { id: await this.insertLead(organizationId, origin, input), created: true }
+  }
+
+  // Someone who wrote to the company on WhatsApp: a potential customer from then on (the
+  // one already known by that mobile, when there is one). Answers the lead's id.
+  async captureChat(organizationId: string, person: { name: string | null; phone: string }) {
+    const saved = await this.saveCaptured(
+      organizationId,
+      {
+        externalId: null,
+        fullName: person.name,
+        company: null,
+        email: null,
+        phone: person.phone,
+        status: null,
+        owner: null,
+        utmSource: "whatsapp",
+        utmMedium: "chat",
+        utmCampaign: null,
+        utmContent: null,
+        utmTerm: null,
+        clickId: null,
+        clickIdType: null,
+        landingPage: null,
+        referrer: null,
+        notes: "بدأ محادثة على واتساب",
+        leadAt: null,
+      },
+      "whatsapp"
+    )
+    return saved.id
   }
 
   // Madar's own leads (its Madar Business contact form, a new Madar Business sign-up), handed

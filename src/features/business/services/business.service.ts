@@ -28,6 +28,10 @@ import type {
   Granularity,
   ImportKind,
   ImportResult,
+  InboxConversation,
+  InboxFilter,
+  InboxSettings,
+  InboxThread,
   InvoiceStatus,
   LeadPlatform,
   LeadStatus,
@@ -157,6 +161,20 @@ export const businessService = {
     id: string,
     input: { kind: ActivityKind; subject: string; body?: string | null; at?: string | null }
   ) => client.post<typeof input, BusinessLeadDetail>(path("leads", id, "activities"), input),
+  // The conversations inbox, and the AI that answers in it.
+  inbox: (filter: InboxFilter) =>
+    client.get<{
+      counts: { all: number; waiting: number; unread: number }
+      items: InboxConversation[]
+    }>(withQuery(path("inbox"), { filter })),
+  inboxThread: (id: string) => client.get<InboxThread>(path("inbox", id)),
+  replyInbox: (id: string, text: string) =>
+    client.post<{ text: string }, InboxThread>(path("inbox", id, "reply"), { text }),
+  setInboxAi: (id: string, on: boolean) =>
+    client.post<{ on: boolean }, InboxThread>(path("inbox", id, "ai"), { on }),
+  inboxSettings: () => client.get<InboxSettings>(path("inbox", "settings")),
+  saveInboxSettings: (input: { enabled: boolean; businessInfo: string; instructions: string }) =>
+    client.put<typeof input, InboxSettings>(path("inbox", "settings"), input),
   // The ready reports, and one of them for a period.
   reports: () => client.get<{ items: BusinessReportMeta[] }>(path("reports")),
   report: (key: string, query: BusinessRange) =>

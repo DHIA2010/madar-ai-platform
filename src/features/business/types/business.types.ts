@@ -238,6 +238,46 @@ export interface LeadUpcoming {
   own: boolean
 }
 
+// The conversations inbox: who wrote to the company's WhatsApp number, and the exchange.
+export type InboxFilter = "all" | "waiting" | "unread"
+export interface InboxConversation {
+  id: string
+  channel: string
+  phone: string
+  name: string | null
+  leadId: string | null
+  // open: the AI may answer. handoff: waiting for a person. closed: done.
+  status: string
+  aiEnabled: boolean
+  unread: number
+  lastText: string | null
+  lastMessageAt: string
+  // Until when the company can still answer freely (null: WhatsApp's 24 hours have passed).
+  replyUntil: string | null
+}
+export interface InboxMessage {
+  id: string
+  direction: "in" | "out"
+  sender: "customer" | "ai" | "agent"
+  senderName: string | null
+  body: string
+  status: string
+  error: string | null
+  at: string
+}
+export interface InboxThread extends InboxConversation {
+  messages: InboxMessage[]
+}
+export interface InboxSettings {
+  enabled: boolean
+  businessInfo: string
+  instructions: string
+  // The company's WhatsApp number is connected.
+  connected: boolean
+  // The server can reach the AI.
+  aiAvailable: boolean
+}
+
 // The ready reports: what each one is, and one of them for a period.
 export interface BusinessReportMeta {
   key: string

@@ -19,6 +19,7 @@ export const ROUTES = {
   businessReports: "/business/reports",
   businessReport: (key: string) => `/business/reports/${key}`,
   businessWhatsApp: "/business/whatsapp",
+  businessInbox: "/business/inbox",
   businessTeam: "/business/team",
   businessInvoices: "/business/invoices",
   businessSubscriptions: "/business/subscriptions",

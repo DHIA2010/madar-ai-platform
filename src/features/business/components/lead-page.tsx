@@ -65,6 +65,7 @@ const ORIGIN_LABEL: Record<string, string> = {
   sample: "بيانات تجريبية",
   zoho: "Zoho CRM",
   hubspot: "HubSpot",
+  whatsapp: "محادثة واتساب",
 }
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {

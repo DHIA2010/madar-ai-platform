@@ -1,0 +1,249 @@
+// @vitest-environment node
+
+// Madar Business's conversations inbox (business/inbox.ts): a WhatsApp message lands in a
+// conversation and makes a potential customer, the AI answers when the company turned it on,
+// hands over when it should, and a person on the team takes over (the AI and Meta stubbed).
+import { newDb } from "pg-mem"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+
+import { BusinessInboxService, type ReplyRequest, type WrittenReply } from "../business/inbox"
+import { BusinessService } from "../business/service"
+import { PostgresDatabase } from "../infrastructure/postgres/database"
+import { runIdentityMigrations } from "../infrastructure/postgres/migration-runner"
+
+const org = "20000000-0000-0000-0000-000000000001"
+const shop = "20000000-0000-0000-0000-000000000002"
+const user = "10000000-0000-0000-0000-000000000001"
+let database: PostgresDatabase
+let inbox: BusinessInboxService
+let now = new Date("2026-12-22T10:00:00Z")
+let sent: Array<{ to: string; body: string }>
+let asked: ReplyRequest[]
+let next: WrittenReply | Error
+
+beforeEach(async () => {
+  const mem = newDb({ autoCreateForeignKeyIndices: true })
+  database = new PostgresDatabase(new (mem.adapters.createPg().Pool)())
+  await runIdentityMigrations(database, process.cwd())
+  await database.query(
+    `insert into users (id, email, password_hash, full_name, email_verified_at)
+     values ($1, 'o@clinic.test', 'h', 'ريم العتيبي', now())`,
+    [user]
+  )
+  for (const [id, name, settings] of [
+    [org, "عيادة النخبة", { advertisingEnabled: true, edition: "business" }],
+    [shop, "محل", { posEnabled: true }],
+  ] as const) {
+    await database.query(
+      `insert into organizations (id, name, owner_user_id, status, settings)
+       values ($1, $2, $3, 'active', $4::jsonb)`,
+      [id, name, user, JSON.stringify(settings)]
+    )
+  }
+  for (const [organizationId, phoneNumberId] of [
+    [org, "8800"],
+    [shop, "9900"],
+  ]) {
+    await database.query(
+      `insert into whatsapp_merchant_connections (organization_id, send_mode, status,
+         phone_number_id, waba_id)
+       values ($1, 'business', 'connected', $2, '7700')`,
+      [organizationId, phoneNumberId]
+    )
+  }
+  now = new Date("2026-12-22T10:00:00Z")
+  sent = []
+  asked = []
+  next = { reply: "أهلًا بك، نعمل من 9 صباحًا إلى 9 مساءً.", handoff: false }
+  const business = new BusinessService(database, null, null)
+  let wamid = 0
+  inbox = new BusinessInboxService(database, {
+    sendingContext: async () => ({ auth: { token: "t", version: "v26.0" }, phoneNumberId: "8800" }),
+    isBusiness: (organizationId) => business.isBusinessEdition(organizationId),
+    captureLead: (organizationId, person) => business.captureChat(organizationId, person),
+    writer: {
+      write: async (request) => {
+        asked.push(request)
+        if (next instanceof Error) throw next
+        return next
+      },
+    },
+    send: async (_auth, _phoneNumberId, to, body) => {
+      sent.push({ to, body })
+      wamid += 1
+      return `wamid.out.${wamid}`
+    },
+    now: () => now,
+  })
+})
+
+afterEach(async () => {
+  await database.end()
+})
+
+let incoming = 0
+const message = (
+  text: string | null,
+  from = "966551230001",
+  phoneNumberId = "8800",
+  id?: string
+) => {
+  incoming += 1
+  return {
+    entry: [
+      {
+        changes: [
+          {
+            value: {
+              metadata: { phone_number_id: phoneNumberId },
+              contacts: [{ wa_id: from, profile: { name: "سارة الحربي" } }],
+              messages: [
+                text === null
+                  ? { id: id ?? `wamid.in.${incoming}`, from, type: "image" }
+                  : { id: id ?? `wamid.in.${incoming}`, from, type: "text", text: { body: text } },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  }
+}
+const receive = async (...args: Parameters<typeof message>) => {
+  await inbox.handleWebhook(message(...args))
+  await inbox.idle()
+}
+const save = (enabled: boolean) =>
+  inbox.saveSettings(
+    org,
+    {
+      enabled,
+      businessInfo: "عيادة أسنان في الرياض. الدوام من 9 صباحًا إلى 9 مساءً. الكشف 150 ريالًا.",
+      instructions: "رحّب بالعميل باسمه.",
+    },
+    user
+  )
+
+describe("BusinessInboxService", () => {
+  it("keeps every conversation, and makes the person a potential customer", async () => {
+    // The AI is off until the company turns it on.
+    await receive("السلام عليكم، كم سعر الكشف؟")
+    expect(sent).toEqual([])
+    expect(asked).toEqual([])
+
+    const listed = await inbox.list(org)
+    expect(listed.counts).toEqual({ all: 1, waiting: 0, unread: 1 })
+    expect(listed.items[0]).toMatchObject({
+      phone: "966551230001",
+      name: "سارة الحربي",
+      unread: 1,
+      lastText: "السلام عليكم، كم سعر الكشف؟",
+      status: "open",
+    })
+    expect(listed.items[0].replyUntil).not.toBeNull()
+    // A potential customer, from WhatsApp.
+    const lead = await database.query<{ full_name: string; origin: string; phone: string }>(
+      `select full_name, origin, phone from biz_leads where id = $1`,
+      [listed.items[0].leadId]
+    )
+    expect(lead.rows[0]).toMatchObject({ full_name: "سارة الحربي", origin: "whatsapp" })
+
+    // Meta sending the same message again adds nothing, and a second message joins the first.
+    await receive("السلام عليكم، كم سعر الكشف؟", "966551230001", "8800", "wamid.same")
+    await receive("السلام عليكم، كم سعر الكشف؟", "966551230001", "8800", "wamid.same")
+    const thread = await inbox.thread(org, listed.items[0].id)
+    expect(thread.messages.map((entry) => entry.direction)).toEqual(["in", "in"])
+    expect((await inbox.list(org)).counts.unread).toBe(0)
+    expect((await database.query(`select id from biz_leads`)).rows).toHaveLength(1)
+
+    // A Madar One shop's number is not part of this.
+    await receive("مرحبا", "966551230009", "9900")
+    expect((await inbox.list(shop)).items).toEqual([])
+  })
+
+  it("answers with the AI from what the company wrote, and hands over when it should", async () => {
+    await expect(
+      inbox.saveSettings(org, { enabled: true, businessInfo: "", instructions: "" }, user)
+    ).rejects.toMatchObject({ code: "BUSINESS_AGENT_NEEDS_INFO" })
+    expect(await save(true)).toMatchObject({ enabled: true, connected: true, aiAvailable: true })
+
+    await receive("كم سعر الكشف؟")
+    expect(sent).toEqual([{ to: "966551230001", body: "أهلًا بك، نعمل من 9 صباحًا إلى 9 مساءً." }])
+    // The AI was given the company's own words and the conversation.
+    expect(asked[0]).toMatchObject({
+      companyName: "عيادة النخبة",
+      customerName: "سارة الحربي",
+      instructions: "رحّب بالعميل باسمه.",
+      history: [{ from: "customer", text: "كم سعر الكشف؟" }],
+    })
+    expect(asked[0].businessInfo).toContain("150 ريالًا")
+    const [chat] = (await inbox.list(org)).items
+    let thread = await inbox.thread(org, chat.id)
+    expect(thread.messages.map((entry) => [entry.sender, entry.direction])).toEqual([
+      ["customer", "in"],
+      ["ai", "out"],
+    ])
+
+    // A question it must not answer: it says so and steps back.
+    next = { reply: "سأحوّل سؤالك للطبيب ليرد عليك قريبًا.", handoff: true }
+    await receive("عندي ألم في ضرسي، وش آخذ دواء؟")
+    thread = await inbox.thread(org, chat.id)
+    expect(thread).toMatchObject({ status: "handoff", aiEnabled: false })
+    expect(sent).toHaveLength(2)
+    expect((await inbox.list(org, "waiting")).items).toHaveLength(1)
+    // From here the AI stays quiet.
+    await receive("؟؟")
+    expect(sent).toHaveLength(2)
+    expect(asked).toHaveLength(2)
+
+    // A person takes over, by name. Meta's word on the message is kept.
+    thread = await inbox.reply(org, chat.id, "تفضّلي بزيارتنا غدًا الساعة 5.", user)
+    expect(thread.messages.at(-1)).toMatchObject({
+      sender: "agent",
+      senderName: "ريم العتيبي",
+      body: "تفضّلي بزيارتنا غدًا الساعة 5.",
+    })
+    expect(thread).toMatchObject({ status: "open", aiEnabled: false })
+    await inbox.handleWebhook({
+      entry: [{ changes: [{ value: { statuses: [{ id: "wamid.out.3", status: "read" }] } }] }],
+    })
+    expect((await inbox.thread(org, chat.id)).messages.at(-1)?.status).toBe("read")
+
+    // Given back to the AI, it answers again.
+    await inbox.setAi(org, chat.id, true)
+    next = { reply: "بكل سرور.", handoff: false }
+    await receive("شكرًا")
+    expect(sent.at(-1)).toEqual({ to: "966551230001", body: "بكل سرور." })
+  })
+
+  it("leaves a picture to a person, survives the AI failing, and respects the 24 hours", async () => {
+    await save(true)
+    // A picture: nobody guesses what it shows.
+    await receive(null)
+    let [chat] = (await inbox.list(org)).items
+    expect(chat).toMatchObject({ status: "handoff", lastText: "[image]" })
+    expect(sent).toEqual([])
+
+    // The AI being down loses nothing: the message is there for a person.
+    await inbox.setAi(org, chat.id, true)
+    next = new Error("overloaded")
+    await receive("هل عندكم تقويم أسنان؟")
+    ;[chat] = (await inbox.list(org)).items
+    expect(chat.lastText).toBe("هل عندكم تقويم أسنان؟")
+    expect(sent).toEqual([])
+
+    // A day later the window is closed: WhatsApp would refuse, so Madar does first.
+    now = new Date("2026-12-23T10:30:00Z")
+    expect((await inbox.thread(org, chat.id)).replyUntil).toBeNull()
+    await expect(inbox.reply(org, chat.id, "نعم متوفر.", user)).rejects.toMatchObject({
+      code: "WHATSAPP_WINDOW_CLOSED",
+    })
+    // The person writes again: open for another day.
+    await receive("؟")
+    expect((await inbox.reply(org, chat.id, "نعم متوفر.", user)).messages.at(-1)?.body).toBe(
+      "نعم متوفر."
+    )
+    // Another company cannot read or answer it.
+    await expect(inbox.thread(shop, chat.id)).rejects.toMatchObject({ code: "BUSINESS_NOT_FOUND" })
+  })
+})

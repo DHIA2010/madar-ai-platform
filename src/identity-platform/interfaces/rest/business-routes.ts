@@ -31,6 +31,7 @@ import {
   businessTeamMemberSchema,
   businessTimelineSchema,
 } from "../../business/schemas"
+import { inboxAiSchema, inboxReplySchema, inboxSettingsSchema } from "../../business/inbox"
 import type { BusinessSearchService } from "../../business/search"
 import type { BusinessService } from "../../business/service"
 import type { BusinessSubscriptionsService } from "../../business/subscriptions"
@@ -294,6 +295,43 @@ export async function handleBusinessRoute(input: {
   if (method === "GET" && path === "/team/member") {
     return send(200, await service.teamMember(org, businessTeamMemberSchema.parse(query(url))))
   }
+  // The conversations inbox: the company's WhatsApp chats, and the AI that answers in them.
+  if (path === "/inbox" || path.startsWith("/inbox/")) {
+    const inbox = service.inbox
+    if (!inbox) return send(503, unavailable)
+    if (path === "/inbox" && method === "GET") {
+      const filter = url.searchParams.get("filter")
+      return send(
+        200,
+        await inbox.list(org, filter === "waiting" || filter === "unread" ? filter : "all")
+      )
+    }
+    if (path === "/inbox/settings") {
+      if (method === "GET") return send(200, await inbox.settings(org))
+      if (method === "PUT") {
+        requireManage()
+        return send(
+          200,
+          await inbox.saveSettings(org, inboxSettingsSchema.parse(await body()), actor.userId)
+        )
+      }
+    }
+    const chat = path.match(new RegExp(`^/inbox/${UUID}(/reply|/ai)?$`))
+    if (chat) {
+      const [, id, action] = chat
+      if (!action && method === "GET") return send(200, await inbox.thread(org, id))
+      if (action === "/reply" && method === "POST") {
+        requireManage()
+        const { text } = inboxReplySchema.parse(await body())
+        return send(201, await inbox.reply(org, id, text, actor.userId))
+      }
+      if (action === "/ai" && method === "POST") {
+        requireManage()
+        return send(200, await inbox.setAi(org, id, inboxAiSchema.parse(await body()).on))
+      }
+    }
+  }
+
   // The ready reports: the list of them, and one for a period.
   if (method === "GET" && path === "/reports") {
     return send(200, { items: service.reports.list() })

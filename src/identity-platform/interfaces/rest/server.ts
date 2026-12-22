@@ -80,6 +80,7 @@ import { BusinessSearchService } from "../../business/search"
 import { BusinessService } from "../../business/service"
 import { BusinessCrmService } from "../../business/crm/service"
 import { HubSpotCrmConnector } from "../../business/crm/hubspot"
+import { BusinessInboxService, ClaudeReplyWriter } from "../../business/inbox"
 import { ZohoCrmConnector } from "../../business/crm/zoho"
 import { BusinessMetaLeadsService } from "../../business/meta-leads"
 import { BusinessSubscriptionsService } from "../../business/subscriptions"
@@ -1715,6 +1716,22 @@ export function createIdentityApiServer(
     : null
   if (businessService) businessService.subscriptions = businessSubscriptionsService
   ownLeadsTarget = businessService
+  // The conversations inbox: the company's own WhatsApp number, answered by people or by AI.
+  if (businessService && container.infrastructure.database && whatsAppMerchantConnections) {
+    const business = businessService
+    business.inbox = new BusinessInboxService(container.infrastructure.database, {
+      sendingContext: (organizationId) =>
+        whatsAppMerchantConnections.sendingContext(organizationId),
+      isBusiness: (organizationId) => business.isBusinessEdition(organizationId),
+      captureLead: (organizationId, person) => business.captureChat(organizationId, person),
+      writer: container.config.anthropicApiKey
+        ? new ClaudeReplyWriter(
+            container.config.anthropicApiKey,
+            process.env.BUSINESS_INBOX_MODEL ?? container.config.invoiceReaderModel
+          )
+        : null,
+    })
+  }
   // The company's CRM: Madar's own by default, or Zoho read with the company's sign-in.
   let zohoAccountsUrl = "https://accounts.zoho.com"
   if (businessService && container.infrastructure.database) {
@@ -2781,6 +2798,10 @@ export function createIdentityApiServer(
         await whatsAppCampaigns
           ?.handleWebhook(payload)
           .catch((error: unknown) => console.error("whatsapp.campaign_webhook_failed", error))
+        // Madar Business: the message lands in the company's inbox, and its AI may answer.
+        await businessService?.inbox
+          ?.handleWebhook(payload)
+          .catch((error: unknown) => console.error("business.inbox_webhook_failed", error))
         return send(200, { ok: true })
       }
 
