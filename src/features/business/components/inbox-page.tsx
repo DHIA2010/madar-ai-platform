@@ -9,6 +9,7 @@ import {
   MessageCircle,
   Paperclip,
   Play,
+  Plug,
   Send,
   Settings2,
   UserRound,
@@ -30,11 +31,13 @@ import type {
   InboxFilter,
   InboxMessage,
   InboxSettings,
+  InboxSocial,
   InboxThread,
 } from "../types/business.types"
 import { BizDialog, Field } from "./biz-dialog"
 import { formatNumber, PageHeader, Panel, Pill, SkeletonBlock } from "./business-ui"
 import { Chip } from "./campaigns-page"
+import { confirmAction } from "./confirm"
 
 // Madar Business: the conversations inbox. Everyone who writes to the company's WhatsApp number
 // is here, with the whole exchange; the AI answers when the company turned it on, and a person
@@ -307,6 +310,189 @@ function SettingsDialog({
   )
 }
 
+// Where a conversation is, in a word and a colour.
+const CHANNEL = {
+  whatsapp: { word: "واتساب", tone: "bg-emerald-500/10 text-emerald-600" },
+  messenger: { word: "ماسنجر", tone: "bg-blue-500/10 text-blue-600" },
+  instagram: { word: "إنستغرام", tone: "bg-pink-500/10 text-pink-600" },
+} as const
+const channelOf = (chat: { channel: string }) =>
+  CHANNEL[chat.channel as keyof typeof CHANNEL] ?? CHANNEL.whatsapp
+// Who it is: their name, else their WhatsApp number, else the channel they wrote on.
+const titleOf = (chat: InboxConversation) =>
+  chat.name || (chat.channel === "whatsapp" ? `+${chat.phone}` : `عميل من ${channelOf(chat).word}`)
+
+// What came back from Facebook's sign-in, for the person who started it.
+const SIGNIN_WORD: Record<string, string> = {
+  connected: "تم ربط الصفحة. رسائل ماسنجر وإنستغرام تصل هنا من الآن.",
+  choose: "اختاروا الصفحة التي تريدون ربطها.",
+  cancelled: "أُغلقت نافذة فيسبوك قبل الإكمال.",
+  no_pages: "هذا الحساب لا يدير أي صفحة فيسبوك.",
+  page_taken: "هذه الصفحة مربوطة بحساب آخر في مدار.",
+  state_invalid: "انتهت مهلة الربط. حاولوا مرة أخرى.",
+  token_failed: "رفض فيسبوك تسجيل الدخول. حاولوا مرة أخرى.",
+}
+
+// The channels the inbox reads: the company's WhatsApp number, and its Facebook Page with the
+// Instagram account linked to it.
+function ChannelsDialog({
+  open,
+  onClose,
+  whatsapp,
+  canManage,
+  onChanged,
+}: {
+  open: boolean
+  onClose: () => void
+  whatsapp: boolean
+  canManage: boolean
+  onChanged: () => void
+}) {
+  const social = useLoad(() => businessService.inboxSocial(), [])
+  const [busy, setBusy] = useState(false)
+  const data = social.data
+
+  async function run(work: () => Promise<InboxSocial | void>, failed: string) {
+    setBusy(true)
+    try {
+      const next = await work()
+      if (next) social.setData(next)
+      onChanged()
+    } catch {
+      toast.error(failed)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const signIn = () =>
+    run(async () => {
+      const { url } = await businessService.startInboxSocial()
+      window.location.assign(url)
+    }, "تعذّر فتح تسجيل الدخول إلى فيسبوك.")
+
+  const row =
+    "flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 px-4 py-3"
+  return (
+    <BizDialog
+      open={open}
+      onClose={onClose}
+      size="lg"
+      icon={<Plug />}
+      title="قنوات المحادثات"
+      description="من أين تصل الرسائل إلى هذا الصندوق."
+    >
+      <div className="space-y-3">
+        <div className={row}>
+          <div>
+            <p className="text-[13.5px] font-extrabold text-foreground">واتساب</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">رقم واتساب الخاص بمنشأتكم.</p>
+          </div>
+          {whatsapp ? (
+            <Pill tone="good">مربوط</Pill>
+          ) : (
+            <AppButton size="sm" variant="outline" asChild>
+              <Link href={ROUTES.settingsWhatsApp}>ربط الرقم</Link>
+            </AppButton>
+          )}
+        </div>
+
+        <div className={cn(row, "items-start")}>
+          <div className="min-w-0 flex-1">
+            <p className="text-[13.5px] font-extrabold text-foreground">ماسنجر وإنستغرام</p>
+            {!data ? (
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {social.error ? "تعذّر التحميل." : "…"}
+              </p>
+            ) : data.connected ? (
+              <div className="mt-1 space-y-1 text-xs leading-5 text-muted-foreground">
+                <p>
+                  صفحة فيسبوك: <b className="text-foreground">{data.pageName || "—"}</b> — رسائل
+                  ماسنجر تصل هنا.
+                </p>
+                <p>
+                  {data.instagram ? (
+                    <>
+                      إنستغرام:{" "}
+                      <b className="text-foreground" dir="ltr">
+                        {data.instagram.username ? `@${data.instagram.username}` : "مربوط"}
+                      </b>{" "}
+                      — الرسائل الخاصة تصل هنا.
+                    </>
+                  ) : (
+                    "لا يوجد حساب إنستغرام مهني مربوط بهذه الصفحة. اربطوه بالصفحة من إعدادات فيسبوك ثم أعيدوا الربط هنا."
+                  )}
+                </p>
+                {data.problem ? (
+                  <p className="text-amber-700 dark:text-amber-300" dir="auto">
+                    لم يكتمل الاشتراك في رسائل الصفحة: {data.problem}
+                  </p>
+                ) : null}
+              </div>
+            ) : data.choose.length > 0 ? (
+              <div className="mt-2 space-y-1.5">
+                <p className="text-xs text-muted-foreground">اختاروا الصفحة:</p>
+                {data.choose.map((page) => (
+                  <button
+                    key={page.id}
+                    type="button"
+                    disabled={busy || !canManage}
+                    onClick={() =>
+                      void run(
+                        () => businessService.chooseInboxSocial(page.id),
+                        "تعذّر ربط الصفحة. قد تكون مربوطة بحساب آخر، أو انتهت المهلة."
+                      )
+                    }
+                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-border/70 px-3 py-2 text-start text-[12.5px] hover:bg-accent/40 disabled:opacity-60"
+                  >
+                    <span className="truncate font-bold text-foreground" dir="auto">
+                      {page.name || page.id}
+                    </span>
+                    <span className="shrink-0 text-muted-foreground" dir="ltr">
+                      {page.instagram ? `@${page.instagram}` : "بلا إنستغرام"}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+                سجّلوا الدخول إلى فيسبوك واختاروا صفحة المنشأة. تصل رسائل ماسنجر، ومعها الرسائل
+                الخاصة لحساب إنستغرام المهني المربوط بالصفحة.
+              </p>
+            )}
+          </div>
+          {data && canManage ? (
+            data.connected ? (
+              <AppButton
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={async () => {
+                  const sure = await confirmAction({
+                    title: "فصل صفحة فيسبوك؟",
+                    description:
+                      "تتوقف رسائل ماسنجر وإنستغرام عن الوصول إلى هذا الصندوق. المحادثات السابقة تبقى، ويمكن الربط من جديد في أي وقت.",
+                    confirmLabel: "فصل الصفحة",
+                    danger: true,
+                  })
+                  if (sure) {
+                    void run(() => businessService.disconnectInboxSocial(), "تعذّر الفصل.")
+                  }
+                }}
+              >
+                فصل
+              </AppButton>
+            ) : (
+              <AppButton size="sm" loading={busy} onClick={() => void signIn()}>
+                {data.choose.length > 0 ? "تسجيل الدخول من جديد" : "ربط عبر فيسبوك"}
+              </AppButton>
+            )
+          ) : null}
+        </div>
+      </div>
+    </BizDialog>
+  )
+}
+
 function ConversationRow({
   chat,
   active,
@@ -325,13 +511,19 @@ function ConversationRow({
         active ? "bg-primary/10" : "hover:bg-accent/40"
       )}
     >
-      <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600">
+      <span
+        className={cn(
+          "flex size-10 shrink-0 items-center justify-center rounded-full",
+          channelOf(chat).tone
+        )}
+        title={channelOf(chat).word}
+      >
         <MessageCircle className="size-4.5" />
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex items-center justify-between gap-2">
           <span className="truncate text-[13px] font-bold text-foreground" dir="auto">
-            {chat.name || `+${chat.phone}`}
+            {titleOf(chat)}
           </span>
           <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
             {when(chat.lastMessageAt)}
@@ -347,9 +539,12 @@ function ConversationRow({
             </span>
           ) : null}
         </span>
-        {chat.status === "handoff" ? (
-          <span className="mt-1.5 inline-block">
-            <Pill tone="warn">بانتظار موظف</Pill>
+        {chat.status === "handoff" || chat.channel !== "whatsapp" ? (
+          <span className="mt-1.5 flex flex-wrap gap-1.5">
+            {chat.channel !== "whatsapp" ? (
+              <Pill tone="neutral">{channelOf(chat).word}</Pill>
+            ) : null}
+            {chat.status === "handoff" ? <Pill tone="warn">بانتظار موظف</Pill> : null}
           </span>
         ) : null}
       </span>
@@ -440,10 +635,14 @@ function Thread({
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 px-4 py-3">
         <div className="min-w-0">
           <p className="truncate text-[14px] font-extrabold text-foreground" dir="auto">
-            {data.name || `+${data.phone}`}
+            {titleOf(data)}
           </p>
           <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
-            <span dir="ltr">+{data.phone}</span>
+            {data.channel === "whatsapp" ? (
+              <span dir="ltr">+{data.phone}</span>
+            ) : (
+              <span>{channelOf(data).word}</span>
+            )}
             {data.leadId ? (
               <Link
                 href={ROUTES.businessLead(data.leadId)}
@@ -571,17 +770,20 @@ function Thread({
                   event.target.value = ""
                 }}
               />
-              <AppButton
-                type="button"
-                variant="outline"
-                size="icon"
-                aria-label="إرفاق صورة أو ملف"
-                title="إرفاق صورة أو ملف"
-                disabled={busy}
-                onClick={() => picker.current?.click()}
-              >
-                <Paperclip />
-              </AppButton>
+              {/* Sending files is on WhatsApp conversations for now. */}
+              {data.channel === "whatsapp" ? (
+                <AppButton
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  aria-label="إرفاق صورة أو ملف"
+                  title="إرفاق صورة أو ملف"
+                  disabled={busy}
+                  onClick={() => picker.current?.click()}
+                >
+                  <Paperclip />
+                </AppButton>
+              ) : null}
               <textarea
                 rows={2}
                 value={text}
@@ -605,9 +807,9 @@ function Thread({
             </form>
           ) : (
             <p className="rounded-xl bg-amber-500/10 px-3.5 py-2.5 text-xs leading-6 text-amber-800 dark:text-amber-200">
-              مرّ أكثر من 24 ساعة على آخر رسالة من هذا العميل. واتساب يسمح بالرد الحر خلال 24 ساعة
-              فقط، وبعدها يلزم إرسال قالب معتمد (من «حملات واتساب»). إذا كتب العميل مجددًا يُفتح
-              الرد.
+              {data.channel === "whatsapp"
+                ? "مرّ أكثر من 24 ساعة على آخر رسالة من هذا العميل. واتساب يسمح بالرد الحر خلال 24 ساعة فقط، وبعدها يلزم إرسال قالب معتمد (من «حملات واتساب»). إذا كتب العميل مجددًا يُفتح الرد."
+                : `مرّ أكثر من 24 ساعة على آخر رسالة من هذا العميل، و${channelOf(data).word} يسمح بالرد خلال 24 ساعة فقط. إذا كتب العميل مجددًا يُفتح الرد.`}
             </p>
           )}
         </div>
@@ -622,6 +824,20 @@ export function BusinessInboxPage() {
   const [filter, setFilter] = useState<InboxFilter>("all")
   const [openId, setOpenId] = useState<string | null>(null)
   const [configuring, setConfiguring] = useState(false)
+  const [channels, setChannels] = useState(false)
+  // Back from Facebook's sign-in: say what happened, and show the channels.
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    const outcome = url.searchParams.get("social")
+    if (!outcome) return
+    url.searchParams.delete("social")
+    window.history.replaceState(null, "", url)
+    const word = SIGNIN_WORD[outcome] ?? "تعذّر ربط الصفحة. حاولوا مرة أخرى."
+    if (outcome === "connected") toast.success(word)
+    else if (outcome === "choose") toast.message(word)
+    else toast.error(word)
+    window.setTimeout(() => setChannels(true), 0)
+  }, [])
   const settings = useLoad(() => businessService.inboxSettings(), [])
   const list = useLoad(() => businessService.inbox(filter), [filter])
 
@@ -639,13 +855,16 @@ export function BusinessInboxPage() {
     <>
       <PageHeader
         title="المحادثات"
-        description="كل من يراسل رقم واتساب منشأتكم في مكان واحد، بردّ فريقكم أو بالرد الآلي."
+        description="كل من يراسل منشأتكم على واتساب وماسنجر وإنستغرام في مكان واحد، بردّ فريقكم أو بالرد الآلي."
       >
         {settings.data ? (
           <Pill tone={settings.data.enabled ? "good" : "neutral"}>
             {settings.data.enabled ? "الرد الآلي يعمل" : "الرد الآلي متوقف"}
           </Pill>
         ) : null}
+        <AppButton variant="outline" icon={<Plug />} onClick={() => setChannels(true)}>
+          القنوات
+        </AppButton>
         {canManage ? (
           <AppButton
             variant="outline"
@@ -658,22 +877,25 @@ export function BusinessInboxPage() {
         ) : null}
       </PageHeader>
 
-      {settings.data && !settings.data.connected ? (
+      {settings.data && !settings.data.connected && !settings.data.social ? (
         <Panel>
           <div className="flex flex-col items-center gap-3 py-8 text-center">
             <span className="flex size-14 items-center justify-center rounded-2xl bg-emerald-500/10 text-emerald-600">
               <MessageCircle className="size-7" />
             </span>
-            <p className="text-base font-extrabold text-foreground">
-              اربطوا رقم واتساب المنشأة أولًا
-            </p>
+            <p className="text-base font-extrabold text-foreground">اربطوا قناة أولًا</p>
             <p className="max-w-md text-sm leading-6 text-muted-foreground">
-              المحادثات تصل من رقم واتساب الخاص بمنشأتكم. بعد ربطه تظهر هنا كل رسالة تصل إليه، ويمكن
-              للمساعد الآلي الرد عليها.
+              المحادثات تصل من رقم واتساب منشأتكم، ومن صفحتكم على فيسبوك وحسابكم على إنستغرام. بعد
+              الربط تظهر هنا كل رسالة تصل، ويمكن للمساعد الآلي الرد عليها.
             </p>
-            <AppButton asChild>
-              <Link href={ROUTES.settingsWhatsApp}>ربط الرقم</Link>
-            </AppButton>
+            <div className="flex flex-wrap justify-center gap-2">
+              <AppButton asChild>
+                <Link href={ROUTES.settingsWhatsApp}>ربط رقم واتساب</Link>
+              </AppButton>
+              <AppButton variant="outline" onClick={() => setChannels(true)}>
+                ربط ماسنجر وإنستغرام
+              </AppButton>
+            </div>
           </div>
         </Panel>
       ) : (
@@ -711,7 +933,7 @@ export function BusinessInboxPage() {
               ) : items.length === 0 ? (
                 <p className="px-6 py-14 text-center text-sm leading-6 text-muted-foreground">
                   {filter === "all"
-                    ? "لا محادثات بعد. أول رسالة تصل إلى رقم واتساب المنشأة تظهر هنا."
+                    ? "لا محادثات بعد. أول رسالة تصل إلى منشأتكم تظهر هنا."
                     : "لا محادثات بهذه التصفية."}
                 </p>
               ) : (
@@ -743,6 +965,14 @@ export function BusinessInboxPage() {
         </>
       )}
 
+      <ChannelsDialog
+        key={channels ? "channels-open" : "channels-closed"}
+        open={channels}
+        onClose={() => setChannels(false)}
+        whatsapp={settings.data?.connected === true}
+        canManage={canManage}
+        onChanged={() => void settings.reload()}
+      />
       {settings.data ? (
         <SettingsDialog
           key={configuring ? "open" : "closed"}

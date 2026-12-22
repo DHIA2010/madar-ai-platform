@@ -35,6 +35,7 @@ import {
   inboxAiSchema,
   inboxAttachSchema,
   inboxReplySchema,
+  inboxSocialChooseSchema,
   inboxSettingsSchema,
 } from "../../business/inbox"
 import type { BusinessSearchService } from "../../business/search"
@@ -319,6 +320,23 @@ export async function handleBusinessRoute(input: {
           200,
           await inbox.saveSettings(org, inboxSettingsSchema.parse(await body()), actor.userId)
         )
+      }
+    }
+    // The company's Facebook Page and Instagram account, for Messenger and Instagram messages.
+    if (path === "/inbox/social" || path.startsWith("/inbox/social/")) {
+      const social = service.social
+      if (!social) return send(503, unavailable)
+      if (path === "/inbox/social" && method === "GET") return send(200, await social.status(org))
+      requireManage()
+      if (path === "/inbox/social/start" && method === "POST") {
+        return send(200, { url: await social.start(org, actor.userId) })
+      }
+      if (path === "/inbox/social/choose" && method === "POST") {
+        const { pageId } = inboxSocialChooseSchema.parse(await body())
+        return send(200, await social.choose(org, pageId, actor.userId))
+      }
+      if (path === "/inbox/social" && method === "DELETE") {
+        return send(200, await social.disconnect(org))
       }
     }
     // The picture or file of one message.

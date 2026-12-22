@@ -81,6 +81,7 @@ import { BusinessService } from "../../business/service"
 import { BusinessCrmService } from "../../business/crm/service"
 import { HubSpotCrmConnector } from "../../business/crm/hubspot"
 import { BusinessInboxService, ClaudeReplyWriter } from "../../business/inbox"
+import { BusinessSocialService, SOCIAL_STATE_PREFIX } from "../../business/social"
 import { ZohoCrmConnector } from "../../business/crm/zoho"
 import { BusinessMetaLeadsService } from "../../business/meta-leads"
 import { BusinessSubscriptionsService } from "../../business/subscriptions"
@@ -1719,7 +1720,20 @@ export function createIdentityApiServer(
   // The conversations inbox: the company's own WhatsApp number, answered by people or by AI.
   if (businessService && container.infrastructure.database && whatsAppMerchantConnections) {
     const business = businessService
+    // The company's Facebook Page and Instagram account, signed in with Madar's own Meta app
+    // (the WhatsApp one), coming back to the address that app already knows.
+    const platform = whatsAppPlatformService
+    business.social = platform
+      ? new BusinessSocialService(container.infrastructure.database, async () => {
+          const [app, { apiVersion }] = await Promise.all([
+            whatsAppMetaApp(platform),
+            platform.appCredentials(),
+          ])
+          return { ...app, graphUrl: `https://graph.facebook.com/${apiVersion}` }
+        })
+      : null
     business.inbox = new BusinessInboxService(container.infrastructure.database, {
+      social: business.social,
       sendingContext: (organizationId) =>
         whatsAppMerchantConnections.sendingContext(organizationId),
       isBusiness: (organizationId) => business.isBusinessEdition(organizationId),
@@ -2413,6 +2427,24 @@ export function createIdentityApiServer(
 
       // Back from Meta's sign-in when Madar Admin connects Madar's own Instagram.
       if (method === "GET" && url.pathname === "/v1/public/instagram/oauth/callback") {
+        // The same address serves a Madar Business company connecting its Page to the inbox.
+        const state = url.searchParams.get("state") ?? ""
+        if (state.startsWith(SOCIAL_STATE_PREFIX)) {
+          const outcome = businessService?.social
+            ? await businessService.social
+                .complete(url.searchParams.get("code"), state)
+                .catch(() => "failed")
+            : "unavailable"
+          const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? "https://app.madar.my").replace(
+            /\/$/,
+            ""
+          )
+          response.writeHead(302, {
+            location: `${appUrl}/business/inbox?social=${encodeURIComponent(outcome)}`,
+          })
+          response.end()
+          return
+        }
         const outcome = instagramConnector
           ? await instagramConnector
               .complete(url.searchParams.get("code"), url.searchParams.get("state") ?? "")
@@ -2787,6 +2819,15 @@ export function createIdentityApiServer(
           payload = JSON.parse(rawBody.toString("utf8"))
         } catch {
           return send(400, { code: "INVALID_JSON", message: "Invalid JSON." })
+        }
+        // A Facebook Page's or an Instagram account's messages come to the same address, from
+        // the same app: they go to the company's inbox and nowhere else.
+        const object = (payload as { object?: string } | null)?.object
+        if (object === "page" || object === "instagram") {
+          await businessService?.inbox
+            ?.handleSocialWebhook(payload)
+            .catch((error: unknown) => console.error("business.social_webhook_failed", error))
+          return send(200, { ok: true })
         }
         await whatsAppPlatformService.recordWebhookEvent(payload)
         if (container.infrastructure.database) {

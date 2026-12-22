@@ -3,6 +3,7 @@ import type { CrmAccountRow, CrmActivityRow, CrmContactRow, CrmQuoteRow } from "
 import type { BusinessCrmService } from "./crm/service"
 import { BusinessCustomersService } from "./customers"
 import type { BusinessInboxService } from "./inbox"
+import type { BusinessSocialService } from "./social"
 import { BusinessReportsService } from "./reports"
 import { randomBytes, randomUUID } from "node:crypto"
 
@@ -451,6 +452,8 @@ export class BusinessService {
   // The conversations inbox and its AI (business/inbox.ts); set once the server has the
   // company's WhatsApp connection to give it.
   inbox: BusinessInboxService | null = null
+  // The company's Facebook Page and Instagram account, for the inbox (business/social.ts).
+  social: BusinessSocialService | null = null
 
   // Saves what that reader found: one lead per Meta lead, with its campaign, ad set and ad.
   importMetaLeads(organizationId: string, rows: BusinessLeadRow[]) {
@@ -2468,18 +2471,30 @@ export class BusinessService {
 
   // Someone who wrote to the company on WhatsApp: a potential customer from then on (the
   // one already known by that mobile, when there is one). Answers the lead's id.
-  async captureChat(organizationId: string, person: { name: string | null; phone: string }) {
+  async captureChat(
+    organizationId: string,
+    person: {
+      name: string | null
+      phone: string | null
+      // Where they wrote: whatsapp when not said; on Messenger and Instagram `key` is their id.
+      channel?: "whatsapp" | "messenger" | "instagram"
+      key?: string
+    }
+  ) {
+    const channel = person.channel ?? "whatsapp"
+    const word = { whatsapp: "واتساب", messenger: "ماسنجر", instagram: "إنستغرام" }[channel]
     const saved = await this.saveCaptured(
       organizationId,
       {
-        externalId: null,
-        fullName: person.name,
+        // The same person writing again is the same potential customer.
+        externalId: channel === "whatsapp" || !person.key ? null : `${channel}-${person.key}`,
+        fullName: person.name ?? (channel === "whatsapp" ? null : `عميل من ${word}`),
         company: null,
         email: null,
         phone: person.phone,
         status: null,
         owner: null,
-        utmSource: "whatsapp",
+        utmSource: channel === "messenger" ? "facebook" : channel,
         utmMedium: "chat",
         utmCampaign: null,
         utmContent: null,
@@ -2488,10 +2503,10 @@ export class BusinessService {
         clickIdType: null,
         landingPage: null,
         referrer: null,
-        notes: "بدأ محادثة على واتساب",
+        notes: `بدأ محادثة على ${word}`,
         leadAt: null,
       },
-      "whatsapp"
+      channel
     )
     return saved.id
   }

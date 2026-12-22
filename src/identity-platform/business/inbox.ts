@@ -14,6 +14,7 @@ import {
   uploadMedia,
 } from "../whatsapp/messaging"
 import { toWhatsAppNumber } from "../whatsapp/phone"
+import type { SocialChannel, SocialContext } from "./social"
 
 // Madar Business: the conversations inbox. A person writes to the company's own WhatsApp
 // number; the message lands here, the person becomes a potential customer, and -- when the
@@ -45,6 +46,7 @@ export const inboxSettingsSchema = z.object({
 })
 export const inboxReplySchema = z.object({ text: z.string().trim().min(1).max(3_500) })
 export const inboxAiSchema = z.object({ on: z.boolean() })
+export const inboxSocialChooseSchema = z.object({ pageId: z.string().trim().min(1).max(64) })
 // A picture or a file the team sends: its bytes as base64.
 export const inboxAttachSchema = z.object({
   name: z.string().trim().min(1).max(200),
@@ -99,6 +101,8 @@ export interface ReplyRequest {
   // The customer was already told a person will answer. The AI still answers what the company
   // wrote the answer to, and says nothing more about the rest.
   waitingForPerson?: boolean
+  // Where the conversation is: واتساب, ماسنجر, إنستغرام.
+  channelName?: string
 }
 export interface WrittenReply {
   reply: string
@@ -122,7 +126,7 @@ export class ClaudeReplyWriter implements ReplyWriter {
   }
 
   async write(request: ReplyRequest): Promise<WrittenReply> {
-    const system = `أنت موظف خدمة العملاء لدى «${request.companyName}»، ترد على رسائل العملاء في واتساب.
+    const system = `أنت موظف خدمة العملاء لدى «${request.companyName}»، ترد على رسائل العملاء في ${request.channelName ?? "واتساب"}.
 
 ما تعرفه عن المنشأة (هذا مصدرك الوحيد للمعلومات):
 ${request.businessInfo || "لم تكتب المنشأة معلوماتها بعد."}
@@ -134,7 +138,7 @@ ${request.instructions ? `تعليمات المنشأة لك:\n${request.instruc
 - إن طلب العميل التحدث مع موظف أو إنسان، أو كان غاضبًا أو يشتكي، فاعتذر بلطف وأخبره أن أحد أفراد الفريق سيتواصل معه، واجعل handoff = true.
 - لا تقدّم تشخيصًا طبيًا ولا وصف علاج ولا رأيًا قانونيًا أو ماليًا، مهما كان السؤال. اعرض حجز موعد أو تحويله لمختص، واجعل handoff = true.
 - إن أراد العميل الحجز أو الشراء أو عرض سعر: اجمع منه ما يلزم (الاسم، الخدمة، الوقت المناسب) في رسالة واحدة قصيرة، ثم اجعل handoff = true ليؤكد الفريق.
-- اكتب كما يكتب موظف حقيقي في واتساب: جملة أو جملتان على قدر السؤال، بلا عناوين ولا نقاط ولا رموز تنسيق، وبلا عبارات دعائية.
+- اكتب كما يكتب موظف حقيقي في تطبيقات المراسلة: جملة أو جملتان على قدر السؤال، بلا عناوين ولا نقاط ولا رموز تنسيق، وبلا عبارات دعائية.
 - اسم العميل: اذكره في الترحيب الأول فقط. إن كان في المحادثة رد سابق من المنشأة فلا تذكر اسمه إطلاقًا، حتى لو ذُكر في الردود السابقة أو طلبته تعليمات المنشأة.
 - العروض والروابط (تجربة مجانية، رابط التسجيل، التواصل مع المبيعات): اذكرها فقط حين يسأل العميل عنها أو يُظهر رغبة في البدء، ومرة واحدة في المحادثة. إن ذُكر عرض أو رابط في رسالة سابقة من المنشأة فلا تكرره. هذه القاعدة تُقدَّم على أي تعليمات تطلب ذكرها في كل رد.
 - أجب عن السؤال فقط ثم توقف. لا تختم كل رسالة بسؤال أو دعوة، ولا تكرر افتتاحية واحدة (مثل «أيوه» أو «أبشر») في كل رسالة؛ نوّع كما يفعل الناس.
@@ -181,6 +185,25 @@ ${
 
 // ---- the service ----
 
+type Channel = "whatsapp" | SocialChannel
+const CHANNEL_NAME: Record<Channel, string> = {
+  whatsapp: "واتساب",
+  messenger: "ماسنجر",
+  instagram: "إنستغرام",
+}
+const channelOf = (row: Row): Channel =>
+  row.channel === "messenger" || row.channel === "instagram" ? row.channel : "whatsapp"
+
+// A message's picture or file: by its id in WhatsApp's store, or by the address Messenger and
+// Instagram give.
+interface StoredMedia {
+  id: string | null
+  url?: string | null
+  kind: MediaKind
+  mime: string
+  name: string | null
+}
+
 // A picture, file, video or sound as WhatsApp's webhook names it.
 interface IncomingMedia {
   id?: string
@@ -202,10 +225,25 @@ export interface InboxDeps {
   // Saves the person as a potential customer; answers its id.
   captureLead(
     organizationId: string,
-    person: { name: string | null; phone: string }
+    person: {
+      name: string | null
+      // A WhatsApp number; null on Messenger and Instagram, where `key` is the person's id.
+      phone: string | null
+      channel: Channel
+      key: string
+    }
   ): Promise<string | null>
+  // The company's Facebook Page and Instagram account (null: this server has none of it).
+  social?: {
+    context(organizationId: string): Promise<SocialContext | null>
+    ownerOf(channel: SocialChannel, id: string): Promise<string | null>
+    send(context: SocialContext, to: string, text: string): Promise<string>
+    profile(context: SocialContext, channel: SocialChannel, id: string): Promise<string | null>
+  } | null
   writer: ReplyWriter | null
   send?: (auth: GraphAuth, phoneNumberId: string, to: string, body: string) => Promise<string>
+  // Reads a file from the address Messenger or Instagram gave with a message.
+  fetchFile?: (url: string) => Promise<{ bytes: Buffer; mimeType: string }>
   // WhatsApp's media store and sending from it (stood in for by the tests).
   media?: {
     upload(
@@ -233,6 +271,7 @@ export class BusinessInboxService {
   private readonly send: NonNullable<InboxDeps["send"]>
   private readonly now: () => Date
   private readonly media: NonNullable<InboxDeps["media"]>
+  private readonly fetchFile: NonNullable<InboxDeps["fetchFile"]>
   // The conversations an answer is being written for, so two messages in a row get one answer.
   private readonly answering = new Map<string, Promise<void>>()
 
@@ -244,6 +283,21 @@ export class BusinessInboxService {
       deps.send ??
       ((auth, phoneNumberId, to, body) => sendDirectMessage(auth, phoneNumberId, { to, body }))
     this.now = deps.now ?? (() => new Date())
+    this.fetchFile =
+      deps.fetchFile ??
+      (async (url) => {
+        // Only Meta's own file servers: the address came from a webhook, not from a person.
+        const host = new URL(url).hostname
+        if (!/(^|\.)(fbcdn\.net|fbsbx\.com|facebook\.com|cdninstagram\.com)$/.test(host)) {
+          throw new Error("Not a Meta file address.")
+        }
+        const response = await fetch(url)
+        if (!response.ok) throw new Error(`File download failed (${response.status}).`)
+        return {
+          bytes: Buffer.from(await response.arrayBuffer()),
+          mimeType: (response.headers.get("content-type") ?? "").split(";")[0].trim(),
+        }
+      })
     this.media = deps.media ?? {
       upload: uploadMedia,
       send: sendMediaMessage,
@@ -280,6 +334,8 @@ export class BusinessInboxService {
       instructions: String(row?.instructions ?? ""),
       // The company's WhatsApp number is connected.
       connected: sending !== null,
+      // Its Facebook Page (Messenger, and Instagram when linked) is connected.
+      social: Boolean(await this.deps.social?.context(organizationId).catch(() => null)),
       // The server can reach the AI.
       aiAvailable: this.deps.writer !== null,
     }
@@ -425,14 +481,14 @@ export class BusinessInboxService {
       body: string
       externalId?: string | null
       status?: string
-      media?: { id: string; kind: MediaKind; mime: string; name: string | null } | null
+      media?: StoredMedia | null
     }
   ) {
     await this.db.query(
       `insert into biz_messages (id, organization_id, conversation_id, direction, sender,
          sender_name, body, external_id, status, created_at, media_id, media_kind, media_mime,
-         media_name)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+         media_name, media_url)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
       [
         randomUUID(),
         organizationId,
@@ -448,13 +504,36 @@ export class BusinessInboxService {
         message.media?.kind ?? null,
         message.media?.mime.slice(0, 120) ?? null,
         message.media?.name?.slice(0, 200) ?? null,
+        message.media?.url ?? null,
       ]
     )
   }
 
   private async deliver(organizationId: string, row: Row, text: string) {
-    const sending = await this.sending(organizationId, row)
-    return this.send(sending.auth, sending.phoneNumberId, String(row.contact_key), text)
+    const channel = channelOf(row)
+    if (channel === "whatsapp") {
+      const sending = await this.sending(organizationId, row)
+      return this.send(sending.auth, sending.phoneNumberId, String(row.contact_key), text)
+    }
+    // Messenger and Instagram: through the company's Page, inside the same 24 hours.
+    const context = await this.deps.social?.context(organizationId)
+    if (!context) {
+      throw refuse("BUSINESS_SOCIAL_NOT_CONNECTED", "The Facebook Page is not connected.")
+    }
+    this.insideWindow(row)
+    return this.deps.social!.send(context, String(row.contact_key), text)
+  }
+
+  // Meta lets a business answer freely for 24 hours after the person's last message, on
+  // WhatsApp, Messenger and Instagram alike.
+  private insideWindow(row: Row) {
+    const lastInbound = row.last_inbound_at ? new Date(row.last_inbound_at as string) : null
+    if (!lastInbound || lastInbound.getTime() + WINDOW_MS <= this.now().getTime()) {
+      throw refuse(
+        "WHATSAPP_WINDOW_CLOSED",
+        "More than 24 hours since the customer's last message: only a template is allowed now."
+      )
+    }
   }
 
   // The company's number, when it may still write to this person freely.
@@ -463,13 +542,7 @@ export class BusinessInboxService {
     if (!sending) {
       throw refuse("WHATSAPP_NOT_CONNECTED", "The business number is not connected.")
     }
-    const lastInbound = row.last_inbound_at ? new Date(row.last_inbound_at as string) : null
-    if (!lastInbound || lastInbound.getTime() + WINDOW_MS <= this.now().getTime()) {
-      throw refuse(
-        "WHATSAPP_WINDOW_CLOSED",
-        "More than 24 hours since the customer's last message: WhatsApp only allows a template now."
-      )
-    }
+    this.insideWindow(row)
     return sending
   }
 
@@ -490,6 +563,13 @@ export class BusinessInboxService {
       throw refuse("BUSINESS_INBOX_FILE_SIZE", "The file is larger than WhatsApp takes.", 400)
     }
     const row = await this.conversation(organizationId, id)
+    if (channelOf(row) !== "whatsapp") {
+      throw refuse(
+        "BUSINESS_INBOX_FILES_WHATSAPP_ONLY",
+        "Files are sent on WhatsApp conversations only for now.",
+        400
+      )
+    }
     const sending = await this.sending(organizationId, row)
     const caption = allowed.kind === "audio" ? null : input.caption?.trim() || null
     const mediaId = await this.media.upload(sending.auth, sending.phoneNumberId, {
@@ -528,19 +608,24 @@ export class BusinessInboxService {
   async mediaOf(organizationId: string, id: string, messageId: string) {
     await this.conversation(organizationId, id)
     const found = await this.db.query<Row>(
-      `select media_id, media_mime, media_name from biz_messages
+      `select media_id, media_url, media_mime, media_name from biz_messages
        where organization_id = $1 and conversation_id = $2 and id = $3`,
       [organizationId, id, messageId]
     )
     const message = found.rows[0]
-    if (!message?.media_id) throw notFound()
-    const sending = await this.deps.sendingContext(organizationId)
-    if (!sending) {
-      throw refuse("WHATSAPP_NOT_CONNECTED", "The business number is not connected.")
-    }
+    if (!message?.media_id && !message?.media_url) throw notFound()
     let file: { bytes: Buffer; mimeType: string }
     try {
-      file = await this.media.download(sending.auth, String(message.media_id))
+      if (message.media_url) {
+        // Messenger and Instagram hand the file's own address (Meta's, and it expires).
+        file = await this.fetchFile(String(message.media_url))
+      } else {
+        const sending = await this.deps.sendingContext(organizationId)
+        if (!sending) {
+          throw refuse("WHATSAPP_NOT_CONNECTED", "The business number is not connected.")
+        }
+        file = await this.media.download(sending.auth, String(message.media_id))
+      }
     } catch {
       // WhatsApp keeps a file for 30 days.
       throw refuse("BUSINESS_INBOX_FILE_GONE", "WhatsApp no longer keeps this file.", 410)
@@ -549,7 +634,7 @@ export class BusinessInboxService {
       throw refuse("BUSINESS_INBOX_FILE_SIZE", "The file is too large to show here.", 413)
     }
     return {
-      mime: String(message.media_mime || file.mimeType),
+      mime: String(file.mimeType || message.media_mime),
       name: message.media_name ? String(message.media_name) : null,
       // base64
       content: file.bytes.toString("base64"),
@@ -659,7 +744,7 @@ export class BusinessInboxService {
             ["audio", message.audio],
           ]
           const [kind, file] = sent.find(([, entry]) => entry?.id) ?? []
-          const media =
+          const media: StoredMedia | null =
             kind && file?.id
               ? {
                   id: file.id,
@@ -684,6 +769,73 @@ export class BusinessInboxService {
     }
   }
 
+  // ---- What comes in from Messenger and Instagram ----
+
+  // Meta's webhook for a Facebook Page ("page") or an Instagram account ("instagram"): each
+  // entry is one Page or account, with the messages people sent it.
+  async handleSocialWebhook(payload: unknown): Promise<void> {
+    const social = this.deps.social
+    const body = payload as {
+      object?: string
+      entry?: Array<{
+        id?: string
+        messaging?: Array<{
+          sender?: { id?: string }
+          message?: {
+            mid?: string
+            text?: string
+            is_echo?: boolean
+            attachments?: Array<{ type?: string; payload?: { url?: string } }>
+          }
+        }>
+      }>
+    }
+    const channel: SocialChannel | null =
+      body?.object === "instagram" ? "instagram" : body?.object === "page" ? "messenger" : null
+    if (!social || !channel) return
+    for (const entry of body.entry ?? []) {
+      if (!entry.id || !entry.messaging?.length) continue
+      const organizationId = await social.ownerOf(channel, entry.id)
+      if (!organizationId || !(await this.deps.isBusiness(organizationId))) continue
+      let context: SocialContext | null | undefined
+      for (const event of entry.messaging) {
+        const from = event.sender?.id
+        const message = event.message
+        // The company's own messages come back as echoes; a read receipt has no message.
+        if (!from || !message?.mid || message.is_echo || from === entry.id) continue
+        const known = await this.db.query<Row>(
+          `select contact_name from biz_conversations
+           where organization_id = $1 and channel = $2 and contact_key = $3`,
+          [organizationId, channel, from]
+        )
+        // The person's name is asked for once, when they first write.
+        let name = known.rows[0]?.contact_name ? String(known.rows[0].contact_name) : null
+        if (!known.rows[0]) {
+          context = context === undefined ? await social.context(organizationId) : context
+          name = context ? await social.profile(context, channel, from) : null
+        }
+        const attached = (message.attachments ?? []).find((file) => file.payload?.url)
+        const kind: MediaKind | null = !attached
+          ? null
+          : attached.type === "image" || attached.type === "video" || attached.type === "audio"
+            ? attached.type
+            : "document"
+        const text = message.text?.trim() ?? ""
+        await this.receive(organizationId, {
+          phone: from,
+          name,
+          externalId: message.mid,
+          body: text || (kind ? "" : "[رسالة]"),
+          plain: !kind && Boolean(text),
+          media: kind
+            ? { id: null, url: attached?.payload?.url ?? null, kind, mime: "", name: null }
+            : null,
+          channel,
+        })
+      }
+    }
+  }
+
   private async receive(
     organizationId: string,
     message: {
@@ -692,9 +844,12 @@ export class BusinessInboxService {
       externalId: string
       body: string
       plain: boolean
-      media?: { id: string; kind: MediaKind; mime: string; name: string | null } | null
+      media?: StoredMedia | null
+      // Where it came from (WhatsApp when not said); `phone` is then the person's id there.
+      channel?: Channel
     }
   ) {
+    const channel = message.channel ?? "whatsapp"
     // Meta sends a message again when it is not sure the first reached: taken once.
     const seen = await this.db.query(
       `select id from biz_messages where organization_id = $1 and external_id = $2`,
@@ -703,8 +858,8 @@ export class BusinessInboxService {
     if (seen.rows[0]) return
     const found = await this.db.query<Row>(
       `select * from biz_conversations
-       where organization_id = $1 and channel = 'whatsapp' and contact_key = $2`,
-      [organizationId, message.phone]
+       where organization_id = $1 and channel = $3 and contact_key = $2`,
+      [organizationId, message.phone, channel]
     )
     let row = found.rows[0]
     const now = this.now()
@@ -716,13 +871,18 @@ export class BusinessInboxService {
     if (!row) {
       const id = randomUUID()
       const leadId = await this.deps
-        .captureLead(organizationId, { name: message.name, phone: message.phone })
+        .captureLead(organizationId, {
+          name: message.name,
+          phone: channel === "whatsapp" ? message.phone : null,
+          channel,
+          key: message.phone,
+        })
         .catch(() => null)
       await this.db.query(
         `insert into biz_conversations (id, organization_id, channel, contact_key, contact_name,
            lead_id, last_text, last_message_at, last_inbound_at, unread, created_at)
-         values ($1, $2, 'whatsapp', $3, $4, $5, $6, $7, $7, 1, $7)`,
-        [id, organizationId, message.phone, message.name, leadId, preview, now]
+         values ($1, $2, $8, $3, $4, $5, $6, $7, $7, 1, $7)`,
+        [id, organizationId, message.phone, message.name, leadId, preview, now, channel]
       )
       row = (await this.conversation(organizationId, id)) as Row
     } else {
@@ -819,6 +979,7 @@ export class BusinessInboxService {
           String(entry.body) || `[${KIND_WORD[String(entry.media_kind) as MediaKind] ?? "مرفق"}]`,
       })),
       waitingForPerson: waiting,
+      channelName: CHANNEL_NAME[channelOf(row)],
     })
     // Already waiting and nothing the AI can answer: the customer was told once, not again.
     if (waiting && written.handoff) return

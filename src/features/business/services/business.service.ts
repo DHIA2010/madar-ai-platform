@@ -32,6 +32,7 @@ import type {
   InboxFilter,
   InboxMediaFile,
   InboxSettings,
+  InboxSocial,
   InboxThread,
   InvoiceStatus,
   LeadPlatform,
@@ -179,6 +180,12 @@ export const businessService = {
     client.get<InboxMediaFile>(path("inbox", id, "media", messageId)),
   setInboxAi: (id: string, on: boolean) =>
     client.post<{ on: boolean }, InboxThread>(path("inbox", id, "ai"), { on }),
+  inboxSocial: () => client.get<InboxSocial>(path("inbox", "social")),
+  startInboxSocial: () =>
+    client.post<Record<string, never>, { url: string }>(path("inbox", "social", "start"), {}),
+  chooseInboxSocial: (pageId: string) =>
+    client.post<{ pageId: string }, InboxSocial>(path("inbox", "social", "choose"), { pageId }),
+  disconnectInboxSocial: () => client.delete<InboxSocial>(path("inbox", "social")),
   inboxSettings: () => client.get<InboxSettings>(path("inbox", "settings")),
   saveInboxSettings: (input: { enabled: boolean; businessInfo: string; instructions: string }) =>
     client.put<typeof input, InboxSettings>(path("inbox", "settings"), input),

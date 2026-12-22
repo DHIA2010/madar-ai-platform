@@ -242,7 +242,8 @@ export interface LeadUpcoming {
 export type InboxFilter = "all" | "waiting" | "unread"
 export interface InboxConversation {
   id: string
-  channel: string
+  channel: "whatsapp" | "messenger" | "instagram"
+  // The person's WhatsApp number; on Messenger and Instagram, their id there (not shown).
   phone: string
   name: string | null
   leadId: string | null
@@ -280,7 +281,19 @@ export interface InboxMediaFile {
 export interface InboxThread extends InboxConversation {
   messages: InboxMessage[]
 }
+// The company's Facebook Page and the Instagram account linked to it, for the inbox.
+export interface InboxSocial {
+  connected: boolean
+  pageName: string | null
+  // null: the Page has no Instagram account linked.
+  instagram: { username: string | null } | null
+  problem: string | null
+  // Signed in with several Pages: one is still to be chosen.
+  choose: Array<{ id: string; name: string | null; instagram: string | null }>
+}
 export interface InboxSettings {
+  // The Facebook Page (Messenger, and Instagram when linked) is connected.
+  social?: boolean
   enabled: boolean
   businessInfo: string
   instructions: string
