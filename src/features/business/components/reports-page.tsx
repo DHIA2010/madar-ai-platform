@@ -1,15 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import {
-  ArrowLeft,
-  ArrowRight,
-  Download,
-  FileBarChart,
-  LineChart,
-  Sparkles,
-  Table2,
-} from "lucide-react"
+import { ArrowRight, Download } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { ROUTES } from "@/constants/routes"
@@ -94,84 +86,6 @@ function download(report: BusinessReport) {
   link.download = `${report.key}-${report.range.startDate}-${report.range.endDate}.csv`
   link.click()
   URL.revokeObjectURL(link.href)
-}
-
-export function BusinessReportsPage() {
-  const list = useLoad(() => businessService.reports(), [])
-  const groups = new Map<string, NonNullable<typeof list.data>["items"]>()
-  for (const report of list.data?.items ?? []) {
-    groups.set(report.group, [...(groups.get(report.group) ?? []), report])
-  }
-
-  return (
-    <>
-      <PageHeader
-        title="التقارير"
-        description="تقارير جاهزة عن عملائك المحتملين ومبيعاتك وفريقك، وتقارير تبنيها بنفسك."
-      />
-
-      <Panel
-        title="تقارير مخصصة"
-        hint="اختر ما تريد قياسه من عملائك المحتملين وصفقاتك وعملائك ونشاط فريقك، وكيف يُقسَّم، واحفظه لتعود إليه."
-        action={
-          <div className="flex flex-wrap gap-2">
-            <AppButton variant="outline" size="sm" icon={<LineChart />} asChild>
-              <Link href={ROUTES.reportsKpis}>مؤشراتي</Link>
-            </AppButton>
-            <AppButton size="sm" icon={<Sparkles />} asChild>
-              <Link href={ROUTES.reportsCustomNew}>تقرير مخصص جديد</Link>
-            </AppButton>
-          </div>
-        }
-      >
-        <Link
-          href={ROUTES.reports}
-          className="inline-flex items-center gap-1.5 text-[13px] font-bold text-primary hover:underline"
-        >
-          فتح تقاريري المخصصة
-          <ArrowLeft className="size-3.5" />
-        </Link>
-      </Panel>
-
-      {list.error && !list.data ? (
-        <p className="py-14 text-center text-sm text-muted-foreground">
-          تعذّر تحميل التقارير.{" "}
-          <button className="font-bold text-primary" onClick={() => void list.reload()}>
-            إعادة المحاولة
-          </button>
-        </p>
-      ) : !list.data ? (
-        <SkeletonBlock className="h-64 rounded-2xl" />
-      ) : (
-        [...groups.entries()].map(([group, reports]) => (
-          <section key={group} className="space-y-3">
-            <h2 className="text-[13px] font-bold text-muted-foreground">{group}</h2>
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {reports.map((report) => (
-                <Link
-                  key={report.key}
-                  href={ROUTES.businessReport(report.key)}
-                  className="group flex items-start gap-3 rounded-2xl border border-border/70 bg-card p-4 shadow-xs transition-colors hover:border-primary/50"
-                >
-                  <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary [&>svg]:size-5">
-                    {report.ranged ? <FileBarChart /> : <Table2 />}
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-[14px] font-extrabold text-foreground group-hover:text-primary">
-                      {report.title}
-                    </span>
-                    <span className="mt-1 block text-xs leading-5 text-muted-foreground">
-                      {report.description}
-                    </span>
-                  </span>
-                </Link>
-              ))}
-            </div>
-          </section>
-        ))
-      )}
-    </>
-  )
 }
 
 export function BusinessReportPage({ reportKey }: { reportKey: string }) {

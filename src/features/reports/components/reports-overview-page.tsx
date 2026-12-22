@@ -1,7 +1,6 @@
 "use client"
 
 import { type ReactNode, useEffect, useMemo, useState } from "react"
-import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useLocale, useTranslations } from "next-intl"
 import {
@@ -49,6 +48,7 @@ import {
   useEntitlements,
 } from "@/features/applications"
 import { Can } from "@/features/authentication"
+import { businessService } from "@/features/business"
 import { useWorkspace } from "@/features/workspace"
 
 import { type CustomReport, reportService } from "../services"
@@ -121,6 +121,11 @@ const CATEGORY_META: Record<string, CategoryMeta> = {
   },
 }
 
+CATEGORY_META.biz_leads = CATEGORY_META.marketing
+CATEGORY_META.biz_sales = CATEGORY_META.sales
+CATEGORY_META.biz_team = CATEGORY_META.products
+CATEGORY_META.biz_customers = CATEGORY_META.customers
+
 const DEFAULT_CATEGORY_META: CategoryMeta = {
   badgeClassName: "bg-[#eef2f8] text-[#5b6b85]",
   icon: FileBarChart2,
@@ -137,11 +142,20 @@ const REPORT_ID_ICON: Record<string, LucideIcon> = {
   "ready-sales-movement": TrendingUp,
 }
 
+// Madar Business's ready reports come in its own categories.
+const BUSINESS_CATEGORY_LABEL: Record<string, string> = {
+  biz_leads: "العملاء المحتملون",
+  biz_sales: "المبيعات",
+  biz_team: "الفريق",
+  biz_customers: "العملاء",
+}
+
 function categoryMeta(category: string): CategoryMeta {
   return CATEGORY_META[category] ?? DEFAULT_CATEGORY_META
 }
 
 function categoryLabel(category: string, t: KpiTranslator): string {
+  if (BUSINESS_CATEGORY_LABEL[category]) return BUSINESS_CATEGORY_LABEL[category]
   const KNOWN_CATEGORIES = [
     "sales",
     "products",
@@ -745,15 +759,49 @@ export function ReportsOverviewPage() {
     ...getActiveApplications(currentOrganization?.settings),
     ...applicationsFromEntitlements(entitlements),
   ]
-  // Madar Business has its own ready reports on its own page: here it only builds custom ones.
+  // Madar Business: the same page, its ready tab listing its own reports of the sales flow.
   const business = useBusinessShell().active
   const customReportsEnabled = business || activeApplications.includes("customReports")
   const [selectedTab, setSelectedTab] = useState<"ready" | "custom">("ready")
-  const activeTab = business
-    ? "custom"
-    : selectedTab === "custom" && !customReportsEnabled
-      ? "ready"
-      : selectedTab
+  const activeTab = selectedTab === "custom" && !customReportsEnabled ? "ready" : selectedTab
+  const [businessReady, setBusinessReady] = useState<CustomReport[] | null>(null)
+  useEffect(() => {
+    if (!business) return
+    let live = true
+    businessService
+      .reports()
+      .then((found) => {
+        if (!live) return
+        const today = new Date().toISOString()
+        setBusinessReady(
+          found.items.map((report) => ({
+            id: `business-${report.key}`,
+            name: report.title,
+            description: report.description,
+            category: report.category,
+            viewHref: ROUTES.businessReport(report.key),
+            organizationId: "",
+            workspaceId: null,
+            defaultFilters: {},
+            displayOptions: {},
+            sharing: "organization",
+            isSystem: true,
+            status: "active",
+            createdByUserId: "",
+            createdByName: null,
+            createdAt: today,
+            updatedAt: today,
+            widgets: [],
+          }))
+        )
+      })
+      .catch(() => {
+        if (live) setBusinessReady([])
+      })
+    return () => {
+      live = false
+    }
+  }, [business])
   const [readyMade, setReadyMade] = useState<CustomReport[]>([])
   const [custom, setCustom] = useState<CustomReport[]>([])
   const [loadingReady, setLoadingReady] = useState(true)
@@ -835,27 +883,16 @@ export function ReportsOverviewPage() {
           <FileBarChart2 className="size-5" />
         </span>
         <div>
-          <h1 className={cn("text-[19px] font-extrabold", HEADING)}>
-            {business ? "تقاريري المخصصة" : t("title")}
-          </h1>
+          <h1 className={cn("text-[19px] font-extrabold", HEADING)}>{t("title")}</h1>
           <p className={cn("mt-0.5 text-[12.5px]", MUTED)}>
             {business
-              ? "تقارير تبنيها من عملائك المحتملين وصفقاتك وعملائك ونشاط فريقك."
+              ? "تقارير جاهزة عن عملائك المحتملين ومبيعاتك وفريقك، وتقارير تبنيها بنفسك."
               : t("subtitle")}
           </p>
         </div>
       </div>
 
-      {business ? (
-        <Link
-          href={ROUTES.businessReports}
-          className="inline-flex w-fit items-center gap-1.5 text-[12.5px] font-semibold text-[#5b6b85] hover:text-[#0b1738]"
-        >
-          كل التقارير
-        </Link>
-      ) : null}
-
-      <div className={cn("flex flex-wrap gap-2", business && "hidden")}>
+      <div className="flex flex-wrap gap-2">
         <button
           type="button"
           onClick={() => setSelectedTab("ready")}
@@ -888,8 +925,10 @@ export function ReportsOverviewPage() {
 
       {activeTab === "ready" ? (
         <ReportsTab
-          reports={[...bespokeReadyReports, ...visibleSystemReports]}
-          loading={loadingReady}
+          reports={
+            business ? (businessReady ?? []) : [...bespokeReadyReports, ...visibleSystemReports]
+          }
+          loading={business ? businessReady === null : loadingReady}
           showOwner={false}
           title={t("readyTab.title")}
           subtitle={t("readyTab.subtitle")}

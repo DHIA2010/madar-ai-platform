@@ -465,6 +465,9 @@ export class BusinessService {
   ) {
     this.team = new BusinessTeamService(db, now)
     this.customers = new BusinessCustomersService(db, now)
+    // Made here, not where it is declared: on the server a field's own starting value is set
+    // before `db` is, and the reports would be left without a database.
+    this.reports = new BusinessReportsService(db, now)
   }
 
   // The customers, and everything that happened with each one (customers.ts).
@@ -1190,7 +1193,7 @@ export class BusinessService {
   }
 
   // The ready reports over the sales flow's records (business/reports.ts).
-  readonly reports = new BusinessReportsService(this.db, () => this.now())
+  readonly reports: BusinessReportsService
 
   // Whether the organization signed up to Madar Business (or Madar's staff moved it there).
   // Asked on every request, so the answer is kept for half a minute.

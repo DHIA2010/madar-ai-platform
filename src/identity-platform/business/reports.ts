@@ -44,6 +44,7 @@ export const BUSINESS_REPORTS = [
     description: "كل مصدر وما جاء به في الفترة: كم سجّل، كم تأهّل، كم صفقة كُسبت وإيرادها.",
     ranged: true,
     group: "العملاء المحتملون",
+    category: "biz_leads",
   },
   {
     key: "lead-statuses",
@@ -51,6 +52,7 @@ export const BUSINESS_REPORTS = [
     description: "أين يقف من سجّلوا في الفترة: جديد، تم التواصل، مؤهل، مستبعد، أو أصبح عميلًا.",
     ranged: true,
     group: "العملاء المحتملون",
+    category: "biz_leads",
   },
   {
     key: "pipeline",
@@ -58,6 +60,7 @@ export const BUSINESS_REPORTS = [
     description: "الصفقات المفتوحة الآن في كل مرحلة: عددها وقيمتها، وكم يومًا مضى عليها.",
     ranged: false,
     group: "المبيعات",
+    category: "biz_sales",
   },
   {
     key: "won-lost",
@@ -65,6 +68,7 @@ export const BUSINESS_REPORTS = [
     description: "ما أُغلق في كل شهر من الفترة: المكسوب والخاسر وقيمتهما ونسبة الكسب.",
     ranged: true,
     group: "المبيعات",
+    category: "biz_sales",
   },
   {
     key: "lost-reasons",
@@ -72,6 +76,7 @@ export const BUSINESS_REPORTS = [
     description: "لماذا خُسرت صفقات الفترة: كل سبب وعدد صفقاته وقيمتها.",
     ranged: true,
     group: "المبيعات",
+    category: "biz_sales",
   },
   {
     key: "salespeople",
@@ -79,6 +84,7 @@ export const BUSINESS_REPORTS = [
     description: "كل مندوب في الفترة: عملاؤه، صفقاته المفتوحة، ما كسبه وما خسره.",
     ranged: true,
     group: "الفريق",
+    category: "biz_team",
   },
   {
     key: "team-activity",
@@ -86,6 +92,7 @@ export const BUSINESS_REPORTS = [
     description: "من تواصل وكم مرة في الفترة: مكالمات، اجتماعات، مهام، تعليقات ورسائل واتساب.",
     ranged: true,
     group: "الفريق",
+    category: "biz_team",
   },
   {
     key: "top-customers",
@@ -93,6 +100,7 @@ export const BUSINESS_REPORTS = [
     description: "العملاء مرتبون بما اشتروه في الفترة، مع ما هو مفتوح معهم الآن.",
     ranged: true,
     group: "العملاء",
+    category: "biz_customers",
   },
 ] as const
 

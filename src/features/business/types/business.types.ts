@@ -286,6 +286,8 @@ export interface BusinessReportMeta {
   // False: the report shows things as they stand now, whatever the period.
   ranged: boolean
   group: string
+  // The key of that group, for the list's category filter.
+  category: string
 }
 export interface BusinessReportColumn {
   key: string
