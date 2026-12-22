@@ -258,6 +258,22 @@ describe("BusinessSocialService", () => {
         },
       ])
     )
+    // Instagram's other shape for the same thing (a "change" of the field "messages"): the
+    // same person, so it joins their conversation.
+    await receive({
+      object: "instagram",
+      entry: [
+        {
+          id: "ig-1",
+          changes: [
+            {
+              field: "messages",
+              value: { sender: { id: "igsid-1" }, message: { mid: "ig.2", text: "هل وصلت؟" } },
+            },
+          ],
+        },
+      ],
+    })
     listed = await inbox.list(org)
     const instagram = listed.items.find((chat) => chat.channel === "instagram")!
     // One channel at a time, with its own numbers; the channels' totals stay whole.
@@ -266,8 +282,9 @@ describe("BusinessSocialService", () => {
     expect(onlyInstagram.counts).toEqual({ all: 1, waiting: 1, unread: 1 })
     expect(onlyInstagram.channels).toEqual({ all: 2, whatsapp: 0, messenger: 1, instagram: 1 })
     expect((await inbox.list(org, "waiting", "messenger")).items).toEqual([])
-    expect(instagram).toMatchObject({ name: "fahad.shop", status: "handoff", lastText: "صورة" })
+    expect(instagram).toMatchObject({ name: "fahad.shop", status: "handoff" })
     let thread = await inbox.thread(org, instagram.id)
+    expect(thread.messages.map((message) => message.body)).toContain("هل وصلت؟")
     expect(thread.messages[0].media).toMatchObject({ kind: "image" })
     const shown = await inbox.mediaOf(org, instagram.id, thread.messages[0].id)
     expect(shown).toMatchObject({ mime: "image/jpeg" })

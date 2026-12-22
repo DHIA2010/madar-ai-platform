@@ -204,6 +204,17 @@ interface StoredMedia {
   name: string | null
 }
 
+// One message as Messenger's and Instagram's webhooks carry it.
+interface SocialEvent {
+  sender?: { id?: string }
+  message?: {
+    mid?: string
+    text?: string
+    is_echo?: boolean
+    attachments?: Array<{ type?: string; payload?: { url?: string } }>
+  }
+}
+
 // A picture, file, video or sound as WhatsApp's webhook names it.
 interface IncomingMedia {
   id?: string
@@ -793,22 +804,35 @@ export class BusinessInboxService {
       object?: string
       entry?: Array<{
         id?: string
-        messaging?: Array<{
-          sender?: { id?: string }
-          message?: {
-            mid?: string
-            text?: string
-            is_echo?: boolean
-            attachments?: Array<{ type?: string; payload?: { url?: string } }>
-          }
-        }>
+        messaging?: SocialEvent[]
+        // Instagram also sends a message as a "change" of the field "messages".
+        changes?: Array<{ field?: string; value?: SocialEvent }>
       }>
     }
     const channel: SocialChannel | null =
       body?.object === "instagram" ? "instagram" : body?.object === "page" ? "messenger" : null
+    // One line per delivery from Meta (ids, counts and shapes only), before anything is decided,
+    // so "Meta sent nothing" can be told apart from "it came in a shape we skipped".
+    console.log(
+      JSON.stringify({
+        event: "business.social_delivery",
+        object: body?.object ?? null,
+        entries: (body?.entry ?? []).map((entry) => ({
+          account: entry.id ?? null,
+          messaging: entry.messaging?.length ?? 0,
+          changes: (entry.changes ?? []).map((change) => change.field ?? null),
+        })),
+      })
+    )
     if (!social || !channel) return
     for (const entry of body.entry ?? []) {
-      if (!entry.id || !entry.messaging?.length) continue
+      const events = [
+        ...(entry.messaging ?? []),
+        ...(entry.changes ?? [])
+          .filter((change) => change.field === "messages" && change.value)
+          .map((change) => change.value as SocialEvent),
+      ]
+      if (!entry.id || events.length === 0) continue
       const organizationId = await social.ownerOf(channel, entry.id)
       // One line per event Meta sends (ids and counts only), so "it didn't arrive" can be told
       // apart from "it arrived for a Page nobody connected".
@@ -817,13 +841,13 @@ export class BusinessInboxService {
           event: "business.social_webhook",
           channel,
           account: entry.id,
-          messages: entry.messaging.length,
+          messages: events.length,
           connected: Boolean(organizationId),
         })
       )
       if (!organizationId || !(await this.deps.isBusiness(organizationId))) continue
       let context: SocialContext | null | undefined
-      for (const event of entry.messaging) {
+      for (const event of events) {
         const from = event.sender?.id
         const message = event.message
         // The company's own messages come back as echoes; a read receipt has no message.

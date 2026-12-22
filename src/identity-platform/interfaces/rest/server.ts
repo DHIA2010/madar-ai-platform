@@ -2837,6 +2837,10 @@ export function createIdentityApiServer(
           return send(503, { code: "WHATSAPP_NOT_CONFIGURED", message: "Unavailable." })
         const rawBody = await readRawBody(request)
         if (!verifyWhatsAppSignature(rawBody, request.headers["x-hub-signature-256"], appSecret)) {
+          // Said in the log: a delivery refused here is otherwise invisible.
+          console.warn(
+            JSON.stringify({ event: "meta.webhook_bad_signature", bytes: rawBody.length })
+          )
           return send(401, { code: "INVALID_SIGNATURE", message: "Invalid signature." })
         }
         let payload: unknown = null
