@@ -133,16 +133,20 @@ export function subscribeAppWebhook(input: {
   callbackUrl: string
   verifyToken: string
   version?: string
+  // Another of the app's webhook objects ("page", "instagram") and its fields, for the
+  // Messenger and Instagram messages of Madar Business's inbox.
+  object?: string
+  fields?: string
 }) {
   return graphRequest<{ success: boolean }>(
     "POST",
     `/${encodeURIComponent(input.appId)}/subscriptions`,
     { token: `${input.appId}|${input.appSecret}`, version: input.version },
     {
-      object: "whatsapp_business_account",
+      object: input.object ?? "whatsapp_business_account",
       callback_url: input.callbackUrl,
       verify_token: input.verifyToken,
-      fields: "messages,message_template_status_update",
+      fields: input.fields ?? "messages,message_template_status_update",
     }
   )
 }

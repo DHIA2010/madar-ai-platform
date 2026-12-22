@@ -92,13 +92,21 @@ const refuse = (code: string, message: string, status = 409) =>
 
 export class BusinessSocialService {
   private readonly graph: GraphCall
+  private readonly appWebhooks: (() => Promise<void>) | null
   private readonly now: () => Date
 
   constructor(
     private readonly db: PostgresDatabase,
     private readonly app: () => Promise<SocialApp>,
-    options: { graph?: GraphCall; now?: () => Date } = {}
+    options: {
+      graph?: GraphCall
+      now?: () => Date
+      // Asks Meta, as the app itself, to send it the messages of Pages and of Instagram
+      // accounts at all (the app-level half of the subscription; a Page's own is below).
+      appWebhooks?: () => Promise<void>
+    } = {}
   ) {
+    this.appWebhooks = options.appWebhooks ?? null
     this.graph = options.graph ?? callGraph
     this.now = options.now ?? (() => new Date())
   }
@@ -274,6 +282,11 @@ export class BusinessSocialService {
     // Meta sends a Page's messages only to the apps the Page subscribed.
     let problem: string | null = null
     try {
+      await this.appWebhooks?.()
+    } catch (error) {
+      problem = `app webhooks: ${error instanceof Error ? error.message.slice(0, 300) : "refused"}`
+    }
+    try {
       await this.graph({
         url: `${app.graphUrl}/${page.id}/subscribed_apps`,
         method: "POST",
@@ -281,7 +294,8 @@ export class BusinessSocialService {
         query: { subscribed_fields: "messages" },
       })
     } catch (error) {
-      problem = error instanceof Error ? error.message.slice(0, 500) : "Meta refused."
+      const refused = error instanceof Error ? error.message.slice(0, 500) : "Meta refused."
+      problem = problem ? `${problem} | ${refused}` : refused
     }
     if (page.missing?.length) {
       problem = `missing permissions: ${page.missing.join(", ")}${problem ? ` | ${problem}` : ""}`

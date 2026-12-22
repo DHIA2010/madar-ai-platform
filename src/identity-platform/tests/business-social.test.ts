@@ -84,7 +84,13 @@ beforeEach(async () => {
       seal: (text) => `sealed:${text}`,
       open: (sealed) => sealed.replace(/^sealed:/, ""),
     }),
-    { graph, now: () => now }
+    {
+      graph,
+      now: () => now,
+      appWebhooks: async () => {
+        calls.push({ method: "POST", path: "/app/subscriptions" })
+      },
+    }
   )
   const business = new BusinessService(database, null, null)
   inbox = new BusinessInboxService(database, {
@@ -133,6 +139,8 @@ describe("BusinessSocialService", () => {
     expect(
       calls.some((call) => call.method === "POST" && call.path === "/page-1/subscribed_apps")
     ).toBe(true)
+    // The app itself asked for Pages' and Instagram accounts' messages.
+    expect(calls.some((call) => call.path === "/app/subscriptions")).toBe(true)
     // The sign-in is used once.
     expect(await social.complete("code", stateOf(url))).toBe("state_invalid")
     // The Page's access is kept sealed.

@@ -175,6 +175,7 @@ import { PromotionsService } from "../../promotions/service"
 import { ExpensesService } from "../../expenses/expenses-service"
 import { TaxRatesService } from "../../tax/tax-rates-service"
 import { ZatcaDevicesService } from "../../zatca/zatca-devices-service"
+import { subscribeAppWebhook } from "../../whatsapp/cloud-api"
 import { AwsSecretsWhatsAppCredentialsSource } from "../../whatsapp/credentials"
 import { applyWhatsAppStatuses, WhatsAppInvoiceSender } from "../../whatsapp/invoice-sender"
 import { WhatsAppTemplatesService } from "../../whatsapp/templates"
@@ -247,7 +248,7 @@ import {
   registerInstagramAgent,
 } from "../../instagram/agent"
 import { InstagramGraph } from "../../instagram/graph"
-import { whatsAppMetaApp } from "../../instagram/meta-app"
+import { INSTAGRAM_REDIRECT_URI, whatsAppMetaApp } from "../../instagram/meta-app"
 import {
   InstagramConnector,
   InstagramPublisher,
@@ -1724,13 +1725,37 @@ export function createIdentityApiServer(
     // (the WhatsApp one), coming back to the address that app already knows.
     const platform = whatsAppPlatformService
     business.social = platform
-      ? new BusinessSocialService(container.infrastructure.database, async () => {
-          const [app, { apiVersion }] = await Promise.all([
-            whatsAppMetaApp(platform),
-            platform.appCredentials(),
-          ])
-          return { ...app, graphUrl: `https://graph.facebook.com/${apiVersion}` }
-        })
+      ? new BusinessSocialService(
+          container.infrastructure.database,
+          async () => {
+            const [app, { apiVersion }] = await Promise.all([
+              whatsAppMetaApp(platform),
+              platform.appCredentials(),
+            ])
+            return { ...app, graphUrl: `https://graph.facebook.com/${apiVersion}` }
+          },
+          {
+            // Pages' and Instagram accounts' messages come to the address WhatsApp's do.
+            appWebhooks: async () => {
+              const [{ appId, appSecret, apiVersion }, verifyToken] = await Promise.all([
+                platform.appCredentials(),
+                platform.verifyToken(),
+              ])
+              const callbackUrl = `${new URL(INSTAGRAM_REDIRECT_URI).origin}/v1/public/webhooks/whatsapp`
+              for (const object of ["page", "instagram"]) {
+                await subscribeAppWebhook({
+                  appId,
+                  appSecret,
+                  callbackUrl,
+                  verifyToken,
+                  version: apiVersion,
+                  object,
+                  fields: "messages",
+                })
+              }
+            },
+          }
+        )
       : null
     business.inbox = new BusinessInboxService(container.infrastructure.database, {
       social: business.social,
