@@ -20,6 +20,9 @@ let now = new Date("2026-12-22T10:00:00Z")
 let sent: Array<{ to: string; body: string }>
 let asked: ReplyRequest[]
 let next: WrittenReply | Error
+// WhatsApp's media store, stood in for: what was uploaded and what was sent from it.
+let stored: Map<string, { bytes: Buffer; mimeType: string }>
+let files: Array<{ to: string; kind: string; mediaId: string; caption?: string | null }>
 
 beforeEach(async () => {
   const mem = newDb({ autoCreateForeignKeyIndices: true })
@@ -54,6 +57,8 @@ beforeEach(async () => {
   now = new Date("2026-12-22T10:00:00Z")
   sent = []
   asked = []
+  stored = new Map([["meta.in.1", { bytes: Buffer.from("a picture"), mimeType: "image/jpeg" }]])
+  files = []
   next = { reply: "أهلًا بك، نعمل من 9 صباحًا إلى 9 مساءً.", handoff: false }
   const business = new BusinessService(database, null, null)
   let wamid = 0
@@ -72,6 +77,23 @@ beforeEach(async () => {
       sent.push({ to, body })
       wamid += 1
       return `wamid.out.${wamid}`
+    },
+    media: {
+      upload: async (_auth, _phoneNumberId, file) => {
+        const id = `meta.up.${stored.size}`
+        stored.set(id, { bytes: file.bytes, mimeType: file.mimeType })
+        return id
+      },
+      send: async (_auth, _phoneNumberId, message) => {
+        files.push(message)
+        wamid += 1
+        return `wamid.out.${wamid}`
+      },
+      download: async (_auth, mediaId) => {
+        const file = stored.get(mediaId)
+        if (!file) throw new Error("gone")
+        return file
+      },
     },
     now: () => now,
   })
@@ -188,13 +210,21 @@ describe("BusinessInboxService", () => {
     next = { reply: "سأحوّل سؤالك للطبيب ليرد عليك قريبًا.", handoff: true }
     await receive("عندي ألم في ضرسي، وش آخذ دواء؟")
     thread = await inbox.thread(org, chat.id)
-    expect(thread).toMatchObject({ status: "handoff", aiEnabled: false })
+    expect(thread).toMatchObject({ status: "handoff", aiEnabled: true })
     expect(sent).toHaveLength(2)
     expect((await inbox.list(org, "waiting")).items).toHaveLength(1)
-    // From here the AI stays quiet.
-    await receive("؟؟")
-    expect(sent).toHaveLength(2)
-    expect(asked).toHaveLength(2)
+    // While the customer waits for a person, the AI still answers what the company wrote the
+    // answer to, and the conversation stays waiting.
+    next = { reply: "الكشف 150 ريالًا.", handoff: false }
+    await receive("وكم سعر الكشف؟")
+    expect(asked[2].waitingForPerson).toBe(true)
+    expect(sent.at(-1)).toEqual({ to: "966551230001", body: "الكشف 150 ريالًا." })
+    expect((await inbox.thread(org, chat.id)).status).toBe("handoff")
+    // What it can't answer it leaves to the person, without saying so a second time.
+    next = { reply: "سأحوّل سؤالك للفريق.", handoff: true }
+    await receive("وش أفضل مسكّن؟")
+    expect(sent).toHaveLength(3)
+    expect(asked).toHaveLength(4)
 
     // A person takes over, by name. Meta's word on the message is kept.
     thread = await inbox.reply(org, chat.id, "تفضّلي بزيارتنا غدًا الساعة 5.", user)
@@ -205,9 +235,12 @@ describe("BusinessInboxService", () => {
     })
     expect(thread).toMatchObject({ status: "open", aiEnabled: false })
     await inbox.handleWebhook({
-      entry: [{ changes: [{ value: { statuses: [{ id: "wamid.out.3", status: "read" }] } }] }],
+      entry: [{ changes: [{ value: { statuses: [{ id: "wamid.out.4", status: "read" }] } }] }],
     })
     expect((await inbox.thread(org, chat.id)).messages.at(-1)?.status).toBe("read")
+    // The person answered: the AI is quiet here from now on.
+    await receive("تمام")
+    expect(asked).toHaveLength(4)
 
     // Given back to the AI, it answers again.
     await inbox.setAi(org, chat.id, true)
@@ -245,5 +278,92 @@ describe("BusinessInboxService", () => {
     )
     // Another company cannot read or answer it.
     await expect(inbox.thread(shop, chat.id)).rejects.toMatchObject({ code: "BUSINESS_NOT_FOUND" })
+  })
+
+  it("shows the pictures and files people send, and sends the team's own", async () => {
+    await save(true)
+    // A picture with a line under it, as WhatsApp sends it.
+    await inbox.handleWebhook({
+      entry: [
+        {
+          changes: [
+            {
+              value: {
+                metadata: { phone_number_id: "8800" },
+                contacts: [{ wa_id: "966551230001", profile: { name: "سارة الحربي" } }],
+                messages: [
+                  {
+                    id: "wamid.pic",
+                    from: "966551230001",
+                    type: "image",
+                    image: { id: "meta.in.1", mime_type: "image/jpeg", caption: "هذي الأشعة" },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    })
+    await inbox.idle()
+    const [chat] = (await inbox.list(org)).items
+    // A person looks at a picture: the AI does not guess.
+    expect(chat).toMatchObject({ status: "handoff", lastText: "هذي الأشعة" })
+    expect(sent).toEqual([])
+    let thread = await inbox.thread(org, chat.id)
+    expect(thread.messages[0]).toMatchObject({
+      body: "هذي الأشعة",
+      media: { kind: "image", mime: "image/jpeg", name: null },
+    })
+    const shown = await inbox.mediaOf(org, chat.id, thread.messages[0].id)
+    expect(Buffer.from(shown.content, "base64").toString()).toBe("a picture")
+    // Not another company's to open.
+    await expect(inbox.mediaOf(shop, chat.id, thread.messages[0].id)).rejects.toMatchObject({
+      code: "BUSINESS_NOT_FOUND",
+    })
+
+    // The team sends a file back, with a line under it.
+    thread = await inbox.attach(
+      org,
+      chat.id,
+      {
+        name: "عرض السعر.pdf",
+        mime: "application/pdf",
+        data: Buffer.from("the offer").toString("base64"),
+        caption: "تفضّلي عرض السعر",
+      },
+      user
+    )
+    expect(files).toEqual([
+      expect.objectContaining({
+        to: "966551230001",
+        kind: "document",
+        caption: "تفضّلي عرض السعر",
+        filename: "عرض السعر.pdf",
+      }),
+    ])
+    expect(thread.messages.at(-1)).toMatchObject({
+      sender: "agent",
+      senderName: "ريم العتيبي",
+      body: "تفضّلي عرض السعر",
+      media: { kind: "document", name: "عرض السعر.pdf" },
+    })
+    expect(thread).toMatchObject({ status: "open", aiEnabled: false, lastText: "تفضّلي عرض السعر" })
+    const back = await inbox.mediaOf(org, chat.id, thread.messages.at(-1)!.id)
+    expect(Buffer.from(back.content, "base64").toString()).toBe("the offer")
+
+    // What WhatsApp would refuse is refused here first, and so is a file after the 24 hours.
+    await expect(
+      inbox.attach(
+        org,
+        chat.id,
+        { name: "a.exe", mime: "application/x-msdownload", data: "AA==" },
+        user
+      )
+    ).rejects.toMatchObject({ code: "BUSINESS_INBOX_FILE_TYPE" })
+    now = new Date("2026-12-23T10:30:00Z")
+    await expect(
+      inbox.attach(org, chat.id, { name: "a.png", mime: "image/png", data: "AA==" }, user)
+    ).rejects.toMatchObject({ code: "WHATSAPP_WINDOW_CLOSED" })
   })
 })

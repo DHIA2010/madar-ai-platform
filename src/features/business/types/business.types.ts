@@ -263,7 +263,19 @@ export interface InboxMessage {
   body: string
   status: string
   error: string | null
+  // A picture or a file: fetched by the message's id when it is shown or opened.
+  media: {
+    kind: "image" | "document" | "video" | "audio"
+    mime: string
+    name: string | null
+  } | null
   at: string
+}
+export interface InboxMediaFile {
+  mime: string
+  name: string | null
+  // base64
+  content: string
 }
 export interface InboxThread extends InboxConversation {
   messages: InboxMessage[]

@@ -31,7 +31,12 @@ import {
   businessTeamMemberSchema,
   businessTimelineSchema,
 } from "../../business/schemas"
-import { inboxAiSchema, inboxReplySchema, inboxSettingsSchema } from "../../business/inbox"
+import {
+  inboxAiSchema,
+  inboxAttachSchema,
+  inboxReplySchema,
+  inboxSettingsSchema,
+} from "../../business/inbox"
 import type { BusinessSearchService } from "../../business/search"
 import type { BusinessService } from "../../business/service"
 import type { BusinessSubscriptionsService } from "../../business/subscriptions"
@@ -316,7 +321,12 @@ export async function handleBusinessRoute(input: {
         )
       }
     }
-    const chat = path.match(new RegExp(`^/inbox/${UUID}(/reply|/ai)?$`))
+    // The picture or file of one message.
+    const file = path.match(new RegExp(`^/inbox/${UUID}/media/${UUID}$`))
+    if (file && method === "GET") {
+      return send(200, await inbox.mediaOf(org, file[1], file[2]))
+    }
+    const chat = path.match(new RegExp(`^/inbox/${UUID}(/reply|/attach|/ai)?$`))
     if (chat) {
       const [, id, action] = chat
       if (!action && method === "GET") return send(200, await inbox.thread(org, id))
@@ -324,6 +334,13 @@ export async function handleBusinessRoute(input: {
         requireManage()
         const { text } = inboxReplySchema.parse(await body())
         return send(201, await inbox.reply(org, id, text, actor.userId))
+      }
+      if (action === "/attach" && method === "POST") {
+        requireManage()
+        return send(
+          201,
+          await inbox.attach(org, id, inboxAttachSchema.parse(await body()), actor.userId)
+        )
       }
       if (action === "/ai" && method === "POST") {
         requireManage()

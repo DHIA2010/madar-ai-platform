@@ -2,7 +2,18 @@
 
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { Bot, MessageCircle, Send, Settings2, UserRound } from "lucide-react"
+import {
+  Bot,
+  Download,
+  FileText,
+  MessageCircle,
+  Paperclip,
+  Play,
+  Send,
+  Settings2,
+  UserRound,
+  X,
+} from "lucide-react"
 import { toast } from "sonner"
 
 import { cn } from "@/lib/utils"
@@ -17,6 +28,7 @@ import { businessService } from "../services/business.service"
 import type {
   InboxConversation,
   InboxFilter,
+  InboxMessage,
   InboxSettings,
   InboxThread,
 } from "../types/business.types"
@@ -54,6 +66,123 @@ const STATUS_WORD: Record<string, string> = {
   delivered: "وصلت",
   read: "قُرئت",
   failed: "لم تصل",
+}
+
+// What the team may attach, and how big: WhatsApp's own limits.
+const ATTACHABLE =
+  "image/jpeg,image/png,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,video/mp4"
+const IMAGE_MAX = 5_000_000
+const FILE_MAX = 16_000_000
+const KIND_WORD = { image: "صورة", document: "ملف", video: "فيديو", audio: "مقطع صوتي" } as const
+
+function readBase64(file: File) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "")
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(file)
+  })
+}
+
+// Files already fetched in this visit, so the page's refresh doesn't fetch them again.
+const fetched = new Map<string, Promise<string>>()
+function fileUrl(chatId: string, messageId: string) {
+  const known = fetched.get(messageId)
+  if (known) return known
+  const loading = businessService
+    .inboxMedia(chatId, messageId)
+    .then((file) => `data:${file.mime};base64,${file.content}`)
+  fetched.set(messageId, loading)
+  loading.catch(() => fetched.delete(messageId))
+  return loading
+}
+
+// A message's picture or file. A picture shows by itself; the rest is fetched when asked for.
+function MessageMedia({ chatId, message }: { chatId: string; message: InboxMessage }) {
+  const media = message.media
+  const [url, setUrl] = useState<string | null>(null)
+  const [state, setState] = useState<"idle" | "loading" | "gone">("idle")
+  const isImage = media?.kind === "image"
+  const messageId = message.id
+
+  useEffect(() => {
+    if (!isImage) return
+    let live = true
+    fileUrl(chatId, messageId)
+      .then((found) => {
+        if (live) setUrl(found)
+      })
+      .catch(() => {
+        if (live) setState("gone")
+      })
+    return () => {
+      live = false
+    }
+  }, [chatId, messageId, isImage])
+
+  if (!media) return null
+  const name = media.name || KIND_WORD[media.kind]
+  if (state === "gone") {
+    return (
+      <p className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
+        {KIND_WORD[media.kind]} لم يعد متاحًا (واتساب يحتفظ بالملفات 30 يومًا).
+      </p>
+    )
+  }
+  const open = async (save: boolean) => {
+    setState("loading")
+    try {
+      const found = await fileUrl(chatId, messageId)
+      if (save) {
+        const link = document.createElement("a")
+        link.href = found
+        link.download = name
+        link.click()
+      } else {
+        setUrl(found)
+      }
+      setState("idle")
+    } catch {
+      setState("gone")
+    }
+  }
+
+  if (isImage) {
+    return url ? (
+      <button type="button" className="block" title="حفظ الصورة" onClick={() => void open(true)}>
+        {/* eslint-disable-next-line @next/next/no-img-element -- a data: address, not a file of ours */}
+        <img src={url} alt={name} className="max-h-64 max-w-full rounded-lg object-contain" />
+      </button>
+    ) : (
+      <div className="h-40 w-56 max-w-full animate-pulse rounded-lg bg-muted" />
+    )
+  }
+  if (url && media.kind === "audio") return <audio controls src={url} className="max-w-full" />
+  if (url && media.kind === "video") {
+    return <video controls src={url} className="max-h-72 max-w-full rounded-lg" />
+  }
+  const playable = media.kind === "audio" || media.kind === "video"
+  return (
+    <button
+      type="button"
+      disabled={state === "loading"}
+      onClick={() => void open(!playable)}
+      className="flex max-w-full items-center gap-2.5 rounded-lg border border-border/70 bg-background/60 px-3 py-2 text-start hover:bg-background disabled:opacity-60"
+    >
+      {playable ? (
+        <Play className="size-4 shrink-0 text-primary" />
+      ) : (
+        <FileText className="size-4 shrink-0 text-primary" />
+      )}
+      <span
+        className="min-w-0 flex-1 truncate text-[12.5px] font-semibold text-foreground"
+        dir="auto"
+      >
+        {name}
+      </span>
+      {playable ? null : <Download className="size-3.5 shrink-0 text-muted-foreground" />}
+    </button>
+  )
 }
 
 function SettingsDialog({
@@ -239,6 +368,8 @@ function Thread({
 }) {
   const thread = useLoad(() => businessService.inboxThread(id), [id])
   const [text, setText] = useState("")
+  const [file, setFile] = useState<File | null>(null)
+  const picker = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const end = useRef<HTMLDivElement>(null)
   const data = thread.data
@@ -254,19 +385,38 @@ function Thread({
     end.current?.scrollIntoView({ block: "end" })
   }, [count, id])
 
+  function pick(chosen: File | undefined) {
+    if (!chosen) return
+    const max = chosen.type.startsWith("image/") ? IMAGE_MAX : FILE_MAX
+    if (chosen.size > max) {
+      toast.error(
+        chosen.type.startsWith("image/")
+          ? "الصورة أكبر من 5 ميجابايت، وهو حد واتساب."
+          : "الملف أكبر من 16 ميجابايت، وهو حد واتساب."
+      )
+      return
+    }
+    setFile(chosen)
+  }
+
   async function act(work: () => Promise<InboxThread>, done?: string) {
     setBusy(true)
     try {
       thread.setData(await work())
       onChanged()
       if (done) toast.success(done)
+      return true
     } catch (error) {
       const closed = error instanceof Error && /WINDOW_CLOSED|24 hours/i.test(error.message)
+      const kind = error instanceof Error && /FILE_TYPE|kind of file/i.test(error.message)
       toast.error(
         closed
           ? "مرّ أكثر من 24 ساعة على آخر رسالة من العميل، وواتساب لا يسمح بالرد الحر بعدها."
-          : "تعذّر الإرسال. حاول مرة أخرى."
+          : kind
+            ? "واتساب لا يقبل هذا النوع من الملفات. جرّب صورة (JPG أو PNG) أو PDF أو ملف أوفيس."
+            : "تعذّر الإرسال. حاول مرة أخرى."
       )
+      return false
     } finally {
       setBusy(false)
     }
@@ -346,12 +496,18 @@ function Thread({
                     {message.sender === "ai" ? "المساعد الآلي" : message.senderName || "الفريق"}
                   </p>
                 ) : null}
-                <p
-                  className="whitespace-pre-wrap break-words text-[13px] leading-6 text-foreground"
-                  dir="auto"
-                >
-                  {message.body}
-                </p>
+                {message.media ? <MessageMedia chatId={id} message={message} /> : null}
+                {message.body ? (
+                  <p
+                    className={cn(
+                      "whitespace-pre-wrap break-words text-[13px] leading-6 text-foreground",
+                      message.media && "mt-1.5"
+                    )}
+                    dir="auto"
+                  >
+                    {message.body}
+                  </p>
+                ) : null}
                 <p className="mt-0.5 text-end text-[10.5px] text-muted-foreground tabular-nums">
                   {when(message.at)}
                   {ours && STATUS_WORD[message.status] ? ` · ${STATUS_WORD[message.status]}` : ""}
@@ -367,23 +523,83 @@ function Thread({
         <div className="border-t border-border/70 p-3">
           {open ? (
             <form
-              className="flex items-end gap-2"
+              className="flex flex-wrap items-end gap-2"
               onSubmit={(event) => {
                 event.preventDefault()
                 const body = text.trim()
-                if (!body) return
-                void act(() => businessService.replyInbox(id, body)).then(() => setText(""))
+                if (!body && !file) return
+                const sending = file
+                void act(async () =>
+                  sending
+                    ? businessService.attachInbox(id, {
+                        name: sending.name,
+                        mime: sending.type || "application/octet-stream",
+                        data: await readBase64(sending),
+                        caption: body || undefined,
+                      })
+                    : businessService.replyInbox(id, body)
+                ).then((sent) => {
+                  if (!sent) return
+                  setText("")
+                  setFile(null)
+                })
               }}
             >
+              {file ? (
+                <p className="flex w-full items-center gap-2 rounded-lg bg-muted px-3 py-1.5 text-xs text-foreground">
+                  <Paperclip className="size-3.5 shrink-0 text-primary" />
+                  <span className="min-w-0 flex-1 truncate font-semibold" dir="auto">
+                    {file.name}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="إزالة المرفق"
+                    className="text-muted-foreground hover:text-foreground"
+                    onClick={() => setFile(null)}
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </p>
+              ) : null}
+              <input
+                ref={picker}
+                type="file"
+                accept={ATTACHABLE}
+                className="hidden"
+                onChange={(event) => {
+                  pick(event.target.files?.[0])
+                  event.target.value = ""
+                }}
+              />
+              <AppButton
+                type="button"
+                variant="outline"
+                size="icon"
+                aria-label="إرفاق صورة أو ملف"
+                title="إرفاق صورة أو ملف"
+                disabled={busy}
+                onClick={() => picker.current?.click()}
+              >
+                <Paperclip />
+              </AppButton>
               <textarea
                 rows={2}
                 value={text}
                 maxLength={3500}
                 onChange={(event) => setText(event.target.value)}
-                placeholder="اكتب ردك. إرسالك يوقف الرد الآلي لهذه المحادثة."
+                placeholder={
+                  file
+                    ? "اكتب سطرًا مع المرفق (اختياري)."
+                    : "اكتب ردك. إرسالك يوقف الرد الآلي لهذه المحادثة."
+                }
                 className="min-h-[44px] flex-1 resize-none rounded-[12px] border border-border bg-transparent px-3 py-2.5 text-[13px] outline-none focus:border-primary"
               />
-              <AppButton type="submit" icon={<Send />} loading={busy} disabled={!text.trim()}>
+              <AppButton
+                type="submit"
+                icon={<Send />}
+                loading={busy}
+                disabled={!text.trim() && !file}
+              >
                 إرسال
               </AppButton>
             </form>

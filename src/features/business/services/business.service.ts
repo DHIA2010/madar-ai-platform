@@ -30,6 +30,7 @@ import type {
   ImportResult,
   InboxConversation,
   InboxFilter,
+  InboxMediaFile,
   InboxSettings,
   InboxThread,
   InvoiceStatus,
@@ -170,6 +171,12 @@ export const businessService = {
   inboxThread: (id: string) => client.get<InboxThread>(path("inbox", id)),
   replyInbox: (id: string, text: string) =>
     client.post<{ text: string }, InboxThread>(path("inbox", id, "reply"), { text }),
+  attachInbox: (
+    id: string,
+    input: { name: string; mime: string; data: string; caption?: string }
+  ) => client.post<typeof input, InboxThread>(path("inbox", id, "attach"), input),
+  inboxMedia: (id: string, messageId: string) =>
+    client.get<InboxMediaFile>(path("inbox", id, "media", messageId)),
   setInboxAi: (id: string, on: boolean) =>
     client.post<{ on: boolean }, InboxThread>(path("inbox", id, "ai"), { on }),
   inboxSettings: () => client.get<InboxSettings>(path("inbox", "settings")),

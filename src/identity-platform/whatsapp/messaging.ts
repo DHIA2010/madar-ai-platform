@@ -52,6 +52,64 @@ export async function uploadMedia(
   return result.id
 }
 
+// A picture, file, video or sound already in WhatsApp's media store, sent as a plain message
+// (inside the 24 hours, like any direct message). A caption goes with all but a sound.
+export async function sendMediaMessage(
+  auth: GraphAuth,
+  phoneNumberId: string,
+  message: {
+    to: string
+    kind: "image" | "document" | "video" | "audio"
+    mediaId: string
+    caption?: string | null
+    filename?: string | null
+  }
+): Promise<string> {
+  const media: Record<string, string> = { id: message.mediaId }
+  if (message.caption && message.kind !== "audio") media.caption = message.caption
+  if (message.filename && message.kind === "document") media.filename = message.filename
+  const path = `/${encodeURIComponent(phoneNumberId)}/messages`
+  const response = await fetch(`${baseUrl(auth.version)}${path}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${auth.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      messaging_product: "whatsapp",
+      recipient_type: "individual",
+      to: message.to,
+      type: message.kind,
+      [message.kind]: media,
+    }),
+  })
+  const result = await readResponse<{ messages?: Array<{ id: string }> }>(response, path)
+  const id = result.messages?.[0]?.id
+  if (!id) throw new WhatsAppApiError("Meta returned no message id.", 502, result)
+  return id
+}
+
+// Fetches a file from WhatsApp's media store: Meta answers with a short-lived address, read
+// with the same token. Meta keeps media for 30 days.
+export async function downloadMedia(
+  auth: GraphAuth,
+  mediaId: string
+): Promise<{ bytes: Buffer; mimeType: string }> {
+  const path = `/${encodeURIComponent(mediaId)}`
+  const found = await readResponse<{ url?: string; mime_type?: string }>(
+    await fetch(`${baseUrl(auth.version)}${path}`, {
+      headers: { Authorization: `Bearer ${auth.token}` },
+    }),
+    path
+  )
+  if (!found.url) throw new WhatsAppApiError("Meta returned no media address.", 502, found)
+  const response = await fetch(found.url, { headers: { Authorization: `Bearer ${auth.token}` } })
+  if (!response.ok) {
+    throw new WhatsAppApiError(`Media download failed (${response.status})`, response.status, null)
+  }
+  return {
+    bytes: Buffer.from(await response.arrayBuffer()),
+    mimeType: found.mime_type ?? response.headers.get("content-type") ?? "application/octet-stream",
+  }
+}
+
 export interface TemplateMessage {
   to: string
   templateName: string

@@ -7,7 +7,12 @@ import { z } from "zod"
 import { IdentityError } from "../application/errors/IdentityError"
 import type { PostgresDatabase } from "../infrastructure/postgres/database"
 import type { GraphAuth } from "../whatsapp/cloud-api"
-import { sendDirectMessage } from "../whatsapp/messaging"
+import {
+  downloadMedia,
+  sendDirectMessage,
+  sendMediaMessage,
+  uploadMedia,
+} from "../whatsapp/messaging"
 import { toWhatsAppNumber } from "../whatsapp/phone"
 
 // Madar Business: the conversations inbox. A person writes to the company's own WhatsApp
@@ -40,6 +45,47 @@ export const inboxSettingsSchema = z.object({
 })
 export const inboxReplySchema = z.object({ text: z.string().trim().min(1).max(3_500) })
 export const inboxAiSchema = z.object({ on: z.boolean() })
+// A picture or a file the team sends: its bytes as base64.
+export const inboxAttachSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  mime: z.string().trim().min(3).max(120),
+  data: z.string().min(1).max(22_500_000),
+  caption: z.string().trim().max(1_000).optional(),
+})
+
+type MediaKind = "image" | "document" | "video" | "audio"
+// What the team may send, and how big (WhatsApp's own limits, kept under).
+const SENDABLE: Record<string, { kind: MediaKind; maxBytes: number }> = {
+  "image/jpeg": { kind: "image", maxBytes: 5_000_000 },
+  "image/png": { kind: "image", maxBytes: 5_000_000 },
+  "application/pdf": { kind: "document", maxBytes: 16_000_000 },
+  "application/msword": { kind: "document", maxBytes: 16_000_000 },
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {
+    kind: "document",
+    maxBytes: 16_000_000,
+  },
+  "application/vnd.ms-excel": { kind: "document", maxBytes: 16_000_000 },
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+    kind: "document",
+    maxBytes: 16_000_000,
+  },
+  "application/vnd.ms-powerpoint": { kind: "document", maxBytes: 16_000_000 },
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": {
+    kind: "document",
+    maxBytes: 16_000_000,
+  },
+  "text/plain": { kind: "document", maxBytes: 16_000_000 },
+  "video/mp4": { kind: "video", maxBytes: 16_000_000 },
+}
+// What a message that is a file reads as in the list of conversations.
+const KIND_WORD: Record<MediaKind, string> = {
+  image: "صورة",
+  document: "ملف",
+  video: "فيديو",
+  audio: "مقطع صوتي",
+}
+// What is shown in the page; larger than this is not read into memory.
+const MAX_SHOWN_BYTES = 20_000_000
 
 // ---- the AI, behind an interface so tests can stand in for it ----
 
@@ -50,6 +96,9 @@ export interface ReplyRequest {
   customerName: string | null
   // Oldest first.
   history: Array<{ from: "customer" | "company"; text: string }>
+  // The customer was already told a person will answer. The AI still answers what the company
+  // wrote the answer to, and says nothing more about the rest.
+  waitingForPerson?: boolean
 }
 export interface WrittenReply {
   reply: string
@@ -85,11 +134,24 @@ ${request.instructions ? `تعليمات المنشأة لك:\n${request.instruc
 - إن طلب العميل التحدث مع موظف أو إنسان، أو كان غاضبًا أو يشتكي، فاعتذر بلطف وأخبره أن أحد أفراد الفريق سيتواصل معه، واجعل handoff = true.
 - لا تقدّم تشخيصًا طبيًا ولا وصف علاج ولا رأيًا قانونيًا أو ماليًا، مهما كان السؤال. اعرض حجز موعد أو تحويله لمختص، واجعل handoff = true.
 - إن أراد العميل الحجز أو الشراء أو عرض سعر: اجمع منه ما يلزم (الاسم، الخدمة، الوقت المناسب) في رسالة واحدة قصيرة، ثم اجعل handoff = true ليؤكد الفريق.
-- اكتب كما يكتب الناس في واتساب: رسالة قصيرة وواضحة، بلا عناوين ولا نقاط كثيرة ولا رموز تنسيق.
+- اكتب كما يكتب موظف حقيقي في واتساب: جملة أو جملتان على قدر السؤال، بلا عناوين ولا نقاط ولا رموز تنسيق، وبلا عبارات دعائية.
+- اسم العميل: اذكره في الترحيب الأول فقط. إن كان في المحادثة رد سابق من المنشأة فلا تذكر اسمه إطلاقًا، حتى لو ذُكر في الردود السابقة أو طلبته تعليمات المنشأة.
+- العروض والروابط (تجربة مجانية، رابط التسجيل، التواصل مع المبيعات): اذكرها فقط حين يسأل العميل عنها أو يُظهر رغبة في البدء، ومرة واحدة في المحادثة. إن ذُكر عرض أو رابط في رسالة سابقة من المنشأة فلا تكرره. هذه القاعدة تُقدَّم على أي تعليمات تطلب ذكرها في كل رد.
+- أجب عن السؤال فقط ثم توقف. لا تختم كل رسالة بسؤال أو دعوة، ولا تكرر افتتاحية واحدة (مثل «أيوه» أو «أبشر») في كل رسالة؛ نوّع كما يفعل الناس.
+- الرموز التعبيرية نادرة: واحد على الأكثر، وليس في كل رسالة.
 - رد بلغة العميل ولهجته (عربي أو إنجليزي).
 - لا تذكر أنك برنامج إلا إن سُئلت مباشرة، وحينها قل أنك المساعد الآلي للمنشأة.
 - handoff = false ما دمت تجيب إجابة كاملة من المعلومات.
-
+- كلما قلت للعميل إنك ستحوّل سؤاله أو إن الفريق سيرد عليه، فلا بد أن يكون handoff = true.
+${
+  request.waitingForPerson
+    ? `
+تنبيه: هذه المحادثة حُوّلت للفريق من قبل، والعميل يعلم أن أحد أفراد الفريق سيرد عليه. لذلك:
+- إن كانت إجابة رسالته الأخيرة مكتوبة في المعلومات أعلاه، فأجبه باختصار واجعل handoff = false.
+- وإن لم تكن، فاترك reply فارغًا واجعل handoff = true. لا تكرر أن الفريق سيتواصل معه، ولا تطلب منه بيانات مرة أخرى.
+`
+    : ""
+}
 اكتب reply (نص الرسالة التي تُرسل للعميل) و handoff.`
     const response = await this.client.beta.messages.parse({
       model: this.model,
@@ -119,6 +181,14 @@ ${request.instructions ? `تعليمات المنشأة لك:\n${request.instruc
 
 // ---- the service ----
 
+// A picture, file, video or sound as WhatsApp's webhook names it.
+interface IncomingMedia {
+  id?: string
+  mime_type?: string
+  caption?: string
+  filename?: string
+}
+
 interface Sending {
   auth: GraphAuth
   phoneNumberId: string
@@ -136,12 +206,33 @@ export interface InboxDeps {
   ): Promise<string | null>
   writer: ReplyWriter | null
   send?: (auth: GraphAuth, phoneNumberId: string, to: string, body: string) => Promise<string>
+  // WhatsApp's media store and sending from it (stood in for by the tests).
+  media?: {
+    upload(
+      auth: GraphAuth,
+      phoneNumberId: string,
+      file: { bytes: Buffer; mimeType: string; filename: string }
+    ): Promise<string>
+    send(
+      auth: GraphAuth,
+      phoneNumberId: string,
+      message: {
+        to: string
+        kind: MediaKind
+        mediaId: string
+        caption?: string | null
+        filename?: string | null
+      }
+    ): Promise<string>
+    download(auth: GraphAuth, mediaId: string): Promise<{ bytes: Buffer; mimeType: string }>
+  }
   now?: () => Date
 }
 
 export class BusinessInboxService {
   private readonly send: NonNullable<InboxDeps["send"]>
   private readonly now: () => Date
+  private readonly media: NonNullable<InboxDeps["media"]>
   // The conversations an answer is being written for, so two messages in a row get one answer.
   private readonly answering = new Map<string, Promise<void>>()
 
@@ -153,6 +244,11 @@ export class BusinessInboxService {
       deps.send ??
       ((auth, phoneNumberId, to, body) => sendDirectMessage(auth, phoneNumberId, { to, body }))
     this.now = deps.now ?? (() => new Date())
+    this.media = deps.media ?? {
+      upload: uploadMedia,
+      send: sendMediaMessage,
+      download: downloadMedia,
+    }
   }
 
   // A time for the next message that is always after the last one's, so two messages kept in
@@ -289,7 +385,8 @@ export class BusinessInboxService {
       row.unread = 0
     }
     const messages = await this.db.query<Row>(
-      `select id, direction, sender, sender_name, body, status, error, created_at
+      `select id, direction, sender, sender_name, body, status, error, created_at,
+         media_kind, media_mime, media_name
        from biz_messages where conversation_id = $1 order by created_at desc limit 300`,
       [id]
     )
@@ -303,6 +400,14 @@ export class BusinessInboxService {
         body: String(message.body),
         status: String(message.status),
         error: message.error ? String(message.error) : null,
+        // A picture or a file: the page asks for it by the message's id.
+        media: message.media_kind
+          ? {
+              kind: String(message.media_kind),
+              mime: String(message.media_mime ?? ""),
+              name: message.media_name ? String(message.media_name) : null,
+            }
+          : null,
         at: iso(message.created_at) as string,
       })),
     }
@@ -320,12 +425,14 @@ export class BusinessInboxService {
       body: string
       externalId?: string | null
       status?: string
+      media?: { id: string; kind: MediaKind; mime: string; name: string | null } | null
     }
   ) {
     await this.db.query(
       `insert into biz_messages (id, organization_id, conversation_id, direction, sender,
-         sender_name, body, external_id, status, created_at)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+         sender_name, body, external_id, status, created_at, media_id, media_kind, media_mime,
+         media_name)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
       [
         randomUUID(),
         organizationId,
@@ -337,11 +444,21 @@ export class BusinessInboxService {
         message.externalId ?? null,
         message.status ?? (message.direction === "in" ? "received" : "sent"),
         this.stamp(),
+        message.media?.id ?? null,
+        message.media?.kind ?? null,
+        message.media?.mime.slice(0, 120) ?? null,
+        message.media?.name?.slice(0, 200) ?? null,
       ]
     )
   }
 
   private async deliver(organizationId: string, row: Row, text: string) {
+    const sending = await this.sending(organizationId, row)
+    return this.send(sending.auth, sending.phoneNumberId, String(row.contact_key), text)
+  }
+
+  // The company's number, when it may still write to this person freely.
+  private async sending(organizationId: string, row: Row) {
     const sending = await this.deps.sendingContext(organizationId)
     if (!sending) {
       throw refuse("WHATSAPP_NOT_CONNECTED", "The business number is not connected.")
@@ -353,7 +470,90 @@ export class BusinessInboxService {
         "More than 24 hours since the customer's last message: WhatsApp only allows a template now."
       )
     }
-    return this.send(sending.auth, sending.phoneNumberId, String(row.contact_key), text)
+    return sending
+  }
+
+  // A person on the team sends a picture or a file, with a line under it if they wrote one.
+  // Like an answer, it takes the conversation from the AI.
+  async attach(
+    organizationId: string,
+    id: string,
+    input: z.infer<typeof inboxAttachSchema>,
+    userId: string
+  ) {
+    const allowed = SENDABLE[input.mime.toLowerCase()]
+    if (!allowed) {
+      throw refuse("BUSINESS_INBOX_FILE_TYPE", "WhatsApp does not take this kind of file.", 400)
+    }
+    const bytes = Buffer.from(input.data, "base64")
+    if (bytes.length === 0 || bytes.length > allowed.maxBytes) {
+      throw refuse("BUSINESS_INBOX_FILE_SIZE", "The file is larger than WhatsApp takes.", 400)
+    }
+    const row = await this.conversation(organizationId, id)
+    const sending = await this.sending(organizationId, row)
+    const caption = allowed.kind === "audio" ? null : input.caption?.trim() || null
+    const mediaId = await this.media.upload(sending.auth, sending.phoneNumberId, {
+      bytes,
+      mimeType: input.mime.toLowerCase(),
+      filename: input.name,
+    })
+    const externalId = await this.media.send(sending.auth, sending.phoneNumberId, {
+      to: String(row.contact_key),
+      kind: allowed.kind,
+      mediaId,
+      caption,
+      filename: input.name,
+    })
+    const user = await this.db
+      .query<{ full_name: string | null }>(`select full_name from users where id = $1`, [userId])
+      .catch(() => ({ rows: [] as Array<{ full_name: string | null }> }))
+    await this.push(organizationId, id, {
+      direction: "out",
+      sender: "agent",
+      senderName: user.rows[0]?.full_name?.trim().slice(0, 120) || null,
+      body: caption ?? "",
+      externalId,
+      media: { id: mediaId, kind: allowed.kind, mime: input.mime.toLowerCase(), name: input.name },
+    })
+    await this.db.query(
+      `update biz_conversations set last_text = $3, last_message_at = $4, ai_enabled = false,
+         status = 'open', unread = 0
+       where organization_id = $1 and id = $2`,
+      [organizationId, id, (caption ?? KIND_WORD[allowed.kind]).slice(0, 300), this.now()]
+    )
+    return this.thread(organizationId, id)
+  }
+
+  // The picture or file of one message, read from WhatsApp's store when someone opens it.
+  async mediaOf(organizationId: string, id: string, messageId: string) {
+    await this.conversation(organizationId, id)
+    const found = await this.db.query<Row>(
+      `select media_id, media_mime, media_name from biz_messages
+       where organization_id = $1 and conversation_id = $2 and id = $3`,
+      [organizationId, id, messageId]
+    )
+    const message = found.rows[0]
+    if (!message?.media_id) throw notFound()
+    const sending = await this.deps.sendingContext(organizationId)
+    if (!sending) {
+      throw refuse("WHATSAPP_NOT_CONNECTED", "The business number is not connected.")
+    }
+    let file: { bytes: Buffer; mimeType: string }
+    try {
+      file = await this.media.download(sending.auth, String(message.media_id))
+    } catch {
+      // WhatsApp keeps a file for 30 days.
+      throw refuse("BUSINESS_INBOX_FILE_GONE", "WhatsApp no longer keeps this file.", 410)
+    }
+    if (file.bytes.length > MAX_SHOWN_BYTES) {
+      throw refuse("BUSINESS_INBOX_FILE_SIZE", "The file is too large to show here.", 413)
+    }
+    return {
+      mime: String(message.media_mime || file.mimeType),
+      name: message.media_name ? String(message.media_name) : null,
+      // base64
+      content: file.bytes.toString("base64"),
+    }
   }
 
   // A person on the team answers. The AI steps back from that conversation.
@@ -383,7 +583,8 @@ export class BusinessInboxService {
   async setAi(organizationId: string, id: string, on: boolean) {
     await this.conversation(organizationId, id)
     await this.db.query(
-      `update biz_conversations set ai_enabled = $3, status = 'open'
+      `update biz_conversations set ai_enabled = $3,
+         status = case when $3 then 'open' else status end
        where organization_id = $1 and id = $2`,
       [organizationId, id, on]
     )
@@ -407,6 +608,11 @@ export class BusinessInboxService {
             text?: { body?: string }
             button?: { text?: string }
             interactive?: { button_reply?: { title?: string }; list_reply?: { title?: string } }
+            image?: IncomingMedia
+            sticker?: IncomingMedia
+            document?: IncomingMedia
+            video?: IncomingMedia
+            audio?: IncomingMedia
           }>
         }
         // How far each of the company's own messages got.
@@ -445,13 +651,33 @@ export class BusinessInboxService {
             message.interactive?.button_reply?.title ??
             message.interactive?.list_reply?.title ??
             null
+          // A picture, a file, a video or a voice note: kept by its id in WhatsApp's store.
+          const sent: Array<[MediaKind, IncomingMedia | undefined]> = [
+            ["image", message.image ?? message.sticker],
+            ["document", message.document],
+            ["video", message.video],
+            ["audio", message.audio],
+          ]
+          const [kind, file] = sent.find(([, entry]) => entry?.id) ?? []
+          const media =
+            kind && file?.id
+              ? {
+                  id: file.id,
+                  kind,
+                  mime: file.mime_type?.split(";")[0].trim() || "application/octet-stream",
+                  name: file.filename?.trim() || null,
+                }
+              : null
           await this.receive(organizationId, {
             phone: from,
             name: names.get(message.from ?? "") ?? null,
             externalId: message.id,
-            // What is not text (a picture, a voice note) is named, and a person looks at it.
-            body: text?.trim() || `[${message.type ?? "رسالة"}]`,
-            plain: Boolean(text?.trim()),
+            // What is not text is named, and a person looks at it.
+            body: media
+              ? file?.caption?.trim() || ""
+              : text?.trim() || `[${message.type ?? "رسالة"}]`,
+            plain: !media && Boolean(text?.trim()),
+            media,
           })
         }
       }
@@ -466,6 +692,7 @@ export class BusinessInboxService {
       externalId: string
       body: string
       plain: boolean
+      media?: { id: string; kind: MediaKind; mime: string; name: string | null } | null
     }
   ) {
     // Meta sends a message again when it is not sure the first reached: taken once.
@@ -481,6 +708,11 @@ export class BusinessInboxService {
     )
     let row = found.rows[0]
     const now = this.now()
+    // What the list of conversations shows for it.
+    const preview = (message.body || (message.media ? KIND_WORD[message.media.kind] : "")).slice(
+      0,
+      300
+    )
     if (!row) {
       const id = randomUUID()
       const leadId = await this.deps
@@ -490,7 +722,7 @@ export class BusinessInboxService {
         `insert into biz_conversations (id, organization_id, channel, contact_key, contact_name,
            lead_id, last_text, last_message_at, last_inbound_at, unread, created_at)
          values ($1, $2, 'whatsapp', $3, $4, $5, $6, $7, $7, 1, $7)`,
-        [id, organizationId, message.phone, message.name, leadId, message.body.slice(0, 300), now]
+        [id, organizationId, message.phone, message.name, leadId, preview, now]
       )
       row = (await this.conversation(organizationId, id)) as Row
     } else {
@@ -499,7 +731,7 @@ export class BusinessInboxService {
            unread = unread + 1, contact_name = coalesce($5, contact_name),
            status = case when status = 'closed' then 'open' else status end
          where organization_id = $1 and id = $2`,
-        [organizationId, row.id, message.body.slice(0, 300), now, message.name]
+        [organizationId, row.id, preview, now, message.name]
       )
     }
     const conversationId = String(row.id)
@@ -509,6 +741,7 @@ export class BusinessInboxService {
       senderName: message.name,
       body: message.body,
       externalId: message.externalId,
+      media: message.media ?? null,
     })
     // The answer is written after Meta has its "received": nothing here waits for the AI.
     const running = this.answering.get(conversationId)
@@ -532,11 +765,15 @@ export class BusinessInboxService {
     )
     if (settings.rows[0]?.enabled !== true) return
     const row = await this.conversation(organizationId, conversationId)
-    if (row.ai_enabled !== true || row.status !== "open") return
+    if (row.ai_enabled !== true) return
+    // Handed to a person already, who hasn't answered yet: the AI goes on answering what the
+    // company wrote the answer to, so the customer isn't left in silence, and the conversation
+    // stays waiting. Once a person answers, the AI is off here until they give it back.
+    const waiting = row.status === "handoff"
 
     const handOver = async () => {
       await this.db.query(
-        `update biz_conversations set status = 'handoff', ai_enabled = false
+        `update biz_conversations set status = 'handoff'
          where organization_id = $1 and id = $2`,
         [organizationId, conversationId]
       )
@@ -545,7 +782,7 @@ export class BusinessInboxService {
     if (!plain) return handOver()
 
     const recent = await this.db.query<Row>(
-      `select direction, sender, body, created_at from biz_messages
+      `select direction, sender, body, media_kind, created_at from biz_messages
        where conversation_id = $1 order by created_at desc limit ${HISTORY}`,
       [conversationId]
     )
@@ -570,12 +807,21 @@ export class BusinessInboxService {
       companyName: company.rows[0]?.name?.trim() || "المنشأة",
       businessInfo: String(settings.rows[0].business_info ?? ""),
       instructions: String(settings.rows[0].instructions ?? ""),
-      customerName: row.contact_name ? String(row.contact_name) : null,
+      // The name is for the first greeting: once the company has spoken, it isn't offered again.
+      customerName:
+        row.contact_name && !history.some((entry) => entry.direction === "out")
+          ? String(row.contact_name)
+          : null,
       history: history.map((entry) => ({
         from: entry.direction === "in" ? ("customer" as const) : ("company" as const),
-        text: String(entry.body),
+        // A picture or a file reads to the AI as what it is; it cannot see inside.
+        text:
+          String(entry.body) || `[${KIND_WORD[String(entry.media_kind) as MediaKind] ?? "مرفق"}]`,
       })),
+      waitingForPerson: waiting,
     })
+    // Already waiting and nothing the AI can answer: the customer was told once, not again.
+    if (waiting && written.handoff) return
     if (written.reply) {
       const externalId = await this.deliver(organizationId, row, written.reply)
       await this.push(organizationId, conversationId, {
