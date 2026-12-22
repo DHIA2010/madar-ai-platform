@@ -42,6 +42,7 @@ import {
 } from "@/features/settings/services/whatsapp-connection.service"
 import { runEmbeddedSignup } from "@/features/settings/services/whatsapp-embedded-signup"
 
+import { confirmAction } from "@/features/business"
 import { useBusinessShell } from "@/hooks/use-business-shell"
 import { usePermissions } from "@/features/authentication"
 
@@ -148,7 +149,18 @@ export default function WhatsAppSettings() {
   }
 
   const disconnect = async () => {
-    if (!window.confirm(t("connected.disconnectConfirm"))) return
+    const sure = await confirmAction(
+      business
+        ? {
+            title: "فصل رقم واتساب؟",
+            description:
+              "تتوقف المحادثات والرد الآلي والحملات حتى تربطوه من جديد. الرقم يبقى في حسابكم لدى Meta، ويمكن ربطه مرة أخرى في أي وقت.",
+            confirmLabel: "فصل الرقم",
+            danger: true,
+          }
+        : { title: t("connected.disconnectConfirm"), danger: true }
+    )
+    if (!sure) return
     setSaving(true)
     try {
       setOverview(await whatsAppConnectionService.disconnect())

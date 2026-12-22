@@ -25,7 +25,7 @@ import { ROUTES } from "@/constants/routes"
 
 import { AppDateField, AppDialog, AppSearchableSelect } from "@/components/app"
 
-import { businessService } from "@/features/business"
+import { businessService, confirmAction } from "@/features/business"
 
 import {
   type AudienceKind,
@@ -644,8 +644,18 @@ export function WhatsAppCampaignsPage() {
                       type="button"
                       title={tx("حذف", "Delete")}
                       className="rounded-lg p-1.5 text-[#b42318] hover:bg-[#fef2f2]"
-                      onClick={() => {
-                        if (!window.confirm(tx("حذف هذا العرض؟", "Delete this offer?"))) return
+                      onClick={async () => {
+                        const sure = await confirmAction({
+                          title: tx("حذف هذا العرض؟", "Delete this offer?"),
+                          description: tx(
+                            "يُحذف العرض من مدار ولا يمكن إرساله في حملة جديدة. الحملات التي أُرسلت به تبقى بنتائجها.",
+                            "The offer is removed and can't be sent again. Campaigns already sent keep their results."
+                          ),
+                          confirmLabel: tx("حذف العرض", "Delete"),
+                          cancelLabel: tx("إلغاء", "Cancel"),
+                          danger: true,
+                        })
+                        if (!sure) return
                         whatsAppCampaignsService
                           .deleteOffer(offer.id)
                           .then(load)
@@ -1595,9 +1605,18 @@ function CampaignDetail({
             <button
               type="button"
               className="self-start text-[12.5px] font-bold text-[#b42318] hover:underline"
-              onClick={() => {
-                if (!window.confirm(tx("إيقاف الحملة؟ ما أُرسل يبقى.", "Stop the campaign?")))
-                  return
+              onClick={async () => {
+                const sure = await confirmAction({
+                  title: tx("إيقاف الحملة؟", "Stop the campaign?"),
+                  description: tx(
+                    "تتوقف الرسائل التي لم تُرسل بعد. ما أُرسل يبقى ونتائجه تبقى.",
+                    "Messages not sent yet are stopped. What was sent stays."
+                  ),
+                  confirmLabel: tx("إيقاف الحملة", "Stop"),
+                  cancelLabel: tx("إلغاء", "Cancel"),
+                  danger: true,
+                })
+                if (!sure) return
                 whatsAppCampaignsService
                   .cancel(campaign.id)
                   .then(() => {

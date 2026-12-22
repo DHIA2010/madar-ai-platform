@@ -13,7 +13,7 @@ import { NotificationDropdown } from "@/components/notification-dropdown"
 import { GlobalSearch } from "@/components/global-search"
 import { NavUser } from "@/components/nav-user"
 import { Button } from "@/components/ui/button"
-import { rememberBusinessDoor, useBusinessShell } from "@/features/business"
+import { ConfirmHost, rememberBusinessDoor, useBusinessShell } from "@/features/business"
 import { WorkspaceSelector } from "@/features/workspace"
 
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar"
@@ -154,6 +154,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           {children}
         </div>
       </SidebarInset>
+      {/* Madar Business asks its questions in its own dialog, not the browser's. */}
+      {business.active ? <ConfirmHost /> : null}
     </SidebarProvider>
   )
 }

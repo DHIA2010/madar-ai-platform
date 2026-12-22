@@ -48,6 +48,7 @@ import {
   SkeletonBlock,
   SourceCell,
 } from "./business-ui"
+import { confirmAction } from "./confirm"
 import { ActivityDialog, HistoryList } from "./history"
 import { OwnerPicker } from "./owner-picker"
 
@@ -119,7 +120,13 @@ export function BusinessLeadPage({ id }: { id: string }) {
   }
 
   async function remove() {
-    if (!window.confirm("حذف هذا العميل المحتمل؟ صفقاته تبقى بلا مصدر.")) return
+    const sure = await confirmAction({
+      title: "حذف هذا العميل المحتمل؟",
+      description: "يُحذف مع ما كُتب عليه من تعليقات ومكالمات ومهام. صفقاته تبقى، لكن بلا مصدر.",
+      confirmLabel: "حذف العميل",
+      danger: true,
+    })
+    if (!sure) return
     setBusy(true)
     try {
       await businessService.deleteLead(id)

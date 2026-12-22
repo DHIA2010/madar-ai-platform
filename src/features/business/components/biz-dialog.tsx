@@ -89,9 +89,12 @@ export function BizDialog({
         ) : undefined
       }
     >
-      <div dir="rtl" className="px-5 py-5">
-        {children}
-      </div>
+      {/* A question with nothing but its buttons has no body. */}
+      {children === null || children === undefined ? null : (
+        <div dir="rtl" className="px-5 py-5">
+          {children}
+        </div>
+      )}
     </AppDialog>
   )
 }

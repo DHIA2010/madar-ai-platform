@@ -40,6 +40,7 @@ import {
   useBusinessRange,
 } from "./business-ui"
 import { Chip } from "./campaigns-page"
+import { confirmAction } from "./confirm"
 
 const GOOGLE_RESULT: Record<string, { ok: boolean; text: string }> = {
   connected: { ok: true, text: "تم الربط مع Google Search Console" },
@@ -96,7 +97,13 @@ export function BusinessSearchPage() {
   }
 
   async function disconnect() {
-    if (!window.confirm("إلغاء ربط Search Console؟ يمكنك ربطه من جديد في أي وقت.")) return
+    const sure = await confirmAction({
+      title: "إلغاء ربط Search Console؟",
+      description: "تتوقف قراءة ظهور موقعكم في بحث جوجل. يمكنكم ربطه من جديد في أي وقت.",
+      confirmLabel: "إلغاء الربط",
+      danger: true,
+    })
+    if (!sure) return
     setBusy(true)
     try {
       status.setData(await businessService.searchDisconnect())

@@ -54,6 +54,7 @@ import {
   SourceCell,
 } from "./business-ui"
 import { Chip } from "./campaigns-page"
+import { confirmAction } from "./confirm"
 import { ImportDialog } from "./import-dialog"
 
 const STATUS_LABEL: Record<SubscriptionStatus, string> = {
@@ -689,7 +690,14 @@ function SubscriptionDialog({
   }
 
   async function remove() {
-    if (!subscription || !window.confirm("حذف هذا الاشتراك نهائيًا؟")) return
+    if (!subscription) return
+    const sure = await confirmAction({
+      title: "حذف هذا الاشتراك؟",
+      description: "يُحذف نهائيًا ويخرج من أرقام الاشتراكات والإيراد الشهري.",
+      confirmLabel: "حذف الاشتراك",
+      danger: true,
+    })
+    if (!sure) return
     setBusy(true)
     try {
       await businessService.deleteSubscription(subscription.id)
