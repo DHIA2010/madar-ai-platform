@@ -398,14 +398,28 @@ export class BusinessInboxService {
     }
   }
 
-  async list(organizationId: string, filter: "all" | "waiting" | "unread" = "all") {
+  // `channel` narrows everything to one channel: the list and the numbers beside it.
+  async list(
+    organizationId: string,
+    filter: "all" | "waiting" | "unread" = "all",
+    channel: Channel | null = null
+  ) {
     const found = await this.db.query<Row>(
       `select * from biz_conversations where organization_id = $1
        order by last_message_at desc limit 300`,
       [organizationId]
     )
-    const all = found.rows.map((row) => this.view(row))
+    const every = found.rows.map((row) => this.view(row))
+    const all = channel ? every.filter((entry) => entry.channel === channel) : every
+    const count = (name: Channel) => every.filter((entry) => entry.channel === name).length
     return {
+      // How many conversations each channel has, whatever is chosen.
+      channels: {
+        all: every.length,
+        whatsapp: count("whatsapp"),
+        messenger: count("messenger"),
+        instagram: count("instagram"),
+      },
       counts: {
         all: all.length,
         waiting: all.filter((entry) => entry.status === "handoff").length,

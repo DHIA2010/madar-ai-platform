@@ -240,6 +240,7 @@ export interface LeadUpcoming {
 
 // The conversations inbox: who wrote to the company's WhatsApp number, and the exchange.
 export type InboxFilter = "all" | "waiting" | "unread"
+export type InboxChannelFilter = "all" | "whatsapp" | "messenger" | "instagram"
 export interface InboxConversation {
   id: string
   channel: "whatsapp" | "messenger" | "instagram"

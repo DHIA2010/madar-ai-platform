@@ -260,6 +260,12 @@ describe("BusinessSocialService", () => {
     )
     listed = await inbox.list(org)
     const instagram = listed.items.find((chat) => chat.channel === "instagram")!
+    // One channel at a time, with its own numbers; the channels' totals stay whole.
+    const onlyInstagram = await inbox.list(org, "all", "instagram")
+    expect(onlyInstagram.items.map((chat) => chat.channel)).toEqual(["instagram"])
+    expect(onlyInstagram.counts).toEqual({ all: 1, waiting: 1, unread: 1 })
+    expect(onlyInstagram.channels).toEqual({ all: 2, whatsapp: 0, messenger: 1, instagram: 1 })
+    expect((await inbox.list(org, "waiting", "messenger")).items).toEqual([])
     expect(instagram).toMatchObject({ name: "fahad.shop", status: "handoff", lastText: "صورة" })
     let thread = await inbox.thread(org, instagram.id)
     expect(thread.messages[0].media).toMatchObject({ kind: "image" })

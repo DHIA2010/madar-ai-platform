@@ -27,6 +27,7 @@ import { usePermissions } from "@/features/authentication"
 import { useLoad } from "../hooks/use-load"
 import { businessService } from "../services/business.service"
 import type {
+  InboxChannelFilter,
   InboxConversation,
   InboxFilter,
   InboxMessage,
@@ -825,10 +826,53 @@ function Thread({
   )
 }
 
+// The filters a person left the inbox on, kept on this device so it opens the same way.
+const FILTERS_KEY = "madar-business-inbox-filters"
+const STATUS_FILTERS: InboxFilter[] = ["all", "waiting", "unread"]
+const CHANNEL_FILTERS: InboxChannelFilter[] = ["all", "whatsapp", "messenger", "instagram"]
+function savedFilters(): { filter: InboxFilter; channel: InboxChannelFilter } {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(FILTERS_KEY) ?? "{}") as {
+      filter?: InboxFilter
+      channel?: InboxChannelFilter
+    }
+    return {
+      filter: STATUS_FILTERS.includes(saved.filter as InboxFilter)
+        ? (saved.filter as InboxFilter)
+        : "all",
+      channel: CHANNEL_FILTERS.includes(saved.channel as InboxChannelFilter)
+        ? (saved.channel as InboxChannelFilter)
+        : "all",
+    }
+  } catch {
+    return { filter: "all", channel: "all" }
+  }
+}
+
 export function BusinessInboxPage() {
   const { can } = usePermissions()
   const canManage = can("campaigns:manage")
   const [filter, setFilter] = useState<InboxFilter>("all")
+  const [channel, setChannel] = useState<InboxChannelFilter>("all")
+  // What was chosen last time, read once the page is in the browser.
+  const [remembered, setRemembered] = useState(false)
+  useEffect(() => {
+    const opening = window.setTimeout(() => {
+      const saved = savedFilters()
+      setFilter(saved.filter)
+      setChannel(saved.channel)
+      setRemembered(true)
+    }, 0)
+    return () => window.clearTimeout(opening)
+  }, [])
+  useEffect(() => {
+    if (!remembered) return
+    try {
+      window.localStorage.setItem(FILTERS_KEY, JSON.stringify({ filter, channel }))
+    } catch {
+      // Private window or blocked storage: the filters simply aren't remembered.
+    }
+  }, [filter, channel, remembered])
   const [openId, setOpenId] = useState<string | null>(null)
   const [configuring, setConfiguring] = useState(false)
   const [channels, setChannels] = useState(false)
@@ -846,7 +890,7 @@ export function BusinessInboxPage() {
     window.setTimeout(() => setChannels(true), 0)
   }, [])
   const settings = useLoad(() => businessService.inboxSettings(), [])
-  const list = useLoad(() => businessService.inbox(filter), [filter])
+  const list = useLoad(() => businessService.inbox(filter, channel), [filter, channel])
 
   const reload = list.reload
   useEffect(() => {
@@ -907,7 +951,24 @@ export function BusinessInboxPage() {
         </Panel>
       ) : (
         <>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                ["all", "كل القنوات"],
+                ["whatsapp", "واتساب"],
+                ["messenger", "ماسنجر"],
+                ["instagram", "إنستغرام"],
+              ] as const
+            ).map(([key, label]) => {
+              const count = list.data?.channels?.[key]
+              return (
+                <Chip key={key} active={channel === key} onClick={() => setChannel(key)}>
+                  {label}
+                  {count !== undefined ? ` (${formatNumber(count)})` : ""}
+                </Chip>
+              )
+            })}
+            <span className="mx-1 h-5 w-px bg-border" aria-hidden />
             {(
               [
                 ["all", "الكل", counts?.all],
@@ -939,9 +1000,11 @@ export function BusinessInboxPage() {
                 </div>
               ) : items.length === 0 ? (
                 <p className="px-6 py-14 text-center text-sm leading-6 text-muted-foreground">
-                  {filter === "all"
-                    ? "لا محادثات بعد. أول رسالة تصل إلى منشأتكم تظهر هنا."
-                    : "لا محادثات بهذه التصفية."}
+                  {filter !== "all"
+                    ? "لا محادثات بهذه التصفية."
+                    : channel !== "all"
+                      ? "لا محادثات في هذه القناة بعد."
+                      : "لا محادثات بعد. أول رسالة تصل إلى منشأتكم تظهر هنا."}
                 </p>
               ) : (
                 items.map((chat) => (

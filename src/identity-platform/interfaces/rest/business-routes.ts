@@ -307,9 +307,16 @@ export async function handleBusinessRoute(input: {
     if (!inbox) return send(503, unavailable)
     if (path === "/inbox" && method === "GET") {
       const filter = url.searchParams.get("filter")
+      const channel = url.searchParams.get("channel")
       return send(
         200,
-        await inbox.list(org, filter === "waiting" || filter === "unread" ? filter : "all")
+        await inbox.list(
+          org,
+          filter === "waiting" || filter === "unread" ? filter : "all",
+          channel === "whatsapp" || channel === "messenger" || channel === "instagram"
+            ? channel
+            : null
+        )
       )
     }
     if (path === "/inbox/settings") {

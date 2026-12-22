@@ -28,6 +28,7 @@ import type {
   Granularity,
   ImportKind,
   ImportResult,
+  InboxChannelFilter,
   InboxConversation,
   InboxFilter,
   InboxMediaFile,
@@ -164,11 +165,13 @@ export const businessService = {
     input: { kind: ActivityKind; subject: string; body?: string | null; at?: string | null }
   ) => client.post<typeof input, BusinessLeadDetail>(path("leads", id, "activities"), input),
   // The conversations inbox, and the AI that answers in it.
-  inbox: (filter: InboxFilter) =>
+  inbox: (filter: InboxFilter, channel: InboxChannelFilter = "all") =>
     client.get<{
       counts: { all: number; waiting: number; unread: number }
+      // How many conversations each channel has.
+      channels?: Record<InboxChannelFilter, number>
       items: InboxConversation[]
-    }>(withQuery(path("inbox"), { filter })),
+    }>(withQuery(path("inbox"), { filter, channel: channel === "all" ? undefined : channel })),
   inboxThread: (id: string) => client.get<InboxThread>(path("inbox", id)),
   replyInbox: (id: string, text: string) =>
     client.post<{ text: string }, InboxThread>(path("inbox", id, "reply"), { text }),
