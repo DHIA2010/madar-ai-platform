@@ -440,6 +440,7 @@ import {
   removeExpenseAttachmentSchema,
   sendInvoiceWhatsAppSchema,
 } from "../../schemas"
+import type { LeadAttribution } from "../../schemas"
 
 function json(
   response: ServerResponse,
@@ -1437,6 +1438,31 @@ export function createIdentityApiServer(
         whatsAppLeadAlerts
       )
     : null
+  // Madar's own Madar Business leads, handed to the Madar Business account named in Madar Admin
+  // (see BusinessService.receiveOwnLead). Never throws, and nothing waits for it.
+  let ownLeadsTarget: BusinessService | null = null
+  const sendOwnLead = async (lead: {
+    fullName: string | null
+    company: string | null
+    email: string | null
+    phone: string | null
+    notes: string | null
+    attribution: LeadAttribution | null
+  }) => {
+    try {
+      const account = (await container.platformSettings.get()).ownLeadsAccountEmail
+      if (!account || !ownLeadsTarget) return
+      // The ad that first brought them, when the site knew one.
+      const first = lead.attribution?.first ?? null
+      const last = lead.attribution?.last ?? null
+      const touch = first?.source || first?.clickId ? first : (last ?? first)
+      await ownLeadsTarget.receiveOwnLead(account, { ...lead, attribution: touch })
+    } catch (error) {
+      console.error("business.own_lead_failed", {
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
   const billingOverviewService = container.infrastructure.database
     ? new BillingOverviewService(container.infrastructure.database)
     : null
@@ -1688,6 +1714,7 @@ export function createIdentityApiServer(
       )
     : null
   if (businessService) businessService.subscriptions = businessSubscriptionsService
+  ownLeadsTarget = businessService
   // The company's CRM: Madar's own by default, or Zoho read with the company's sign-in.
   let zohoAccountsUrl = "https://accounts.zoho.com"
   if (businessService && container.infrastructure.database) {
@@ -2295,6 +2322,17 @@ export function createIdentityApiServer(
           })
           // Invoices it paid before it had an account switch their apps on now.
           if (leadId) await activatePendingInvoices(container.infrastructure.database, leadId)
+          // A new Madar Business account is a lead of the account Madar sells it from.
+          if (command.product === "business") {
+            void sendOwnLead({
+              fullName: command.fullName,
+              company: command.organizationName ?? null,
+              email: command.email,
+              phone: command.phone ?? null,
+              notes: "سجّل حسابًا جديدًا في مدار للأعمال (تجربة مجانية)",
+              attribution: command.attribution ?? null,
+            })
+          }
         }
         return send(201, registered)
       }
@@ -2788,6 +2826,17 @@ export function createIdentityApiServer(
               },
               { ipAddress: context.ipAddress, userAgent: context.userAgent }
             )
+        // Madar Business's own form also lands in the Madar Business account Madar sells from.
+        if (!body.website && body.businessType === "b2b") {
+          void sendOwnLead({
+            fullName: body.contactName ?? null,
+            company: body.companyName,
+            email: body.email,
+            phone: body.phone,
+            notes: "طلب تواصل من نموذج مدار للأعمال",
+            attribution: body.attribution ?? null,
+          })
+        }
         return send(201, { ok: true, id })
       }
 

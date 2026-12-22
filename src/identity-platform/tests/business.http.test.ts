@@ -2177,6 +2177,94 @@ describe("Madar Business", () => {
     ).toBe(404)
   })
 
+  it("hands Madar's own Madar Business leads to the Madar Business account Madar sells from", async () => {
+    const { token } = await signIn("sales@madar.test", "Madar Sales")
+    const shop = await signIn("owner@oneshop.test", "One Shop", true, false)
+    type Lead = {
+      fullName: string | null
+      company: string | null
+      platform: string
+      utmCampaign: string | null
+      notes: string | null
+    }
+    const leads = async (as = token) =>
+      (await call<{ items: Lead[] }>("GET", "/v1/business/leads?scope=all", as)).body.items
+    // What is handed over is not waited for: looked for until it shows.
+    const until = async (count: number) => {
+      for (let turn = 0; turn < 40; turn += 1) {
+        const found = await leads()
+        if (found.length >= count) return found
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+      return leads()
+    }
+    const at = new Date().toISOString()
+    const touch = {
+      source: "snapchat",
+      medium: "cpc",
+      campaign: "Madar Business - Leads",
+      content: null,
+      term: null,
+      clickId: null,
+      clickIdType: null,
+      referrer: null,
+      landingPage: "/business",
+      at,
+    }
+    const form = (companyName: string, phone: string, businessType: string) =>
+      call("POST", "/v1/public/sales-leads", undefined, {
+        companyName,
+        phone,
+        contactName: "خالد",
+        businessType,
+        attribution: { first: touch, last: touch },
+      })
+
+    // Until an account is named in Madar Admin, nothing is handed over.
+    expect((await form("شركة قبل الإعداد", "0551110001", "b2b")).status).toBe(201)
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(await leads()).toHaveLength(0)
+
+    await container.platformSettings.update({ ownLeadsAccountEmail: "Sales@Madar.test" }, "test")
+    // The Madar Business form's request lands there, with the ad that brought it.
+    await form("شركة النمو", "0551110002", "b2b")
+    const [first] = await until(1)
+    expect(first).toMatchObject({
+      fullName: "خالد",
+      company: "شركة النمو",
+      platform: "snapchat_ads",
+      utmCampaign: "Madar Business - Leads",
+    })
+    // Madar One's own form stays out of it.
+    await form("محل تجزئة", "0551110003", "retail")
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(await leads()).toHaveLength(1)
+
+    // A new Madar Business sign-up lands there too. A Madar One sign-up does not.
+    const register = (email: string, product?: string) =>
+      call("POST", "/v1/auth/register", undefined, {
+        email,
+        password: "VeryStrongPassword123!",
+        fullName: "سارة الحربي",
+        organizationName: "شركة جديدة",
+        ...(product ? { product } : {}),
+      })
+    expect((await register("new@company.test", "business")).status).toBe(201)
+    expect((await register("new@shop.test")).status).toBe(201)
+    const all = await until(2)
+    expect(all).toHaveLength(2)
+    expect(
+      all.some((lead) => lead.fullName === "سارة الحربي" && lead.company === "شركة جديدة")
+    ).toBe(true)
+
+    // An account that is not a Madar Business one is never the target.
+    await container.platformSettings.update({ ownLeadsAccountEmail: "owner@oneshop.test" }, "test")
+    await form("شركة أخرى", "0551110004", "b2b")
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(await leads()).toHaveLength(2)
+    expect((await call("GET", "/v1/business/leads", shop.token)).status).toBe(403)
+  })
+
   it("is for organizations with the Ad Campaigns app, and keeps each one's leads apart", async () => {
     const without = await signIn("owner@none.test", "No Ads Co", false)
     expect((await call("GET", "/v1/business/overview", without.token)).status).toBe(403)

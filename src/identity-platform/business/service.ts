@@ -2429,6 +2429,12 @@ export class BusinessService {
       leadAt: null,
       hasTracking: fields.has("landingpage") || fields.has("tracked"),
     }
+    return this.saveCaptured(organizationId, input)
+  }
+
+  // One lead that reached the organization from outside (its form, or Madar itself): merged
+  // into the person already known by that email or mobile, or added.
+  private async saveCaptured(organizationId: string, input: LeadInput) {
     if (!input.fullName && !input.company && !input.email && !input.phone) {
       throw notValid("The lead has no name, company, email or phone.")
     }
@@ -2447,6 +2453,70 @@ export class BusinessService {
       return { id: known.rows[0].id, created: false }
     }
     return { id: await this.insertLead(organizationId, "form", input), created: true }
+  }
+
+  // Madar's own leads (its Madar Business contact form, a new Madar Business sign-up), handed
+  // to the one Madar Business account Madar itself sells from -- named in Madar Admin by its
+  // owner's email. Answers null when no such Madar Business account exists.
+  async receiveOwnLead(
+    ownerEmail: string,
+    lead: {
+      fullName: string | null
+      company: string | null
+      email: string | null
+      phone: string | null
+      notes: string | null
+      attribution: {
+        source: string | null
+        medium: string | null
+        campaign: string | null
+        content: string | null
+        term: string | null
+        clickId: string | null
+        clickIdType: string | null
+        referrer: string | null
+        landingPage: string | null
+      } | null
+    }
+  ) {
+    const email = ownerEmail.trim().toLowerCase()
+    if (!email) return null
+    const owned = await this.db.query<{ id: string }>(
+      `select o.id from organizations o join users u on u.id = o.owner_user_id
+       where lower(u.email) = $1 order by o.created_at`,
+      [email]
+    )
+    let organizationId: string | null = null
+    for (const row of owned.rows) {
+      if (await this.isBusinessEdition(row.id)) {
+        organizationId = row.id
+        break
+      }
+    }
+    if (!organizationId) return null
+    const from = lead.attribution
+    return this.saveCaptured(organizationId, {
+      externalId: null,
+      fullName: lead.fullName?.slice(0, 160) || null,
+      company: lead.company?.slice(0, 160) || null,
+      email: lead.email?.slice(0, 254) || null,
+      phone: lead.phone?.slice(0, 32) || null,
+      status: null,
+      owner: null,
+      utmSource: from?.source ?? null,
+      utmMedium: from?.medium ?? null,
+      utmCampaign: from?.campaign ?? null,
+      utmContent: from?.content ?? null,
+      utmTerm: from?.term ?? null,
+      clickId: from?.clickId ?? null,
+      clickIdType: from?.clickIdType ?? null,
+      landingPage: from?.landingPage ?? null,
+      referrer: from?.referrer ?? null,
+      notes: lead.notes?.slice(0, 2000) || null,
+      leadAt: null,
+      // Madar's own site saw the visit: nothing known means a direct visit.
+      hasTracking: from !== null,
+    })
   }
 
   // ---- Sample data (to see the pages working before the real data is in) ----

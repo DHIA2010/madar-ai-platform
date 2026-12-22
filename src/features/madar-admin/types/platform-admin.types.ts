@@ -230,6 +230,7 @@ export interface AdminPlatformSettings {
   zohoAccountsUrl: string
   hubspotClientId: string
   hubspotClientSecret: string
+  ownLeadsAccountEmail: string
   googlePlacesApiKey: string
 }
 

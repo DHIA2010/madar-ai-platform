@@ -44,6 +44,9 @@ export interface PlatformSettings {
   // account), for Madar Business companies that connect their HubSpot.
   hubspotClientId: string
   hubspotClientSecret: string
+  // Madar selling Madar Business from its own Madar Business account: the owner email of that
+  // account. Its contact form's requests and its new sign-ups land there as leads too.
+  ownLeadsAccountEmail: string
   // The key of Google's Places service, for the sales team's prospect finder (crm/prospects.ts).
   googlePlacesApiKey: string
 }
@@ -71,6 +74,7 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   zohoAccountsUrl: "",
   hubspotClientId: "",
   hubspotClientSecret: "",
+  ownLeadsAccountEmail: "",
   googlePlacesApiKey: "",
 }
 

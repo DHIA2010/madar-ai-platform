@@ -38,6 +38,7 @@ type GeneralSettings = Pick<
   | "zohoAccountsUrl"
   | "hubspotClientId"
   | "hubspotClientSecret"
+  | "ownLeadsAccountEmail"
   | "googlePlacesApiKey"
 >
 
@@ -73,6 +74,7 @@ export function MadarAdminSettings() {
           zohoAccountsUrl: loaded.zohoAccountsUrl ?? "",
           hubspotClientId: loaded.hubspotClientId ?? "",
           hubspotClientSecret: loaded.hubspotClientSecret ?? "",
+          ownLeadsAccountEmail: loaded.ownLeadsAccountEmail ?? "",
           googlePlacesApiKey: loaded.googlePlacesApiKey ?? "",
         })
       )
@@ -404,6 +406,31 @@ export function MadarAdminSettings() {
             <option value="https://accounts.zoho.in">zoho.in (India)</option>
             <option value="https://accounts.zoho.ae">zoho.ae (UAE)</option>
           </select>
+        </label>
+      </AppCard>
+
+      <AppCard
+        title="عملاء مدار للأعمال المحتملون إلى حسابنا"
+        state={settings === null ? "loading" : "idle"}
+        className="rounded-2xl border-border/60 shadow-sm"
+      >
+        <p className="mt-1 text-sm leading-6 text-muted-foreground">
+          نبيع مدار للأعمال من حسابنا نحن في مدار للأعمال. اكتب بريد مالك ذلك الحساب، فيصله كل طلب
+          تواصل من نموذج مدار للأعمال وكل تسجيل جديد فيه كعميل محتمل، مع الإعلان الذي جاء به. تبقى
+          هذه العملاء تصل إلى CRM إدارة مدار كما هي. اتركه فارغًا للإيقاف.
+        </p>
+        <label className="mt-3 block text-sm font-semibold text-foreground md:w-1/2">
+          بريد مالك الحساب
+          <input
+            dir="ltr"
+            type="email"
+            spellCheck={false}
+            autoComplete="off"
+            placeholder="owner@company.com"
+            className="mt-1.5 w-full rounded-[10px] border border-border bg-white px-3 py-2.5 text-sm font-normal outline-none focus:border-[#1d4fd8]"
+            value={settings?.ownLeadsAccountEmail ?? ""}
+            onChange={(event) => update("ownLeadsAccountEmail", event.target.value)}
+          />
         </label>
       </AppCard>
 
