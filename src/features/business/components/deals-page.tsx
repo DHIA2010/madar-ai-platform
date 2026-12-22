@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { FileSignature, Plus, Upload } from "lucide-react"
+import { FileSignature, Plus, Undo2, Upload } from "lucide-react"
+import { toast } from "sonner"
 
 import { cn } from "@/lib/utils"
 import { ROUTES } from "@/constants/routes"
@@ -30,6 +31,7 @@ import {
   SourceCell,
 } from "./business-ui"
 import { Chip } from "./campaigns-page"
+import { confirmAction } from "./confirm"
 import { DealsBoard } from "./deals-board"
 import { QUOTE_STATUS_LABEL, QuoteStatusPill } from "./history"
 import { ImportDialog } from "./import-dialog"
@@ -156,6 +158,30 @@ function DealsScreen({ mode }: { mode: "pipeline" | "won" }) {
     [page, search, stage]
   )
   const stages = list.data?.stages
+  // A closed deal goes back into the sales pipeline (SQL) with one press. With an outside CRM
+  // connected its deals are moved there, not here.
+  const canReopen = can("campaigns:manage") && crm.data !== null && outside === null
+  const [reopening, setReopening] = useState<string | null>(null)
+  async function reopen(id: string, title: string) {
+    const sure = await confirmAction({
+      title: "إعادة إلى مسار المبيعات؟",
+      description: won
+        ? `تخرج «${title}» من الصفقات المكسوبة وتعود مفتوحة في أول مرحلة من مسار المبيعات (SQL).`
+        : `تعود «${title}» مفتوحة في أول مرحلة من مسار المبيعات (SQL).`,
+      confirmLabel: "إعادة إلى المسار",
+    })
+    if (!sure) return
+    setReopening(id)
+    try {
+      await businessService.patchDeal(id, { stage: "open" })
+      toast.success("عادت الصفقة إلى مسار المبيعات")
+      await list.reload()
+    } catch {
+      toast.error("تعذّر الحفظ. حاول مرة أخرى.")
+    } finally {
+      setReopening(null)
+    }
+  }
   const pages = Math.max(1, Math.ceil((list.data?.pagination.total ?? 0) / PAGE_SIZE))
 
   return (
@@ -289,6 +315,7 @@ function DealsScreen({ mode }: { mode: "pipeline" | "won" }) {
                 <th className={HEAD}>المسؤول</th>
                 <th className={HEAD}>فُتحت</th>
                 <th className={HEAD}>أُغلقت</th>
+                {canReopen ? <th className={HEAD} /> : null}
               </tr>
             </thead>
             <tbody>
@@ -343,6 +370,20 @@ function DealsScreen({ mode }: { mode: "pipeline" | "won" }) {
                   <td className={cn(CELL, "text-muted-foreground tabular-nums")}>
                     {deal.closedAt ? formatDay(deal.closedAt) : "—"}
                   </td>
+                  {canReopen ? (
+                    // Its own target: it does not open the lead.
+                    <td className="px-4 py-3 text-end" onClick={(event) => event.stopPropagation()}>
+                      <AppButton
+                        size="sm"
+                        variant="outline"
+                        icon={<Undo2 />}
+                        disabled={reopening === deal.id}
+                        onClick={() => void reopen(deal.id, deal.title)}
+                      >
+                        إعادة إلى مسار المبيعات
+                      </AppButton>
+                    </td>
+                  ) : null}
                 </tr>
               ))}
             </tbody>

@@ -18,6 +18,8 @@ import {
   businessInvoiceListSchema,
   businessLeadCreateSchema,
   businessLeadListSchema,
+  businessLeadBulkDeleteSchema,
+  businessPipelineStagesSchema,
   businessLeadPatchSchema,
   businessBreakdownSchema,
   businessPlanSchema,
@@ -47,6 +49,18 @@ type Send = (status: number, body: unknown, headers?: Record<string, string>) =>
 const query = (url: URL) => Object.fromEntries(url.searchParams.entries())
 const unavailable = { code: "BUSINESS_UNAVAILABLE", message: "Madar Business is unavailable." }
 const UUID = "([0-9a-f-]{36})"
+// A company's own stage as the screens take it: the pipeline's with its step, a potential
+// customer's with its status.
+const stageView = (stage: { id: string; name: string; kind: string }) => ({
+  id: stage.id,
+  name: stage.name,
+  step: stage.kind,
+})
+const leadStageView = (stage: { id: string; name: string; kind: string }) => ({
+  id: stage.id,
+  name: stage.name,
+  status: stage.kind,
+})
 
 // The website script and the capture address are called from the company's own website.
 const CORS: Record<string, string> = {
@@ -402,6 +416,11 @@ export async function handleBusinessRoute(input: {
       return send(201, await service.createLead(org, businessLeadCreateSchema.parse(await body())))
     }
   }
+  if (path === "/leads/delete" && method === "POST") {
+    requireManage()
+    const { ids } = businessLeadBulkDeleteSchema.parse(await body())
+    return send(200, await service.deleteLeads(org, ids))
+  }
   const leadActivity = path.match(new RegExp(`^/leads/${UUID}/activities$`))
   if (leadActivity && method === "POST") {
     requireManage()
@@ -434,6 +453,35 @@ export async function handleBusinessRoute(input: {
       requireManage()
       return send(201, await service.createDeal(org, businessDealCreateSchema.parse(await body())))
     }
+  }
+  // The company's own pipeline stages (Madar's own CRM).
+  if (path === "/pipeline/stages") {
+    if (method === "GET") {
+      await service.pipeline.settle(org)
+      return send(200, { items: (await service.pipeline.stages(org)).map(stageView) })
+    }
+    if (method === "PUT") {
+      requireManage()
+      const { stages } = businessPipelineStagesSchema.parse(await body())
+      return send(200, { items: (await service.pipeline.save(org, stages)).map(stageView) })
+    }
+  }
+  // The company's own potential-customer stages (Madar's own CRM).
+  if (path === "/leads/stages") {
+    if (method === "GET") {
+      return send(200, { items: (await service.leadStages.stages(org)).map(leadStageView) })
+    }
+    if (method === "PUT") {
+      requireManage()
+      const { stages } = businessPipelineStagesSchema.parse(await body())
+      return send(200, { items: (await service.leadStages.save(org, stages)).map(leadStageView) })
+    }
+  }
+  // A deal put in the pipeline by mistake: its person is a potential customer again.
+  const dealBack = path.match(new RegExp(`^/deals/${UUID}/return$`))
+  if (dealBack && method === "POST") {
+    requireManage()
+    return send(200, await service.returnToLeads(org, dealBack[1]))
   }
   const deal = path.match(new RegExp(`^/deals/${UUID}$`))
   if (deal && method === "PATCH") {

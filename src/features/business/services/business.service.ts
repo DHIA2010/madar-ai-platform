@@ -37,10 +37,12 @@ import type {
   InboxThread,
   InvoiceStatus,
   LeadPlatform,
+  LeadStage,
   LeadStatus,
   MetaLeadsStatus,
   MetaLeadsSyncResult,
   Paged,
+  PipelineStage,
   QuoteStatus,
   SearchReport,
   SearchStatus,
@@ -97,6 +99,8 @@ export interface LeadListQuery extends BusinessRange {
   pageSize?: number
   search?: string
   status?: LeadStatus
+  // One of the company's own potential-customer stages, by its name.
+  stage?: string
   scope?: "presales" | "all"
   platform?: LeadPlatform
   campaign?: string
@@ -256,9 +260,22 @@ export const businessService = {
   }) => client.post<typeof input, BusinessLeadDetail>(path("leads"), input),
   patchLead: (
     id: string,
-    patch: { status?: LeadStatus; notes?: string | null; owner?: string | null }
+    patch: {
+      status?: LeadStatus
+      stageId?: string
+      notes?: string | null
+      owner?: string | null
+    }
   ) => client.patch<typeof patch, BusinessLeadDetail>(path("leads", id), patch),
+  // The company's own potential-customer stages (Madar's own CRM).
+  leadStages: () => client.get<{ items: LeadStage[] }>(path("leads", "stages")),
+  saveLeadStages: (stages: Array<{ id?: string | null; name: string }>) =>
+    client.put<{ stages: typeof stages }, { items: LeadStage[] }>(path("leads", "stages"), {
+      stages,
+    }),
   deleteLead: (id: string) => client.delete<{ deleted: boolean }>(path("leads", id)),
+  deleteLeads: (ids: string[]) =>
+    client.post<{ ids: string[] }, { deleted: number }>(path("leads", "delete"), { ids }),
 
   deals: (query: { page: number; pageSize?: number; search?: string; stage?: DealStage }) =>
     client.get<
@@ -270,8 +287,27 @@ export const businessService = {
     client.post<typeof input, BusinessLeadDetail>(path("deals"), input),
   patchDeal: (
     id: string,
-    patch: { stage?: DealStage; step?: DealStep; amount?: number; lostReason?: string }
+    patch: {
+      stage?: DealStage
+      step?: DealStep
+      stageId?: string
+      amount?: number
+      title?: string
+      lostReason?: string
+    }
   ) => client.patch<typeof patch, { updated: boolean }>(path("deals", id), patch),
+  // A deal put in the pipeline by mistake: its person is a potential customer again.
+  returnDeal: (id: string) =>
+    client.post<Record<string, never>, { returned: boolean; leadId: string }>(
+      path("deals", id, "return"),
+      {}
+    ),
+  // The company's own pipeline stages (Madar's own CRM).
+  pipelineStages: () => client.get<{ items: PipelineStage[] }>(path("pipeline", "stages")),
+  savePipelineStages: (stages: Array<{ id?: string | null; name: string }>) =>
+    client.put<{ stages: typeof stages }, { items: PipelineStage[] }>(path("pipeline", "stages"), {
+      stages,
+    }),
 
   invoices: (query: { page: number; pageSize?: number; search?: string; status?: InvoiceStatus }) =>
     client.get<

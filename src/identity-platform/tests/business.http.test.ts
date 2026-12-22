@@ -1865,6 +1865,225 @@ describe("Madar Business", () => {
     ).toHaveLength(1)
   })
 
+  it("lets a company name its own pipeline stages, move deals between them, and take one back out", async () => {
+    const { token } = await signIn("owner@stages.test", "Stages Co")
+    const other = await signIn("owner@stages-other.test", "Other Stages Co")
+    type Stage = { id: string; name: string; step: string }
+    type Deal = { id: string; title: string; stageLabel: string | null; step: string | null }
+    const stages = async (as = token) =>
+      (await call<{ items: Stage[] }>("GET", "/v1/business/pipeline/stages", as)).body.items
+    const open = async () =>
+      (await call<{ items: Deal[] }>("GET", "/v1/business/deals?stage=open", token)).body.items
+    const lead = async (fullName: string, phone: string) =>
+      (await call<{ id: string }>("POST", "/v1/business/leads", token, { fullName, phone })).body.id
+    const status = async (id: string) =>
+      (await call<{ status: string }>("GET", `/v1/business/leads/${id}`, token)).body.status
+
+    // It starts with the flow's three, in order.
+    const start = await stages()
+    expect(start.map((stage) => [stage.name, stage.step])).toEqual([
+      ["تأهيل", "qualification"],
+      ["عرض سعر", "proposal"],
+      ["تفاوض", "negotiation"],
+    ])
+
+    // Handed to sales: an open deal in the first stage.
+    const ahmad = await lead("أحمد", "0558000001")
+    const sara = await lead("سارة", "0558000002")
+    await call("PATCH", `/v1/business/leads/${ahmad}`, token, { status: "sql" })
+    await call("PATCH", `/v1/business/leads/${sara}`, token, { status: "sql" })
+    let deals = await open()
+    expect(deals.map((deal) => deal.stageLabel)).toEqual(["تأهيل", "تأهيل"])
+    const ahmadDeal = deals.find((deal) => deal.title === "أحمد")!
+    const saraDeal = deals.find((deal) => deal.title === "سارة")!
+
+    // Dragged to another stage: it stands there, under that stage's step.
+    await call("PATCH", `/v1/business/deals/${ahmadDeal.id}`, token, { stageId: start[2].id })
+    deals = await open()
+    expect(deals.find((deal) => deal.id === ahmadDeal.id)).toMatchObject({
+      stageLabel: "تفاوض",
+      step: "negotiation",
+    })
+    // Another company's stage is not a place to put it.
+    const theirs = await stages(other.token)
+    expect(
+      (await call("PATCH", `/v1/business/deals/${ahmadDeal.id}`, token, { stageId: theirs[0].id }))
+        .status
+    ).toBe(400)
+
+    // The company makes the stages its own: renamed, reordered, one added, one deleted.
+    const saved = await call<{ items: Stage[] }>("PUT", "/v1/business/pipeline/stages", token, {
+      stages: [
+        { id: start[2].id, name: "اجتماع أول" },
+        { name: "عقد مرسل" },
+        { id: start[0].id, name: "تأهيل" },
+      ],
+    })
+    expect(saved.status).toBe(200)
+    expect(saved.body.items.map((stage) => [stage.name, stage.step])).toEqual([
+      ["اجتماع أول", "qualification"],
+      ["عقد مرسل", "proposal"],
+      ["تأهيل", "negotiation"],
+    ])
+    deals = await open()
+    // The renamed stage kept its deal; the kept one kept its own, under its new place's step.
+    expect(deals.find((deal) => deal.id === ahmadDeal.id)).toMatchObject({
+      stageLabel: "اجتماع أول",
+      step: "qualification",
+    })
+    expect(deals.find((deal) => deal.id === saraDeal.id)).toMatchObject({
+      stageLabel: "تأهيل",
+      step: "negotiation",
+    })
+    // Deleting a stage moves its deals to the first one: none is lost.
+    const now = await stages()
+    await call("PUT", "/v1/business/pipeline/stages", token, {
+      stages: [
+        { id: now[0].id, name: "اجتماع أول" },
+        { id: now[1].id, name: "عقد مرسل" },
+      ],
+    })
+    deals = await open()
+    expect(deals).toHaveLength(2)
+    expect(deals.find((deal) => deal.id === saraDeal.id)?.stageLabel).toBe("اجتماع أول")
+    // What makes no sense is refused: no stages, two of one name, a stage of another company.
+    for (const bad of [
+      [],
+      [{ name: "أ" }, { name: " أ " }],
+      [{ id: theirs[0].id, name: "ليست لنا" }],
+    ]) {
+      expect(
+        (await call("PUT", "/v1/business/pipeline/stages", token, { stages: bad })).status
+      ).toBeGreaterThanOrEqual(400)
+    }
+
+    // Put in the pipeline by mistake: from the board, it goes back to the potential customers.
+    const back = await call<{ returned: boolean }>(
+      "POST",
+      `/v1/business/deals/${saraDeal.id}/return`,
+      token
+    )
+    expect(back.body.returned).toBe(true)
+    expect(await status(sara)).toBe("mql")
+    expect((await open()).map((deal) => deal.id)).toEqual([ahmadDeal.id])
+    // And from the lead's own page: an earlier status takes its open deal out of the pipeline.
+    await call("PATCH", `/v1/business/leads/${ahmad}`, token, { status: "contacted" })
+    expect(await status(ahmad)).toBe("contacted")
+    expect(await open()).toHaveLength(0)
+    // Back in later, it starts again at the first stage.
+    await call("PATCH", `/v1/business/leads/${ahmad}`, token, { status: "sql" })
+    expect((await open()).map((deal) => deal.stageLabel)).toEqual(["اجتماع أول"])
+
+    // A won deal is history: it is not what "back to potential customers" removes.
+    const [reopened] = await open()
+    await call("PATCH", `/v1/business/deals/${reopened.id}`, token, { stage: "won" })
+    expect((await call("POST", `/v1/business/deals/${reopened.id}/return`, token)).status).toBe(409)
+    expect(await status(ahmad)).toBe("converted")
+  })
+
+  it("lets a company name its own potential-customer stages too", async () => {
+    const { token } = await signIn("owner@leadstages.test", "Lead Stages Co")
+    type Stage = { id: string; name: string; status: string }
+    type Lead = { id: string; fullName: string; status: string; statusLabel: string | null }
+    const stages = async () =>
+      (await call<{ items: Stage[] }>("GET", "/v1/business/leads/stages", token)).body.items
+    const list = async (query = "") =>
+      (await call<{ items: Lead[] }>("GET", `/v1/business/leads${query}`, token)).body.items
+    const one = async (id: string) =>
+      (await call<Lead>("GET", `/v1/business/leads/${id}`, token)).body
+    const add = async (fullName: string, phone: string) =>
+      (await call<{ id: string }>("POST", "/v1/business/leads", token, { fullName, phone })).body.id
+
+    // It starts with Madar's three.
+    const start = await stages()
+    expect(start.map((stage) => [stage.name, stage.status])).toEqual([
+      ["جديد", "new"],
+      ["تم التواصل", "contacted"],
+      ["مؤهل تسويقيًا (MQL)", "mql"],
+    ])
+    const ahmad = await add("أحمد", "0559100001")
+    const sara = await add("سارة", "0559100002")
+    // A new lead stands in the first stage once the list is read.
+    expect((await list()).map((lead) => lead.statusLabel)).toEqual(["جديد", "جديد"])
+
+    // Moved to a stage by its id: it stands there, under that stage's status.
+    await call("PATCH", `/v1/business/leads/${ahmad}`, token, { stageId: start[1].id })
+    expect(await one(ahmad)).toMatchObject({ status: "contacted", statusLabel: "تم التواصل" })
+
+    // The company's own list: one renamed, one added between, in a new order.
+    const saved = await call<{ items: Stage[] }>("PUT", "/v1/business/leads/stages", token, {
+      stages: [
+        { id: start[0].id, name: "وصل للتو" },
+        { id: start[1].id, name: "تم التواصل" },
+        { name: "حضر العرض" },
+        { id: start[2].id, name: "جاهز للمبيعات" },
+      ],
+    })
+    expect(saved.body.items.map((stage) => [stage.name, stage.status])).toEqual([
+      ["وصل للتو", "new"],
+      ["تم التواصل", "contacted"],
+      ["حضر العرض", "contacted"],
+      ["جاهز للمبيعات", "mql"],
+    ])
+    expect((await one(sara)).statusLabel).toBe("وصل للتو")
+    // The list can be asked for one stage by its name.
+    const demo = saved.body.items[2]
+    await call("PATCH", `/v1/business/leads/${sara}`, token, { stageId: demo.id })
+    expect(
+      (await list(`?stage=${encodeURIComponent("حضر العرض")}`)).map((lead) => lead.fullName)
+    ).toEqual(["سارة"])
+    expect(await one(sara)).toMatchObject({ status: "contacted", statusLabel: "حضر العرض" })
+
+    // Deleting a stage moves its leads to the first one; none is lost.
+    const now = await stages()
+    await call("PUT", "/v1/business/leads/stages", token, {
+      stages: now.filter((stage) => stage.name !== "حضر العرض"),
+    })
+    expect(await one(sara)).toMatchObject({ status: "new", statusLabel: "وصل للتو" })
+
+    // To sales and back: it returns to the stage of where it stood before sales.
+    await call("PATCH", `/v1/business/leads/${ahmad}`, token, { status: "sql" })
+    expect((await list("?scope=presales")).map((lead) => lead.fullName)).toEqual(["سارة"])
+    await call("PATCH", `/v1/business/leads/${ahmad}`, token, { status: "mql" })
+    expect(await one(ahmad)).toMatchObject({ status: "mql", statusLabel: "جاهز للمبيعات" })
+    // A stage that is not this company's is no place to put a lead.
+    expect(
+      (
+        await call("PATCH", `/v1/business/leads/${ahmad}`, token, {
+          stageId: "00000000-0000-4000-8000-000000000000",
+        })
+      ).status
+    ).toBe(400)
+  })
+
+  it("deletes the ticked potential customers together, and only this company's", async () => {
+    const { token } = await signIn("owner@bulk.test", "Bulk Co")
+    const other = await signIn("owner@bulk-other.test", "Other Bulk Co")
+    const add = async (as: string, fullName: string, phone: string) =>
+      (await call<{ id: string }>("POST", "/v1/business/leads", as, { fullName, phone })).body.id
+    const first = await add(token, "أحمد", "0557000001")
+    const second = await add(token, "سارة", "0557000002")
+    const third = await add(token, "خالد", "0557000003")
+    const theirs = await add(other.token, "ليس لنا", "0557000004")
+    const names = async (as: string) =>
+      (
+        await call<{ items: Array<{ fullName: string }> }>("GET", "/v1/business/leads", as)
+      ).body.items.map((lead) => lead.fullName)
+
+    // Two of ours, one twice, one of another company's and one that never was: two go.
+    const done = await call<{ deleted: number }>("POST", "/v1/business/leads/delete", token, {
+      ids: [first, second, second, theirs, "00000000-0000-4000-8000-000000000000"],
+    })
+    expect(done.status).toBe(200)
+    expect(done.body.deleted).toBe(2)
+    expect(await names(token)).toEqual(["خالد"])
+    expect(await names(other.token)).toEqual(["ليس لنا"])
+    expect(
+      (await call("POST", "/v1/business/leads/delete", token, { ids: [] })).status
+    ).toBeGreaterThanOrEqual(400)
+    expect(third).toBeTruthy()
+  })
+
   it("lets Madar's own CRM move a deal through the flow's steps", async () => {
     const { token } = await signIn("owner@own-crm.test", "Own CRM Co")
     const lead = await call<{ id: string }>("POST", "/v1/business/leads", token, {

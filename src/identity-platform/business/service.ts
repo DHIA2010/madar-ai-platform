@@ -2,6 +2,7 @@ import { type CrmProvider, type DealStep, FlowReader, PLAIN_FLOW, type StageMap 
 import type { CrmAccountRow, CrmActivityRow, CrmContactRow, CrmQuoteRow } from "./crm/connector"
 import type { BusinessCrmService } from "./crm/service"
 import { BusinessCustomersService } from "./customers"
+import { BusinessLeadStagesService, BusinessPipelineService } from "./pipeline"
 import type { BusinessInboxService } from "./inbox"
 import type { BusinessSocialService } from "./social"
 import { BusinessReportsService } from "./reports"
@@ -468,6 +469,8 @@ export class BusinessService {
   ) {
     this.team = new BusinessTeamService(db, now)
     this.customers = new BusinessCustomersService(db, now)
+    this.pipeline = new BusinessPipelineService(db)
+    this.leadStages = new BusinessLeadStagesService(db)
     // Made here, not where it is declared: on the server a field's own starting value is set
     // before `db` is, and the reports would be left without a database.
     this.reports = new BusinessReportsService(db, now)
@@ -475,6 +478,10 @@ export class BusinessService {
 
   // The customers, and everything that happened with each one (customers.ts).
   readonly customers: BusinessCustomersService
+  // The sales pipeline's stages, as a company on Madar's own CRM named them.
+  readonly pipeline: BusinessPipelineService
+  // A potential customer's stages before sales, as the company named them.
+  readonly leadStages: BusinessLeadStagesService
 
   // The sales team's numbers (who received, worked and closed what).
   readonly team: BusinessTeamService
@@ -1104,6 +1111,7 @@ export class BusinessService {
       pageSize: number
       search?: string
       status?: LeadStatus
+      stage?: string
       scope?: "presales" | "all"
       platform?: LeadPlatform
       campaign?: string
@@ -1114,6 +1122,8 @@ export class BusinessService {
   ) {
     this.metaLeads?.syncIfDue(organizationId)
     this.crm?.syncIfDue(organizationId)
+    // On Madar's own CRM every potential customer stands in one of the company's own stages.
+    if (await this.onMadarCrm(organizationId)) await this.leadStages.settle(organizationId)
     const where = ["organization_id = $1"]
     const values: unknown[] = [organizationId]
     const add = (clause: (index: number) => string, value: unknown) => {
@@ -1121,6 +1131,11 @@ export class BusinessService {
       where.push(clause(values.length))
     }
     if (query.status) add((i) => `status = $${i}`, query.status)
+    // One of the company's own stages, by its name.
+    if (query.stage) {
+      add((i) => `status_label = $${i}`, query.stage)
+      where.push(`status in ('new', 'contacted', 'mql')`)
+    }
     // Before the sales pipeline: a lead that reached sales (SQL) or bought is followed there.
     else if (query.scope === "presales") where.push(`status not in ('sql', 'converted')`)
     if (query.platform) add((i) => `platform = $${i}`, query.platform)
@@ -1282,13 +1297,32 @@ export class BusinessService {
   async patchLead(
     organizationId: string,
     id: string,
-    patch: { status?: LeadStatus; notes?: string | null; owner?: string | null }
+    input: {
+      status?: LeadStatus
+      // One of the company's own potential-customer stages (Madar's own CRM).
+      stageId?: string
+      notes?: string | null
+      owner?: string | null
+    }
   ) {
+    // The stage the lead goes to among the company's own: the one asked for; else, on Madar's
+    // own CRM, the stage of the status it is given.
+    let place: { name: string; kind: LeadStatus } | null = null
+    if (input.stageId) {
+      place = await this.leadStages.stage(organizationId, input.stageId)
+    } else if (
+      (input.status === "new" || input.status === "contacted" || input.status === "mql") &&
+      (await this.onMadarCrm(organizationId))
+    ) {
+      place = await this.leadStages.stageFor(organizationId, input.status)
+    }
+    // A stage asked for by its id decides the status; a status asked for keeps itself.
+    const patch = { ...input, status: input.stageId ? place?.kind : input.status }
     if (patch.status && patch.status !== "new") await this.stampFirstContact(organizationId, id)
     const updated = await this.db.query(
       `update biz_leads set
          status = coalesce($3, status),
-         status_label = case when $3::text is null then status_label else null end,
+         status_label = case when $3::text is null then status_label else $8 end,
          notes = case when $4::boolean then $5 else notes end,
          owner_name = case when $6::boolean then $7 else owner_name end,
          updated_at = now()
@@ -1301,11 +1335,73 @@ export class BusinessService {
         patch.notes ?? null,
         patch.owner !== undefined,
         patch.owner || null,
+        place?.name ?? null,
       ]
     )
     if (!updated.rowCount) throw notFound()
     if (patch.status === "sql") await this.enterPipeline(organizationId, id)
+    // Put back among the potential customers: it leaves the sales pipeline.
+    if (patch.status === "new" || patch.status === "contacted" || patch.status === "mql") {
+      await this.leavePipeline(organizationId, id)
+    }
     return this.lead(organizationId, id)
+  }
+
+  // Whether the company keeps its customers in Madar's own CRM.
+  private async onMadarCrm(organizationId: string) {
+    const crm = await this.db.query<{ provider: string }>(
+      `select provider from biz_crm where organization_id = $1`,
+      [organizationId]
+    )
+    return (crm.rows[0]?.provider ?? "madar") === "madar"
+  }
+
+  // A lead that was handed to sales too early goes back: the open deals Madar made for it are
+  // removed (a deal that was won or lost, or came from a file or another system, is history and
+  // stays). With another CRM connected the pipeline is that CRM's, so nothing is removed here.
+  private async leavePipeline(organizationId: string, leadId: string) {
+    if (!(await this.onMadarCrm(organizationId))) return
+    const open = await this.db.query<{ id: string }>(
+      `select id from biz_deals
+       where organization_id = $1 and lead_id = $2 and stage = 'open' and origin = 'manual'`,
+      [organizationId, leadId]
+    )
+    for (const deal of open.rows) await this.removeDeal(organizationId, deal.id)
+    if (open.rows.length > 0) await this.customers.link(organizationId)
+  }
+
+  private async removeDeal(organizationId: string, dealId: string) {
+    for (const table of ["biz_invoices", "biz_quotes", "biz_activities"]) {
+      await this.db.query(
+        `update ${table} set deal_id = null where organization_id = $1 and deal_id = $2`,
+        [organizationId, dealId]
+      )
+    }
+    await this.db.query(`delete from biz_deals where organization_id = $1 and id = $2`, [
+      organizationId,
+      dealId,
+    ])
+  }
+
+  // From the pipeline board: this deal was put in the pipeline by mistake. It is removed and
+  // its person is a potential customer again (marketing qualified, where they stood before).
+  async returnToLeads(organizationId: string, dealId: string) {
+    const found = await this.db.query<{ lead_id: string | null; stage: string; origin: string }>(
+      `select lead_id, stage, origin from biz_deals where organization_id = $1 and id = $2`,
+      [organizationId, dealId]
+    )
+    const deal = found.rows[0]
+    if (!deal) throw notFound()
+    if (deal.stage !== "open" || deal.origin !== "manual" || !deal.lead_id) {
+      throw new IdentityError(
+        "BUSINESS_DEAL_NOT_RETURNABLE",
+        409,
+        "business",
+        "Only an open deal made in Madar can go back to the potential customers."
+      )
+    }
+    await this.patchLead(organizationId, deal.lead_id, { status: "mql" })
+    return { returned: true, leadId: deal.lead_id }
   }
 
   // A lead handed to sales (SQL) in Madar's own CRM takes its place in the sales pipeline: an
@@ -1367,7 +1463,23 @@ export class BusinessService {
       `update biz_invoices set lead_id = null where organization_id = $1 and lead_id = $2`,
       [organizationId, id]
     )
+    // A conversation it was added from goes back to being a conversation only.
+    await this.db.query(
+      `update biz_conversations set lead_id = null where organization_id = $1 and lead_id = $2`,
+      [organizationId, id]
+    )
     return { deleted: true }
+  }
+
+  // Several at once (the list's "delete the selected"). One that is already gone, or is not
+  // this company's, is passed over; the answer says how many really went.
+  async deleteLeads(organizationId: string, ids: string[]) {
+    let deleted = 0
+    for (const id of [...new Set(ids)]) {
+      const done = await this.deleteLead(organizationId, id).catch(() => null)
+      if (done) deleted += 1
+    }
+    return { deleted }
   }
 
   async listDeals(
@@ -1451,10 +1563,15 @@ export class BusinessService {
     )
     if (!lead.rows[0]) throw notFound()
     const now = this.now()
+    // An open deal takes its place in the company's own pipeline stages.
+    const place =
+      input.stage === "open" && (await this.onMadarCrm(organizationId))
+        ? await this.pipeline.stageFor(organizationId, input.step ?? null)
+        : null
     await this.db.query(
       `insert into biz_deals (id, organization_id, origin, lead_id, title, company, contact_email,
-         contact_phone, stage, amount, opened_at, closed_at, owner_name, step)
-       values ($1, $2, 'manual', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+         contact_phone, stage, amount, opened_at, closed_at, owner_name, step, stage_label)
+       values ($1, $2, 'manual', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
       [
         randomUUID(),
         organizationId,
@@ -1469,7 +1586,8 @@ export class BusinessService {
         input.stage === "open" ? null : now,
         // The deal starts with the lead's salesperson.
         lead.rows[0].owner_name,
-        input.stage === "open" ? (input.step ?? "qualification") : null,
+        input.stage === "open" ? (place?.kind ?? input.step ?? "qualification") : null,
+        place?.name ?? null,
       ]
     )
     await this.liftLead(organizationId, input.leadId, input.stage, true)
@@ -1483,7 +1601,10 @@ export class BusinessService {
     patch: {
       stage?: DealStage
       step?: DealStep
+      // One of the company's own pipeline stages (Madar's own CRM): where the open deal goes.
+      stageId?: string
       amount?: number
+      title?: string
       lostReason?: string | null
       owner?: string | null
     }
@@ -1495,6 +1616,24 @@ export class BusinessService {
     const deal = found.rows[0]
     if (!deal) throw notFound()
     const stage = patch.stage ?? deal.stage
+    // Where an open deal stands among the company's own stages: the one asked for; else, for a
+    // deal Madar's CRM owns, the stage of its step (a deal put back in the pipeline, or one
+    // moved by its step alone).
+    let place: { name: string; kind: DealStep } | null = null
+    if (stage === "open") {
+      if (patch.stageId) {
+        place = await this.pipeline.stage(organizationId, patch.stageId)
+      } else if (
+        deal.origin === "manual" &&
+        (patch.step || deal.stage !== "open" || !deal.stage_label) &&
+        (await this.onMadarCrm(organizationId))
+      ) {
+        place = await this.pipeline.stageFor(
+          organizationId,
+          patch.step ?? (deal.stage === "open" ? (deal.step as DealStep | null) : null) ?? null
+        )
+      }
+    }
     const closedAt = stage === "open" ? null : deal.stage === stage ? deal.closed_at : this.now()
     await this.db.query(
       `update biz_deals set stage = $3, stage_label = $4, amount = $5, lost_reason = $6,
@@ -1504,9 +1643,11 @@ export class BusinessService {
         organizationId,
         id,
         stage,
-        (patch.stage && patch.stage !== deal.stage) || (patch.step && patch.step !== deal.step)
-          ? null
-          : deal.stage_label,
+        place
+          ? place.name
+          : (patch.stage && patch.stage !== deal.stage) || (patch.step && patch.step !== deal.step)
+            ? null
+            : deal.stage_label,
         patch.amount ?? Number(deal.amount),
         stage === "lost"
           ? patch.lostReason !== undefined
@@ -1515,9 +1656,15 @@ export class BusinessService {
           : null,
         closedAt,
         patch.owner !== undefined ? patch.owner || null : deal.owner_name,
-        stage === "open" ? (patch.step ?? deal.step ?? "qualification") : null,
+        stage === "open" ? (place?.kind ?? patch.step ?? deal.step ?? "qualification") : null,
       ]
     )
+    if (patch.title !== undefined && patch.title.trim()) {
+      await this.db.query(
+        `update biz_deals set title = $3 where organization_id = $1 and id = $2`,
+        [organizationId, id, patch.title.trim().slice(0, 200)]
+      )
+    }
     if (deal.lead_id) await this.liftLead(organizationId, deal.lead_id, stage, true)
     // A won deal put back in the pipeline: its lead is with sales again, unless another deal of
     // its was won too.

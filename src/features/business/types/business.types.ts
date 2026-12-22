@@ -197,6 +197,22 @@ export interface BusinessDeal {
   closedAt: string | null
 }
 
+// One of the company's own sales pipeline stages (Madar's own CRM), in the company's order.
+export interface PipelineStage {
+  id: string
+  name: string
+  // The flow's step a deal in this stage counts under in the reports.
+  step: DealStep
+}
+
+// One of the company's own potential-customer stages (Madar's own CRM), in its order.
+export interface LeadStage {
+  id: string
+  name: string
+  // Madar's own status a lead in this stage counts under in the reports.
+  status: LeadStatus
+}
+
 export interface BusinessDealListItem extends BusinessDeal {
   leadName: string | null
   platform: LeadPlatform | null

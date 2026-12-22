@@ -4,7 +4,6 @@ import { type ReactNode, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import {
-  ArrowLeftCircle,
   ArrowRight,
   Building2,
   CalendarClock,
@@ -16,6 +15,9 @@ import {
   Phone,
   PhoneCall,
   Trash2,
+  Trophy,
+  Undo2,
+  Workflow,
 } from "lucide-react"
 import { toast } from "sonner"
 
@@ -32,6 +34,7 @@ import type {
   ActivityKind,
   BusinessLeadDetail,
   DealStage,
+  LeadStage,
   LeadStatus,
 } from "../types/business.types"
 import {
@@ -42,9 +45,9 @@ import {
   formatMoney,
   formatNumber,
   InvoiceStatusPill,
-  LEAD_STATUS_LABEL,
   LeadStatusPill,
   Panel,
+  Pill,
   SkeletonBlock,
   SourceCell,
 } from "./business-ui"
@@ -57,7 +60,6 @@ import { OwnerPicker } from "./owner-picker"
 // team works there, so the same page only shows what was read from it.
 
 // The statuses before sales. Past them the lead is followed in the sales pipeline.
-const STATUSES: LeadStatus[] = ["new", "contacted", "mql", "unqualified"]
 const ORIGIN_LABEL: Record<string, string> = {
   import: "ملف مستورد",
   form: "نموذج الموقع",
@@ -67,6 +69,68 @@ const ORIGIN_LABEL: Record<string, string> = {
   zoho: "Zoho CRM",
   hubspot: "HubSpot",
   whatsapp: "محادثة واتساب",
+  messenger: "محادثة ماسنجر",
+  instagram: "محادثة إنستغرام",
+}
+
+// Where a potential customer stands among the company's own stages, and a click on a stage to
+// move there. The sales pipeline (SQL) and the won deals are separate places: a lead is moved
+// to them, and back, with a button of its own.
+function StagePath({
+  stages,
+  current,
+  disabled,
+  onPick,
+}: {
+  stages: LeadStage[]
+  // The stage's id the lead stands in (none: unqualified, it stands nowhere on the road).
+  current: string | null
+  disabled: boolean
+  onPick: (stage: LeadStage) => void
+}) {
+  const at = stages.findIndex((stage) => stage.id === current)
+  return (
+    <ol className="flex overflow-x-auto rounded-2xl border border-border/70 bg-muted/30 p-1">
+      {stages.map((stage, index) => {
+        const here = index === at
+        const passed = at > index
+        return (
+          <li key={stage.id} className="min-w-28 flex-1">
+            <button
+              type="button"
+              disabled={disabled || here}
+              onClick={() => onPick(stage)}
+              className={cn(
+                "flex h-full w-full flex-col items-center gap-1.5 rounded-xl px-2 py-2.5 text-center transition-colors",
+                here
+                  ? "bg-primary text-primary-foreground shadow-sm"
+                  : passed
+                    ? "text-primary hover:bg-primary/10"
+                    : "text-muted-foreground hover:bg-card",
+                disabled && !here && "hover:bg-transparent"
+              )}
+            >
+              <span
+                className={cn(
+                  "flex size-6 items-center justify-center rounded-full text-[11px] font-extrabold tabular-nums",
+                  here
+                    ? "bg-primary-foreground/20"
+                    : passed
+                      ? "bg-primary/15"
+                      : "bg-card ring-1 ring-border"
+                )}
+              >
+                {passed ? "✓" : index + 1}
+              </span>
+              <span className="text-[12.5px] font-extrabold leading-5" dir="auto">
+                {stage.name}
+              </span>
+            </button>
+          </li>
+        )
+      })}
+    </ol>
+  )
 }
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
@@ -96,6 +160,8 @@ export function BusinessLeadPage({ id }: { id: string }) {
   const page = useLoad(() => businessService.lead(id), [id])
   const crm = useLoad(() => businessService.crm(), [])
   const names = useLoad(() => businessService.teamNames(), [])
+  // The company's own potential-customer stages.
+  const stages = useLoad(() => businessService.leadStages(), [])
   const [writing, setWriting] = useState<ActivityKind | null>(null)
   const [deal, setDeal] = useState({ title: "", amount: "" })
   const [busy, setBusy] = useState(false)
@@ -174,6 +240,35 @@ export function BusinessLeadPage({ id }: { id: string }) {
   }
 
   const inSales = lead.status === "sql" || lead.status === "converted"
+  // The stage it stands in: the one it names; else the first one of its status (a lead not
+  // listed yet since it came). An unqualified lead stands in none.
+  const standing =
+    lead.status === "unqualified" || inSales
+      ? null
+      : (stages.data?.items.find((stage) => stage.name === lead.statusLabel) ??
+        stages.data?.items.find((stage) => stage.status === lead.status) ??
+        null)
+  // A step along the path. Going back from the sales pipeline takes its open deal out of it,
+  // so that is asked first.
+  const moveTo = async (next: LeadStatus) => {
+    const from = lead.status
+    const leadId = lead.id
+    if (next === from) return
+    const back = from === "sql" && (next === "new" || next === "contacted" || next === "mql")
+    if (back) {
+      const sure = await confirmAction({
+        title: "إعادة إلى العملاء المحتملين؟",
+        description:
+          "يخرج من مسار المبيعات وتُحذف صفقته المفتوحة فيه، ويبقى كل ما كُتب عليه. يمكن نقله إلى المسار مرة أخرى متى جهز.",
+        confirmLabel: "إعادة",
+      })
+      if (!sure) return
+    }
+    await act(
+      () => businessService.patchLead(leadId, { status: next }),
+      next === "sql" ? "انتقل إلى مسار المبيعات" : back ? "عاد إلى العملاء المحتملين" : undefined
+    )
+  }
   const name = lead.fullName || lead.company || lead.email || lead.phone || "عميل محتمل"
   const actions: Array<{ kind: ActivityKind; label: string; icon: ReactNode }> = [
     { kind: "note", label: "تعليق", icon: <MessageSquarePlus /> },
@@ -196,7 +291,14 @@ export function BusinessLeadPage({ id }: { id: string }) {
               >
                 {name}
               </h1>
-              <LeadStatusPill status={lead.status} />
+              {standing ? (
+                // On Madar's own CRM: the company's own name for where it stands.
+                <Pill tone="info">
+                  <span dir="auto">{standing.name}</span>
+                </Pill>
+              ) : (
+                <LeadStatusPill status={lead.status} />
+              )}
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[13px] text-muted-foreground">
               {lead.fullName && lead.company ? <span dir="auto">{lead.company}</span> : null}
@@ -263,55 +365,106 @@ export function BusinessLeadPage({ id }: { id: string }) {
         ) : (
           <div className="mt-4 grid gap-4 border-t border-border/60 pt-4 sm:grid-cols-[minmax(0,1fr)_16rem]">
             <div>
-              <h3 className="mb-2 text-xs font-bold text-muted-foreground">الحالة</h3>
               {inSales ? (
-                <p className="mb-2 text-[13px] leading-6 text-muted-foreground">
-                  {lead.status === "converted"
-                    ? "أصبح عميلًا: صفقته مكسوبة."
-                    : "في مسار المبيعات (SQL): تتابعه المبيعات حتى تُغلق الصفقة."}{" "}
-                  <Link
-                    href={
-                      lead.status === "converted" ? ROUTES.businessDeals : ROUTES.businessPipeline
-                    }
-                    className="font-bold text-primary hover:underline"
-                  >
-                    {lead.status === "converted" ? "فتح الصفقات" : "فتح مسار المبيعات"}
-                  </Link>
-                </p>
-              ) : null}
-              <div className="flex flex-wrap items-center gap-1.5">
-                {STATUSES.map((entry) => (
-                  <button
-                    key={entry}
-                    type="button"
-                    disabled={!canWork || busy}
-                    onClick={() => act(() => businessService.patchLead(lead.id, { status: entry }))}
-                    className={cn(
-                      "rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors",
-                      lead.status === entry
-                        ? "border-primary bg-primary text-primary-foreground"
-                        : "border-border text-muted-foreground hover:bg-muted"
-                    )}
-                  >
-                    {LEAD_STATUS_LABEL[entry]}
-                  </button>
-                ))}
-                {canWork && !inSales ? (
-                  <AppButton
-                    size="sm"
-                    icon={<ArrowLeftCircle />}
-                    disabled={busy}
-                    onClick={() =>
-                      act(
-                        () => businessService.patchLead(lead.id, { status: "sql" }),
-                        "انتقل إلى مسار المبيعات"
-                      )
-                    }
-                  >
-                    نقل إلى مسار المبيعات (SQL)
-                  </AppButton>
-                ) : null}
-              </div>
+                // Out of the potential customers: in the sales pipeline, or a customer already.
+                <div
+                  className={cn(
+                    "flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4",
+                    lead.status === "converted"
+                      ? "border-emerald-500/30 bg-emerald-500/5"
+                      : "border-primary/30 bg-primary/5"
+                  )}
+                >
+                  <div className="flex items-center gap-3">
+                    <span
+                      className={cn(
+                        "flex size-10 shrink-0 items-center justify-center rounded-xl text-white [&>svg]:size-5",
+                        lead.status === "converted" ? "bg-emerald-600" : "bg-primary"
+                      )}
+                    >
+                      {lead.status === "converted" ? <Trophy /> : <Workflow />}
+                    </span>
+                    <div>
+                      <p className="text-[14px] font-extrabold text-foreground">
+                        {lead.status === "converted" ? "أصبح عميلًا" : "في مسار المبيعات (SQL)"}
+                      </p>
+                      <p className="text-xs leading-5 text-muted-foreground">
+                        {lead.status === "converted"
+                          ? "صفقته مكسوبة، وهو الآن في «الصفقات»."
+                          : "خرج من العملاء المحتملين، وتتابعه المبيعات حتى تُغلق صفقته."}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <AppButton size="sm" variant="outline" asChild>
+                      <Link
+                        href={
+                          lead.status === "converted"
+                            ? ROUTES.businessDeals
+                            : ROUTES.businessPipeline
+                        }
+                      >
+                        {lead.status === "converted" ? "فتح الصفقات" : "فتح مسار المبيعات"}
+                      </Link>
+                    </AppButton>
+                    {canWork && lead.status === "sql" ? (
+                      <AppButton
+                        size="sm"
+                        variant="outline"
+                        icon={<Undo2 />}
+                        disabled={busy}
+                        onClick={() => void moveTo("mql")}
+                      >
+                        إعادة إلى العملاء المحتملين
+                      </AppButton>
+                    ) : null}
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <h3 className="mb-2 text-xs font-bold text-muted-foreground">
+                    مرحلة العميل المحتمل
+                  </h3>
+                  {stages.data ? (
+                    <StagePath
+                      stages={stages.data.items}
+                      current={standing?.id ?? null}
+                      disabled={!canWork || busy}
+                      onPick={(stage) =>
+                        void act(() => businessService.patchLead(lead.id, { stageId: stage.id }))
+                      }
+                    />
+                  ) : (
+                    <SkeletonBlock className="h-20 rounded-2xl" />
+                  )}
+                  {canWork ? (
+                    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+                      <AppButton
+                        size="sm"
+                        icon={<Workflow />}
+                        disabled={busy}
+                        onClick={() => void moveTo("sql")}
+                      >
+                        نقل إلى مسار المبيعات (SQL)
+                      </AppButton>
+                      {lead.status === "unqualified" ? (
+                        <span className="text-[13px] font-semibold text-rose-700 dark:text-rose-300">
+                          غير مؤهل. اختر مرحلة من الأعلى لإعادته.
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          className="text-[13px] font-semibold text-muted-foreground hover:text-rose-700 disabled:opacity-60"
+                          onClick={() => void moveTo("unqualified")}
+                        >
+                          تعليم كغير مؤهل
+                        </button>
+                      )}
+                    </div>
+                  ) : null}
+                </>
+              )}
             </div>
             <div>
               <h3 className="mb-2 text-xs font-bold text-muted-foreground">المندوب المسؤول</h3>

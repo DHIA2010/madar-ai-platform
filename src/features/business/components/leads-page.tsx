@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
-import { Plus, Upload, X } from "lucide-react"
+import { Plus, Settings2, Trash2, Upload, X } from "lucide-react"
 import { toast } from "sonner"
 
 import { cn } from "@/lib/utils"
@@ -35,16 +35,22 @@ import {
   LeadStatusPill,
   PageHeader,
   Panel,
+  Pill,
   PLATFORM_LABEL,
   SkeletonBlock,
   SourceCell,
 } from "./business-ui"
 import { Chip } from "./campaigns-page"
+import { confirmAction } from "./confirm"
 import { ImportDialog } from "./import-dialog"
 import { OwnerPicker } from "./owner-picker"
+import { StagesDialog } from "./stages-dialog"
 
 const STATUSES: LeadStatus[] = ["new", "contacted", "mql", "sql", "unqualified", "converted"]
 const PLATFORMS = Object.keys(PLATFORM_LABEL) as LeadPlatform[]
+const isStage = (value: string): value is `stage:${string}` => value.startsWith("stage:")
+// A company's own stage wears the colour of the status it counts under.
+const LEAD_STAGE_TONE = { new: "info", contacted: "neutral", mql: "warn" } as const
 const PAGE_SIZE = 25
 const HEAD = "whitespace-nowrap px-4 py-3 text-start text-xs font-semibold text-muted-foreground"
 
@@ -70,13 +76,18 @@ export function BusinessLeadsPage() {
 
   const [search, setSearch] = useState("")
   const [typed, setTyped] = useState("")
-  const [status, setStatus] = useState<LeadStatus | "all">("all")
+  // A status, or (on Madar's own CRM) one of the company's own stages by its name.
+  const [status, setStatus] = useState<LeadStatus | "all" | `stage:${string}`>("all")
   // Before the sales pipeline (new up to MQL), or every lead whatever became of it.
   const [scope, setScope] = useState<"presales" | "all">("presales")
   const presales = scope === "presales" && !ranged && status === "all"
   const [platform, setPlatform] = useState<LeadPlatform | "all">("all")
   const [page, setPage] = useState(1)
   const [importing, setImporting] = useState(false)
+  const [arranging, setArranging] = useState(false)
+  // The company's own potential-customer stages: only Madar's own CRM has them.
+  const stages = useLoad(() => businessService.leadStages(), [])
+  const ownStages = crm.data && !outside ? (stages.data?.items ?? null) : null
   const [adding, setAdding] = useState(false)
 
   useEffect(() => {
@@ -94,7 +105,8 @@ export function BusinessLeadsPage() {
         page,
         pageSize: PAGE_SIZE,
         search: search || undefined,
-        status: status === "all" ? undefined : status,
+        status: status === "all" || isStage(status) ? undefined : status,
+        stage: isStage(status) ? status.slice("stage:".length) : undefined,
         scope: presales ? "presales" : undefined,
         platform: shownPlatform,
         campaign,
@@ -104,6 +116,36 @@ export function BusinessLeadsPage() {
       }),
     [page, search, status, presales, shownPlatform, campaign, owner, from, to]
   )
+
+  // The potential customers ticked in the list, to delete together. Only what is on the page
+  // counts: a tick does not follow a row to another page or another filter.
+  const [ticked, setTicked] = useState<Set<string>>(new Set())
+  const [deleting, setDeleting] = useState(false)
+  // An outside CRM's leads are its own to delete: Madar would only read them again.
+  const canSelect = canManage && !outside
+  const shownIds = (list.data?.items ?? []).map((lead) => lead.id)
+  const picked = shownIds.filter((id) => ticked.has(id))
+  async function deletePicked() {
+    const sure = await confirmAction({
+      title: `حذف ${formatNumber(picked.length)} من العملاء المحتملين؟`,
+      description:
+        "يُحذفون مع ما كُتب عليهم من تعليقات ومكالمات ومهام. صفقاتهم تبقى، لكن بلا مصدر. لا يمكن التراجع.",
+      confirmLabel: "حذف المحدد",
+      danger: true,
+    })
+    if (!sure) return
+    setDeleting(true)
+    try {
+      const done = await businessService.deleteLeads(picked)
+      toast.success(`حُذف ${formatNumber(done.deleted)} من العملاء المحتملين`)
+      setTicked(new Set())
+      await list.reload()
+    } catch {
+      toast.error("تعذّر الحذف. حاول مرة أخرى.")
+    } finally {
+      setDeleting(false)
+    }
+  }
   const total = list.data?.pagination.total ?? 0
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
 
@@ -115,6 +157,11 @@ export function BusinessLeadsPage() {
       >
         {canManage ? (
           <>
+            {ownStages ? (
+              <AppButton variant="outline" icon={<Settings2 />} onClick={() => setArranging(true)}>
+                تعديل المراحل
+              </AppButton>
+            ) : null}
             <AppButton variant="outline" icon={<Upload />} onClick={() => setImporting(true)}>
               استيراد ملف
             </AppButton>
@@ -201,7 +248,7 @@ export function BusinessLeadsPage() {
           <AppSelect
             value={status}
             onValueChange={(value) => {
-              setStatus(value as LeadStatus | "all")
+              setStatus(value as LeadStatus | "all" | `stage:${string}`)
               setPage(1)
             }}
           >
@@ -209,12 +256,23 @@ export function BusinessLeadsPage() {
               <AppSelectValue />
             </AppSelectTrigger>
             <AppSelectContent>
-              <AppSelectItem value="all">كل الحالات</AppSelectItem>
-              {STATUSES.map((entry) => (
-                <AppSelectItem key={entry} value={entry}>
-                  {LEAD_STATUS_LABEL[entry]}
-                </AppSelectItem>
-              ))}
+              <AppSelectItem value="all">{ownStages ? "كل المراحل" : "كل الحالات"}</AppSelectItem>
+              {ownStages
+                ? [
+                    ...ownStages.map((stage) => (
+                      <AppSelectItem key={stage.id} value={`stage:${stage.name}`}>
+                        {stage.name}
+                      </AppSelectItem>
+                    )),
+                    <AppSelectItem key="unqualified" value="unqualified">
+                      {LEAD_STATUS_LABEL.unqualified}
+                    </AppSelectItem>,
+                  ]
+                : STATUSES.map((entry) => (
+                    <AppSelectItem key={entry} value={entry}>
+                      {LEAD_STATUS_LABEL[entry]}
+                    </AppSelectItem>
+                  ))}
             </AppSelectContent>
           </AppSelect>
           {fixedPlatform ? null : (
@@ -243,6 +301,30 @@ export function BusinessLeadsPage() {
           </span>
         </div>
 
+        {picked.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-3 border-b border-border/70 bg-primary/5 px-4 py-2.5">
+            <span className="text-[13px] font-bold text-foreground tabular-nums">
+              تم تحديد {formatNumber(picked.length)}
+            </span>
+            <AppButton
+              size="sm"
+              variant="destructive"
+              icon={<Trash2 />}
+              loading={deleting}
+              onClick={() => void deletePicked()}
+            >
+              حذف المحدد
+            </AppButton>
+            <button
+              type="button"
+              className="text-[13px] font-semibold text-muted-foreground hover:text-foreground"
+              onClick={() => setTicked(new Set())}
+            >
+              إلغاء التحديد
+            </button>
+          </div>
+        ) : null}
+
         {list.error && !list.data ? (
           <p className="py-14 text-center text-sm text-muted-foreground">
             تعذّر تحميل العملاء.{" "}
@@ -270,6 +352,24 @@ export function BusinessLeadsPage() {
             <table className="w-full">
               <thead>
                 <tr className="border-b border-border/70 bg-muted/30">
+                  {canSelect ? (
+                    <th className="w-10 px-4 py-3">
+                      <input
+                        type="checkbox"
+                        aria-label="تحديد كل الصفحة"
+                        className="size-4 cursor-pointer accent-[var(--primary)]"
+                        checked={shownIds.length > 0 && picked.length === shownIds.length}
+                        ref={(box) => {
+                          if (box) {
+                            box.indeterminate = picked.length > 0 && picked.length < shownIds.length
+                          }
+                        }}
+                        onChange={(event) =>
+                          setTicked(event.target.checked ? new Set(shownIds) : new Set())
+                        }
+                      />
+                    </th>
+                  ) : null}
                   <th className={HEAD}>العميل</th>
                   <th className={HEAD}>المصدر</th>
                   <th className={HEAD}>الحالة</th>
@@ -283,8 +383,30 @@ export function BusinessLeadsPage() {
                   <tr
                     key={lead.id}
                     onClick={() => router.push(ROUTES.businessLead(lead.id))}
-                    className="cursor-pointer border-b border-border/50 last:border-0 hover:bg-accent/40"
+                    className={cn(
+                      "cursor-pointer border-b border-border/50 last:border-0 hover:bg-accent/40",
+                      ticked.has(lead.id) && "bg-primary/5"
+                    )}
                   >
+                    {canSelect ? (
+                      // The tick is its own target: it does not open the lead.
+                      <td className="w-10 px-4 py-3" onClick={(event) => event.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label="تحديد"
+                          className="size-4 cursor-pointer accent-[var(--primary)]"
+                          checked={ticked.has(lead.id)}
+                          onChange={(event) =>
+                            setTicked((current) => {
+                              const next = new Set(current)
+                              if (event.target.checked) next.add(lead.id)
+                              else next.delete(lead.id)
+                              return next
+                            })
+                          }
+                        />
+                      </td>
+                    ) : null}
                     <td className="max-w-64 px-4 py-3">
                       <div className="truncate text-[13px] font-bold text-foreground" dir="auto">
                         {lead.fullName || lead.company || lead.email || lead.phone}
@@ -297,7 +419,17 @@ export function BusinessLeadsPage() {
                       <SourceCell platform={lead.platform} campaign={lead.utmCampaign} />
                     </td>
                     <td className="px-4 py-3">
-                      <LeadStatusPill status={lead.status} />
+                      {ownStages &&
+                      lead.statusLabel &&
+                      (lead.status === "new" ||
+                        lead.status === "contacted" ||
+                        lead.status === "mql") ? (
+                        <Pill tone={LEAD_STAGE_TONE[lead.status]}>
+                          <span dir="auto">{lead.statusLabel}</span>
+                        </Pill>
+                      ) : (
+                        <LeadStatusPill status={lead.status} />
+                      )}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-[13px] tabular-nums">
                       {lead.wonAmount > 0 ? (
@@ -339,6 +471,22 @@ export function BusinessLeadsPage() {
         ) : null}
       </Panel>
 
+      {arranging && ownStages ? (
+        <StagesDialog
+          open
+          title="مراحل العملاء المحتملين"
+          description="المراحل التي يمر بها العميل المحتمل قبل المبيعات. اسحبوا المرحلة لتغيير ترتيبها."
+          noun="عميلًا محتملًا"
+          save={businessService.saveLeadStages}
+          stages={ownStages}
+          onClose={() => setArranging(false)}
+          onSaved={(saved) => {
+            stages.setData({ items: saved })
+            setStatus("all")
+            void list.reload()
+          }}
+        />
+      ) : null}
       <ImportDialog
         kind="leads"
         open={importing}

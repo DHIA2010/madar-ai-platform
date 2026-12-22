@@ -61,6 +61,8 @@ export const businessSearchKeywordsSchema = z.object({
 export const businessLeadListSchema = z.object({
   ...page,
   status: z.enum(LEAD_STATUSES).optional(),
+  // One of the company's own potential-customer stages, by its name (Madar's own CRM).
+  stage: z.string().trim().min(1).max(60).optional(),
   // presales: the leads still before the sales pipeline (new up to MQL, and the unqualified).
   scope: z.enum(["presales", "all"]).optional(),
   platform: z.enum(LEAD_PLATFORMS).optional(),
@@ -230,8 +232,28 @@ export const businessLeadCreateSchema = z.object({
   owner: cell(120),
 })
 
+// The company's own pipeline stages, in order: one with an id is kept, one without is new.
+export const businessPipelineStagesSchema = z.object({
+  stages: z
+    .array(
+      z.object({
+        id: z.string().uuid().nullable().optional(),
+        name: z.string().trim().min(1).max(60),
+      })
+    )
+    .min(1)
+    .max(12),
+})
+
+// The potential customers ticked in the list, to delete together.
+export const businessLeadBulkDeleteSchema = z.object({
+  ids: z.array(z.string().uuid()).min(1).max(500),
+})
+
 export const businessLeadPatchSchema = z.object({
   status: z.enum(LEAD_STATUSES).optional(),
+  // One of the company's own potential-customer stages (Madar's own CRM).
+  stageId: z.string().uuid().optional(),
   notes: z.string().trim().max(2000).nullable().optional(),
   // The salesperson the lead is assigned to (null: nobody).
   owner: z.string().trim().max(120).nullable().optional(),
@@ -249,7 +271,10 @@ export const businessDealPatchSchema = z.object({
   stage: z.enum(DEAL_STAGES).optional(),
   // Where the open deal stands in the flow.
   step: z.enum(DEAL_STEPS).optional(),
+  // One of the company's own pipeline stages (Madar's own CRM).
+  stageId: z.string().uuid().optional(),
   amount: z.coerce.number().min(0).max(999_999_999).optional(),
+  title: z.string().trim().min(1).max(200).optional(),
   lostReason: z.string().trim().max(200).nullable().optional(),
   owner: z.string().trim().max(120).nullable().optional(),
 })
