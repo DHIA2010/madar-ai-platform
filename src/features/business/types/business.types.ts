@@ -172,7 +172,19 @@ export interface BusinessLead {
   leadAt: string
 }
 
+// What is next with a potential customer: the earliest task not done or meeting to come.
+export interface FollowUp {
+  kind: "task" | "meeting"
+  title: string | null
+  at: string
+  // Its time has passed and it is still waiting.
+  late: boolean
+}
+
 export interface BusinessLeadListItem extends BusinessLead {
+  next: FollowUp | null
+  // The last line written about them (a call, a comment, a meeting held).
+  lastTouchAt: string | null
   deals: number
   wonAmount: number
   openAmount: number
@@ -217,6 +229,20 @@ export interface BusinessDealListItem extends BusinessDeal {
   leadName: string | null
   platform: LeadPlatform | null
   campaign: string | null
+  phone: string | null
+  next: FollowUp | null
+}
+
+// What a list of deals came to, whatever page of it is shown.
+export interface DealsSummary {
+  won: number
+  lost: number
+  wonAmount: number
+  averageWon: number
+  // Won out of the closed ones (null with nothing closed).
+  winRate: number | null
+  // From opening to winning, in days.
+  averageDays: number | null
 }
 
 export interface BusinessInvoice {

@@ -444,6 +444,49 @@ interface LeadIndex {
   linked: Set<string>
 }
 
+// What a list of deals is narrowed by, apart from its stage.
+function narrowDeals(
+  where: string[],
+  values: unknown[],
+  query: {
+    search?: string
+    owner?: string
+    platform?: LeadPlatform
+    startDate?: string
+    endDate?: string
+  }
+) {
+  if (query.search) {
+    values.push(`%${query.search}%`)
+    const i = values.length
+    where.push(
+      `(d.title ilike $${i} or d.company ilike $${i} or l.full_name ilike $${i} or l.company ilike $${i} or l.phone ilike $${i})`
+    )
+  }
+  if (query.owner !== undefined) {
+    values.push(ownerFilter(query.owner))
+    where.push(`lower(coalesce(d.owner_name, '')) = $${values.length}`)
+  }
+  if (query.platform) {
+    values.push(query.platform)
+    where.push(`l.platform = $${values.length}`)
+  }
+  // A closed deal by the day it closed, an open one by the day it opened.
+  const when = `coalesce(d.closed_at, d.opened_at)`
+  if (query.startDate) {
+    values.push(new Date(`${query.startDate}T00:00:00Z`))
+    where.push(`${when} >= $${values.length}`)
+  }
+  if (query.endDate) {
+    values.push(new Date(new Date(`${query.endDate}T00:00:00Z`).getTime() + DAY_MS))
+    where.push(`${when} < $${values.length}`)
+  }
+}
+
+// The name a list is narrowed to. "__nobody__" asks for what names nobody: an empty value does
+// not survive a web address.
+const ownerFilter = (owner: string) => (owner === "__nobody__" ? "" : owner.toLowerCase())
+
 export class BusinessService {
   // The subscriptions book: the sample data fills and clears it with the rest.
   subscriptions: BusinessSubscriptionsService | null = null
@@ -1144,7 +1187,7 @@ export class BusinessService {
     else if (query.scope === "presales") where.push(`status not in ('sql', 'converted')`)
     if (query.platform) add((i) => `platform = $${i}`, query.platform)
     if (query.owner !== undefined) {
-      add((i) => `lower(coalesce(owner_name, '')) = $${i}`, query.owner.toLowerCase())
+      add((i) => `lower(coalesce(owner_name, '')) = $${i}`, ownerFilter(query.owner))
     }
     if (query.campaign !== undefined) {
       const keys = query.campaign.split(",").map((key) => key.trim())
@@ -1177,15 +1220,18 @@ export class BusinessService {
        order by lead_at desc, id limit ${query.pageSize} offset ${(query.page - 1) * query.pageSize}`,
       values
     )
-    const deals = await this.dealsOfLeads(
-      organizationId,
-      rows.rows.map((row) => row.id)
-    )
+    const shownIds = rows.rows.map((row) => row.id)
+    const [deals, follow] = await Promise.all([
+      this.dealsOfLeads(organizationId, shownIds),
+      this.followUps(organizationId, shownIds),
+    ])
     return {
       items: rows.rows.map((row) => {
         const own = deals.filter((deal) => deal.lead_id === row.id)
         return {
           ...leadView(row),
+          next: follow.get(row.id)?.next ?? null,
+          lastTouchAt: follow.get(row.id)?.lastTouchAt ?? null,
           deals: own.length,
           wonAmount: own
             .filter((deal) => deal.stage === "won")
@@ -1201,6 +1247,56 @@ export class BusinessService {
         total: Number(total.rows[0]?.total ?? 0),
       },
     }
+  }
+
+  // What is next with each of these potential customers, and when they were last touched: the
+  // earliest task not yet done or meeting still to come, and the last line written about them.
+  // A card and a row show it, so nobody is forgotten.
+  private async followUps(organizationId: string, leadIds: string[]) {
+    const found = new Map<
+      string,
+      {
+        next: { kind: "task" | "meeting"; title: string | null; at: string; late: boolean } | null
+        lastTouchAt: string | null
+      }
+    >()
+    const ids = [...new Set(leadIds.filter(Boolean))]
+    if (ids.length === 0) return found
+    const marks = ids.map((_, index) => `$${index + 2}`).join(", ")
+    const rows = await this.db.query<{
+      lead_id: string
+      kind: string
+      subject: string | null
+      happened_at: Date | string
+      done_at: Date | string | null
+      created_at: Date | string
+    }>(
+      `select lead_id, kind, subject, happened_at, done_at, created_at from biz_activities
+       where organization_id = $1 and lead_id in (${marks})`,
+      [organizationId, ...ids]
+    )
+    const now = this.now().getTime()
+    for (const row of rows.rows) {
+      const entry = found.get(row.lead_id) ?? { next: null, lastTouchAt: null }
+      const at = new Date(row.happened_at).getTime()
+      const ahead =
+        (row.kind === "task" && row.done_at === null) || (row.kind === "meeting" && at > now)
+      if (ahead && (!entry.next || at < new Date(entry.next.at).getTime())) {
+        entry.next = {
+          kind: row.kind === "meeting" ? "meeting" : "task",
+          title: row.subject,
+          at: new Date(at).toISOString(),
+          late: at < now,
+        }
+      }
+      // A line about something already done (not a task still waiting) is a touch.
+      if (!ahead) {
+        const touched = new Date(Math.min(at, now)).toISOString()
+        if (!entry.lastTouchAt || touched > entry.lastTouchAt) entry.lastTouchAt = touched
+      }
+      found.set(row.lead_id, entry)
+    }
+    return found
   }
 
   private async dealsOfLeads(organizationId: string, leadIds: string[]) {
@@ -1492,20 +1588,33 @@ export class BusinessService {
 
   async listDeals(
     organizationId: string,
-    query: { page: number; pageSize: number; search?: string; stage?: DealStage }
+    query: {
+      page: number
+      pageSize: number
+      search?: string
+      stage?: DealStage
+      closed?: "1"
+      owner?: string
+      platform?: LeadPlatform
+      startDate?: string
+      endDate?: string
+    }
   ) {
-    const where = ["d.organization_id = $1"]
-    const values: unknown[] = [organizationId]
-    if (query.stage) {
+    // Everything the list is narrowed by except the stage: the summary counts the won and the
+    // lost of the same deals, whichever of them the rows show.
+    const base = ["d.organization_id = $1"]
+    const baseValues: unknown[] = [organizationId]
+    narrowDeals(base, baseValues, query)
+    const where = [...base]
+    const values = [...baseValues]
+    if (query.closed) where.push(`d.stage in ('won', 'lost')`)
+    else if (query.stage) {
       values.push(query.stage)
       where.push(`d.stage = $${values.length}`)
     }
-    if (query.search) {
-      values.push(`%${query.search}%`)
-      where.push(`(d.title ilike $${values.length} or d.company ilike $${values.length})`)
-    }
+    const joined = `biz_deals d left join biz_leads l on l.id = d.lead_id`
     const total = await this.db.query<{ total: string | number }>(
-      `select count(*) as total from biz_deals d where ${where.join(" and ")}`,
+      `select count(*) as total from ${joined} where ${where.join(" and ")}`,
       values
     )
     const rows = await this.db.query<
@@ -1513,16 +1622,43 @@ export class BusinessService {
         lead_name: string | null
         lead_platform: LeadPlatform | null
         lead_campaign: string | null
+        lead_phone: string | null
       }
     >(
       `select d.*, coalesce(l.full_name, l.company) as lead_name, l.platform as lead_platform,
-              l.utm_campaign as lead_campaign
-       from biz_deals d left join biz_leads l on l.id = d.lead_id
+              l.utm_campaign as lead_campaign, l.phone as lead_phone
+       from ${joined}
        where ${where.join(" and ")}
-       order by d.opened_at desc, d.id
+       order by coalesce(d.closed_at, d.opened_at) desc, d.id
        limit ${query.pageSize} offset ${(query.page - 1) * query.pageSize}`,
       values
     )
+    return this.dealsAnswer(
+      organizationId,
+      query,
+      rows.rows,
+      total.rows[0]?.total,
+      base,
+      baseValues
+    )
+  }
+
+  private async dealsAnswer(
+    organizationId: string,
+    query: { page: number; pageSize: number },
+    rows: Array<
+      DealRecord & {
+        lead_name: string | null
+        lead_platform: LeadPlatform | null
+        lead_campaign: string | null
+        lead_phone: string | null
+      }
+    >,
+    total: string | number | undefined,
+    where: string[],
+    values: unknown[]
+  ) {
+    const joined = `biz_deals d left join biz_leads l on l.id = d.lead_id`
     const sums = await this.db.query<{
       stage: DealStage
       total: string | number
@@ -1540,18 +1676,57 @@ export class BusinessService {
     for (const row of sums.rows) {
       stages[row.stage] = { count: Number(row.n), amount: Number(row.total ?? 0) }
     }
+    // What the deals asked for came to, whatever page is shown: how many were won and lost, what
+    // the won ones were worth, and how long a won deal took from opening to closing.
+    const closed = await this.db.query<{
+      stage: DealStage
+      amount: string | number
+      opened_at: Date | string
+      closed_at: Date | string | null
+    }>(
+      `select d.stage, d.amount, d.opened_at, d.closed_at from ${joined}
+       where ${where.join(" and ")} and d.stage in ('won', 'lost') limit 5000`,
+      values
+    )
+    const wonRows = closed.rows.filter((row) => row.stage === "won")
+    const wonAmount = wonRows.reduce((sum, row) => sum + Number(row.amount), 0)
+    const days = wonRows
+      .filter((row) => row.closed_at)
+      .map((row) =>
+        Math.max(
+          0,
+          (new Date(row.closed_at as string).getTime() - new Date(row.opened_at).getTime()) / DAY_MS
+        )
+      )
+    const follow = await this.followUps(
+      organizationId,
+      rows.map((row) => row.lead_id ?? "")
+    )
     return {
-      items: rows.rows.map((row) => ({
+      items: rows.map((row) => ({
         ...dealView(row),
         leadName: row.lead_name,
         platform: row.lead_platform,
         campaign: row.lead_campaign,
+        phone: row.lead_phone,
+        next: row.lead_id ? (follow.get(row.lead_id)?.next ?? null) : null,
       })),
       stages,
+      summary: {
+        won: wonRows.length,
+        lost: closed.rows.length - wonRows.length,
+        wonAmount: round2(wonAmount),
+        averageWon: wonRows.length > 0 ? round2(wonAmount / wonRows.length) : 0,
+        winRate: closed.rows.length > 0 ? wonRows.length / closed.rows.length : null,
+        averageDays:
+          days.length > 0
+            ? Math.round((days.reduce((sum, value) => sum + value, 0) / days.length) * 10) / 10
+            : null,
+      },
       pagination: {
         page: query.page,
         pageSize: query.pageSize,
-        total: Number(total.rows[0]?.total ?? 0),
+        total: Number(total ?? 0),
       },
     }
   }

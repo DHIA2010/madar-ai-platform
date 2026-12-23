@@ -27,6 +27,7 @@ import type {
   CrmStageChoices,
   CrmStatus,
   CustomerInput,
+  DealsSummary,
   DealStage,
   DealStep,
   Granularity,
@@ -281,10 +282,22 @@ export const businessService = {
   deleteLeads: (ids: string[]) =>
     client.post<{ ids: string[] }, { deleted: number }>(path("leads", "delete"), { ids }),
 
-  deals: (query: { page: number; pageSize?: number; search?: string; stage?: DealStage }) =>
+  deals: (query: {
+    page: number
+    pageSize?: number
+    search?: string
+    stage?: DealStage
+    // Won and lost together.
+    closed?: "1"
+    owner?: string
+    platform?: LeadPlatform
+    startDate?: string
+    endDate?: string
+  }) =>
     client.get<
       Paged<BusinessDealListItem> & {
         stages: Record<DealStage, { count: number; amount: number }>
+        summary: DealsSummary
       }
     >(withQuery(path("deals"), query)),
   createDeal: (input: { leadId: string; title: string; amount: number; stage: DealStage }) =>
@@ -298,6 +311,7 @@ export const businessService = {
       amount?: number
       title?: string
       lostReason?: string
+      owner?: string | null
     }
   ) => client.patch<typeof patch, { updated: boolean }>(path("deals", id), patch),
   // A deal put in the pipeline by mistake: its person is a potential customer again.

@@ -24,7 +24,8 @@ export const businessRangeSchema = z.object({
 
 const page = {
   page: z.coerce.number().int().min(1).max(10_000).default(1),
-  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+  // Up to 500: a board shows every open record at once, a list a page of them.
+  pageSize: z.coerce.number().int().min(1).max(500).default(25),
   search: z.string().trim().max(120).optional(),
 }
 
@@ -77,6 +78,14 @@ export const businessLeadListSchema = z.object({
 export const businessDealListSchema = z.object({
   ...page,
   stage: z.enum(DEAL_STAGES).optional(),
+  // Won and lost together (the closed deals), whatever `stage` says.
+  closed: z.enum(["1"]).optional(),
+  // One salesperson's deals, by name (an empty value: the deals that name nobody).
+  owner: z.string().trim().max(120).optional(),
+  platform: z.enum(LEAD_PLATFORMS).optional(),
+  // By the day it was closed (a closed deal) or opened (an open one).
+  startDate: day.optional(),
+  endDate: day.optional(),
 })
 
 export const businessInvoiceListSchema = z.object({

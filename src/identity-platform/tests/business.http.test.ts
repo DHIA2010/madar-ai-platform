@@ -2056,6 +2056,111 @@ describe("Madar Business", () => {
     ).toBe(400)
   })
 
+  it("tells the lists what is next with each person, who owns nobody, and what the closed deals came to", async () => {
+    const { token } = await signIn("owner@lists.test", "Lists Co")
+    type Next = { kind: string; title: string | null; late: boolean } | null
+    type Lead = { id: string; owner: string | null; next: Next; lastTouchAt: string | null }
+    const add = async (fullName: string, phone: string, owner?: string) =>
+      (await call<{ id: string }>("POST", "/v1/business/leads", token, { fullName, phone, owner }))
+        .body.id
+    const sara = await add("سارة", "0551110001", "نورة")
+    const fahad = await add("فهد", "0551110002")
+    const leads = async (query = "") =>
+      (await call<{ items: Lead[] }>("GET", `/v1/business/leads?pageSize=500${query}`, token)).body
+        .items
+
+    // Nothing planned yet: no next step, no touch.
+    expect((await leads()).find((lead) => lead.id === sara)).toMatchObject({
+      next: null,
+      lastTouchAt: null,
+    })
+    // A call is a touch; a task whose day passed is the next step, and it is late; a meeting
+    // further ahead does not hide it.
+    const past = new Date(Date.now() - 2 * 86_400_000).toISOString()
+    const soon = new Date(Date.now() + 3 * 86_400_000).toISOString()
+    const act = (lead: string, input: Record<string, unknown>) =>
+      call("POST", `/v1/business/leads/${lead}/activities`, token, input)
+    await act(sara, { kind: "call", subject: "مكالمة أولى" })
+    await act(sara, { kind: "meeting", subject: "عرض توضيحي", at: soon })
+    await act(sara, { kind: "task", subject: "إرسال العرض", at: past })
+    await act(fahad, { kind: "meeting", subject: "زيارة", at: soon })
+    const listed = await leads()
+    const saraRow = listed.find((lead) => lead.id === sara)
+    expect(saraRow?.next).toMatchObject({ kind: "task", title: "إرسال العرض", late: true })
+    expect(saraRow?.lastTouchAt).not.toBeNull()
+    expect(listed.find((lead) => lead.id === fahad)?.next).toMatchObject({
+      kind: "meeting",
+      late: false,
+    })
+
+    // One salesperson's, and the ones nobody owns.
+    expect((await leads("&owner=" + encodeURIComponent("نورة"))).map((lead) => lead.id)).toEqual([
+      sara,
+    ])
+    expect((await leads("&owner=__nobody__")).map((lead) => lead.id)).toEqual([fahad])
+
+    // Three deals: one won, one lost, one still open.
+    const deal = async (leadId: string, title: string, amount: number) =>
+      (
+        await call<{ deals: Array<{ id: string; title: string }> }>(
+          "POST",
+          "/v1/business/deals",
+          token,
+          { leadId, title, amount }
+        )
+      ).body.deals.find((entry) => entry.title === title)?.id ?? ""
+    const big = await deal(sara, "عقد سنوي", 9000)
+    const small = await deal(sara, "تجربة", 1000)
+    const open = await deal(fahad, "عرض جديد", 4000)
+    await call("PATCH", `/v1/business/deals/${big}`, token, { stage: "won" })
+    await call("PATCH", `/v1/business/deals/${small}`, token, {
+      stage: "lost",
+      lostReason: "السعر",
+    })
+    await call("PATCH", `/v1/business/deals/${open}`, token, { owner: "نورة" })
+    type Deals = {
+      items: Array<{ id: string; phone: string | null; owner: string | null; next: Next }>
+      summary: {
+        won: number
+        lost: number
+        wonAmount: number
+        averageWon: number
+        winRate: number | null
+        averageDays: number | null
+      }
+      pagination: { total: number }
+    }
+    const deals = async (query: string) =>
+      (await call<Deals>("GET", `/v1/business/deals?${query}`, token)).body
+
+    // The won ones alone are listed, but the summary still counts the lost beside them.
+    const won = await deals("stage=won")
+    expect(won.items.map((entry) => entry.id)).toEqual([big])
+    expect(won.summary).toMatchObject({
+      won: 1,
+      lost: 1,
+      wonAmount: 9000,
+      averageWon: 9000,
+      winRate: 0.5,
+    })
+    expect(won.summary.averageDays).not.toBeNull()
+    // Everything closed, together.
+    expect((await deals("closed=1")).pagination.total).toBe(2)
+    // An open deal carries its person's phone and next step, and the salesperson it was given.
+    const pipeline = await deals("stage=open")
+    expect(pipeline.items).toHaveLength(1)
+    expect(pipeline.items[0]).toMatchObject({ id: open, owner: "نورة" })
+    expect(pipeline.items[0].phone).toContain("551110002")
+    expect(pipeline.items[0].next).toMatchObject({ kind: "meeting" })
+    expect((await deals("stage=open&owner=__nobody__")).items).toHaveLength(0)
+    // Narrowed to a search that matches nothing, the summary is of nothing too.
+    expect((await deals("stage=won&search=zzz")).summary).toMatchObject({
+      won: 0,
+      lost: 0,
+      winRate: null,
+    })
+  })
+
   it("deletes the ticked potential customers together, and only this company's", async () => {
     const { token } = await signIn("owner@bulk.test", "Bulk Co")
     const other = await signIn("owner@bulk-other.test", "Other Bulk Co")

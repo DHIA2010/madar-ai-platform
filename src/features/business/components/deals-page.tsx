@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { FileSignature, Plus, Undo2, Upload } from "lucide-react"
+import { FileSignature, Plus, Undo2, Upload, X } from "lucide-react"
+import type { DateRange } from "react-day-picker"
 import { toast } from "sonner"
 
 import { cn } from "@/lib/utils"
@@ -15,7 +16,7 @@ import { usePermissions } from "@/features/authentication"
 
 import { useLoad } from "../hooks/use-load"
 import { businessService } from "../services/business.service"
-import type { DealStage, InvoiceStatus, QuoteStatus } from "../types/business.types"
+import type { InvoiceStatus, LeadPlatform, QuoteStatus } from "../types/business.types"
 import {
   CRM_NAME,
   DEAL_STEP_LABEL,
@@ -27,12 +28,14 @@ import {
   InvoiceStatusPill,
   PageHeader,
   Panel,
+  RangePicker,
   SkeletonBlock,
   SourceCell,
 } from "./business-ui"
 import { Chip } from "./campaigns-page"
 import { confirmAction } from "./confirm"
-import { DealsBoard } from "./deals-board"
+import { ALL, FilterBar, OwnerAvatar, ReachButtons, StatTile } from "./crm-kit"
+import { type DealFilters, DealsBoard } from "./deals-board"
 import { QUOTE_STATUS_LABEL, QuoteStatusPill } from "./history"
 import { ImportDialog } from "./import-dialog"
 
@@ -134,6 +137,24 @@ export function BusinessPipelinePage() {
   return <DealsScreen mode="pipeline" />
 }
 
+const iso = (date: Date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`
+// How long a deal took from opening to closing, in a word.
+function took(openedAt: string, closedAt: string | null) {
+  if (!closedAt) return "—"
+  const days = Math.max(
+    0,
+    Math.round((new Date(closedAt).getTime() - new Date(openedAt).getTime()) / 86_400_000)
+  )
+  if (days === 0) return "في يومها"
+  if (days === 1) return "يوم"
+  if (days === 2) return "يومان"
+  return `${formatNumber(days)} ${days <= 10 ? "أيام" : "يومًا"}`
+}
+
+// The two sales places after the potential customers. The pipeline: the open deals on a board,
+// and the lost ones as a list. The deals: what was closed, with what it came to on top. Both
+// are narrowed by the same bar: a search, the salesperson, the source and the dates.
 function DealsScreen({ mode }: { mode: "pipeline" | "won" }) {
   const { can } = usePermissions()
   const router = useRouter()
@@ -141,31 +162,48 @@ function DealsScreen({ mode }: { mode: "pipeline" | "won" }) {
   const [importing, setImporting] = useState(false)
   // The pipeline: its steps side by side, or the deals that were lost as a list.
   const [view, setView] = useState<"board" | "list">("board")
+  // The deals page: the won ones, the lost ones, or everything closed.
+  const [result, setResult] = useState<"won" | "lost" | "closed">("won")
   const won = mode === "won"
-  const stage: DealStage = won ? "won" : "lost"
   const listed = won || view === "list"
+  const shown = won ? result : "lost"
   const crm = useLoad(() => businessService.crm(), [])
   const outside = crm.data && crm.data.provider !== "madar" ? crm.data.provider : null
+  const names = useLoad(() => businessService.teamNames(), [])
+  const ownerNames = names.data?.items ?? []
   const { typed, setTyped, search } = useTypedSearch()
+  const [owner, setOwner] = useState<string>(ALL)
+  const [platform, setPlatform] = useState<LeadPlatform | typeof ALL>(ALL)
+  const [range, setRange] = useState<DateRange | undefined>(undefined)
+  const startDate = range?.from ? iso(range.from) : undefined
+  const filters: DealFilters = {
+    search: search || undefined,
+    owner: owner === ALL ? undefined : owner,
+    platform: platform === ALL ? undefined : platform,
+    startDate,
+    endDate: range?.to ? iso(range.to) : startDate,
+  }
+  const filterKey = JSON.stringify(filters)
+  const narrowed = Boolean(typed) || owner !== ALL || platform !== ALL || range !== undefined
   const list = useLoad(
     () =>
       businessService.deals({
+        ...filters,
         page,
         pageSize: PAGE_SIZE,
-        search: search || undefined,
-        stage,
+        ...(shown === "closed" ? { closed: "1" as const } : { stage: shown }),
       }),
-    [page, search, stage]
+    [page, filterKey, shown]
   )
-  const stages = list.data?.stages
+  const summary = list.data?.summary
   // A closed deal goes back into the sales pipeline (SQL) with one press. With an outside CRM
   // connected its deals are moved there, not here.
   const canReopen = can("campaigns:manage") && crm.data !== null && outside === null
   const [reopening, setReopening] = useState<string | null>(null)
-  async function reopen(id: string, title: string) {
+  async function reopen(id: string, title: string, wasWon: boolean) {
     const sure = await confirmAction({
       title: "إعادة إلى مسار المبيعات؟",
-      description: won
+      description: wasWon
         ? `تخرج «${title}» من الصفقات المكسوبة وتعود مفتوحة في أول مرحلة من مسار المبيعات (SQL).`
         : `تعود «${title}» مفتوحة في أول مرحلة من مسار المبيعات (SQL).`,
       confirmLabel: "إعادة إلى المسار",
@@ -183,6 +221,58 @@ function DealsScreen({ mode }: { mode: "pipeline" | "won" }) {
     }
   }
   const pages = Math.max(1, Math.ceil((list.data?.pagination.total ?? 0) / PAGE_SIZE))
+  const pick = (next: "won" | "lost" | "closed") => {
+    setResult(next)
+    setPage(1)
+  }
+
+  // The bar of filters: above the list, or inside the board under its numbers.
+  const bar = (shown: boolean) =>
+    shown ? (
+      <FilterBar
+        search={typed}
+        onSearch={(next) => {
+          setTyped(next)
+          setPage(1)
+        }}
+        placeholder="ابحث باسم الصفقة أو الشركة أو الجوال"
+        owner={owner}
+        owners={ownerNames}
+        onOwner={(next) => {
+          setOwner(next)
+          setPage(1)
+        }}
+        platform={platform}
+        onPlatform={(next) => {
+          setPlatform(next)
+          setPage(1)
+        }}
+      >
+        <RangePicker
+          range={range}
+          onChange={(next) => {
+            setRange(next)
+            setPage(1)
+          }}
+        />
+        {narrowed ? (
+          <button
+            type="button"
+            onClick={() => {
+              setTyped("")
+              setOwner(ALL)
+              setPlatform(ALL)
+              setRange(undefined)
+              setPage(1)
+            }}
+            className="inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-bold text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <X className="size-3.5" />
+            مسح التصفية
+          </button>
+        ) : null}
+      </FilterBar>
+    ) : null
 
   return (
     <>
@@ -190,7 +280,7 @@ function DealsScreen({ mode }: { mode: "pipeline" | "won" }) {
         title={won ? "الصفقات" : "مسار المبيعات (SQL)"}
         description={
           won
-            ? "الصفقات التي أُغلقت وكُسبت، والحملة التي جاءت بعميل كل واحدة."
+            ? "ما أُغلق من الصفقات: كم كُسب، وكم يأخذ الإغلاق، والحملة التي جاءت بعميل كل واحدة."
             : "من تأهّل للمبيعات: متابعة واجتماعات وعرض سعر وتفاوض، حتى تُغلق الصفقة."
         }
       >
@@ -216,7 +306,7 @@ function DealsScreen({ mode }: { mode: "pipeline" | "won" }) {
               className={cn(
                 "rounded-lg px-3 py-1.5 text-[13px] font-bold transition-colors",
                 view === key
-                  ? "bg-primary text-primary-foreground"
+                  ? "bg-foreground text-background"
                   : "text-muted-foreground hover:text-foreground"
               )}
             >
@@ -231,35 +321,6 @@ function DealsScreen({ mode }: { mode: "pipeline" | "won" }) {
         ) : null}
       </PageHeader>
 
-      <div className={cn("grid gap-4", won ? "sm:grid-cols-1" : "sm:grid-cols-2")}>
-        {won ? (
-          <Summary
-            label="مكسوبة"
-            amount={stages?.won.amount ?? 0}
-            count={stages?.won.count ?? 0}
-            unit="صفقة"
-            tone="bg-emerald-500"
-          />
-        ) : null}
-        {won ? null : (
-          <Summary
-            label="مفتوحة في المسار"
-            amount={stages?.open.amount ?? 0}
-            count={stages?.open.count ?? 0}
-            unit="صفقة"
-            tone="bg-sky-500"
-          />
-        )}
-        {won ? null : (
-          <Summary
-            label="خاسرة"
-            amount={stages?.lost.amount ?? 0}
-            count={stages?.lost.count ?? 0}
-            unit="صفقة"
-            tone="bg-rose-500"
-          />
-        )}
-      </div>
       {outside ? (
         <p className="rounded-2xl border border-border/70 bg-muted/40 px-4 py-3 text-[13px] leading-6 text-muted-foreground">
           صفقاتكم تُقرأ من <span className="font-bold text-foreground">{CRM_NAME[outside]}</span>{" "}
@@ -269,6 +330,52 @@ function DealsScreen({ mode }: { mode: "pipeline" | "won" }) {
         </p>
       ) : null}
 
+      {won ? (
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+          <StatTile
+            label="مكسوبة"
+            value={summary ? formatMoney(summary.wonAmount, "SAR") : "—"}
+            hint={summary ? `${formatNumber(summary.won)} صفقة` : undefined}
+            tone="good"
+            active={result === "won"}
+            onClick={() => pick("won")}
+          />
+          <StatTile
+            label="خاسرة"
+            value={summary ? formatNumber(summary.lost) : "—"}
+            hint="صفقة أُغلقت بلا بيع"
+            tone={summary && summary.lost > 0 ? "bad" : "plain"}
+            active={result === "lost"}
+            onClick={() => pick("lost")}
+          />
+          <StatTile
+            label="نسبة الفوز"
+            value={
+              summary && summary.winRate !== null ? `${Math.round(summary.winRate * 100)}%` : "—"
+            }
+            hint="المكسوبة من كل ما أُغلق"
+            active={result === "closed"}
+            onClick={() => pick("closed")}
+          />
+          <StatTile
+            label="متوسط قيمة الصفقة"
+            value={summary && summary.won > 0 ? formatMoney(summary.averageWon, "SAR") : "—"}
+            hint="للصفقات المكسوبة"
+          />
+          <StatTile
+            label="متوسط مدة الإغلاق"
+            value={
+              summary && summary.averageDays !== null
+                ? `${formatNumber(summary.averageDays, summary.averageDays < 10 ? 1 : 0)} يوم`
+                : "—"
+            }
+            hint="من فتح الصفقة حتى كسبها"
+          />
+        </div>
+      ) : null}
+
+      {bar(listed)}
+
       {!listed ? (
         <DealsBoard
           canManage={can("campaigns:manage")}
@@ -276,22 +383,33 @@ function DealsScreen({ mode }: { mode: "pipeline" | "won" }) {
           stageNames={(crm.data?.stages.deal ?? [])
             .filter((entry) => entry.stage === "open")
             .map((entry) => entry.label)}
+          filters={filters}
+          owners={ownerNames}
+          toolbar={bar(true)}
           onChanged={() => void list.reload()}
         />
       ) : null}
 
       <Panel bodyClassName="p-0" className={listed ? undefined : "hidden"}>
-        <div className="flex flex-wrap items-center gap-2 border-b border-border/70 p-4">
-          <div className="w-full sm:w-64">
-            <AppSearchInput
-              placeholder="ابحث باسم الصفقة أو الشركة"
-              value={typed}
-              onChange={(event) => {
-                setTyped(event.target.value)
-                setPage(1)
-              }}
-            />
-          </div>
+        <div className="flex flex-wrap items-center gap-2 border-b border-border/70 px-4 py-3">
+          {won ? (
+            (
+              [
+                ["won", "المكسوبة"],
+                ["lost", "الخاسرة"],
+                ["closed", "كل المغلقة"],
+              ] as const
+            ).map(([key, label]) => (
+              <Chip key={key} active={result === key} onClick={() => pick(key)}>
+                {label}
+              </Chip>
+            ))
+          ) : (
+            <span className="text-[13px] font-bold text-foreground">الصفقات الخاسرة</span>
+          )}
+          <span className="ms-auto text-xs font-semibold text-muted-foreground tabular-nums">
+            {formatNumber(list.data?.pagination.total ?? 0)} صفقة
+          </span>
         </div>
         <ListShell
           loading={list.loading}
@@ -299,9 +417,13 @@ function DealsScreen({ mode }: { mode: "pipeline" | "won" }) {
           ready={list.data !== null}
           empty={list.data?.items.length === 0}
           emptyText={
-            won
-              ? "لا صفقات مكسوبة بعد. تظهر هنا كل صفقة تُغلق كمكسوبة من «مسار المبيعات»."
-              : "لا صفقات خاسرة."
+            narrowed
+              ? "لا نتائج بهذه التصفية. جرّب تغييرها."
+              : shown === "won"
+                ? "لا صفقات مكسوبة بعد. تظهر هنا كل صفقة تُغلق كمكسوبة من «مسار المبيعات»."
+                : shown === "lost"
+                  ? "لا صفقات خاسرة."
+                  : "لا صفقات مغلقة بعد."
           }
           onRetry={() => void list.reload()}
         >
@@ -310,12 +432,12 @@ function DealsScreen({ mode }: { mode: "pipeline" | "won" }) {
               <tr className="border-b border-border/70 bg-muted/30">
                 <th className={HEAD}>الصفقة</th>
                 <th className={HEAD}>المصدر</th>
-                <th className={HEAD}>المرحلة</th>
+                <th className={HEAD}>النتيجة</th>
                 <th className={HEAD}>المبلغ</th>
                 <th className={HEAD}>المسؤول</th>
-                <th className={HEAD}>فُتحت</th>
+                <th className={HEAD}>مدة الإغلاق</th>
                 <th className={HEAD}>أُغلقت</th>
-                {canReopen ? <th className={HEAD} /> : null}
+                <th className={HEAD} />
               </tr>
             </thead>
             <tbody>
@@ -347,7 +469,7 @@ function DealsScreen({ mode }: { mode: "pipeline" | "won" }) {
                       <span className="text-xs text-muted-foreground">غير مرتبطة بعميل محتمل</span>
                     )}
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="max-w-56 px-4 py-3">
                     <DealStagePill stage={deal.stage} />
                     {deal.stage === "open" && deal.step ? (
                       <span className="ms-1.5 text-xs font-semibold text-muted-foreground">
@@ -355,7 +477,7 @@ function DealsScreen({ mode }: { mode: "pipeline" | "won" }) {
                       </span>
                     ) : null}
                     {deal.stage === "lost" && deal.lostReason ? (
-                      <div className="mt-1 text-xs text-muted-foreground" dir="auto">
+                      <div className="mt-1 truncate text-xs text-muted-foreground" dir="auto">
                         {deal.lostReason}
                       </div>
                     ) : null}
@@ -363,27 +485,38 @@ function DealsScreen({ mode }: { mode: "pipeline" | "won" }) {
                   <td className={cn(CELL, "font-extrabold tabular-nums")}>
                     {formatMoney(deal.amount, "SAR")}
                   </td>
-                  <td className={cn(CELL, "text-muted-foreground")}>{deal.owner || "—"}</td>
+                  <td className="whitespace-nowrap px-4 py-3">
+                    <span className="flex items-center gap-2 text-[13px] text-foreground">
+                      <OwnerAvatar name={deal.owner} className="size-6 text-[11px]" />
+                      <span className={deal.owner ? "" : "text-muted-foreground"}>
+                        {deal.owner || "غير مُسنَد"}
+                      </span>
+                    </span>
+                  </td>
                   <td className={cn(CELL, "text-muted-foreground tabular-nums")}>
-                    {formatDay(deal.openedAt)}
+                    {took(deal.openedAt, deal.closedAt)}
                   </td>
                   <td className={cn(CELL, "text-muted-foreground tabular-nums")}>
                     {deal.closedAt ? formatDay(deal.closedAt) : "—"}
                   </td>
-                  {canReopen ? (
-                    // Its own target: it does not open the lead.
-                    <td className="px-4 py-3 text-end" onClick={(event) => event.stopPropagation()}>
-                      <AppButton
-                        size="sm"
-                        variant="outline"
-                        icon={<Undo2 />}
-                        disabled={reopening === deal.id}
-                        onClick={() => void reopen(deal.id, deal.title)}
-                      >
-                        إعادة إلى مسار المبيعات
-                      </AppButton>
-                    </td>
-                  ) : null}
+                  {/* Its own target: it does not open the lead. */}
+                  <td className="px-4 py-3" onClick={(event) => event.stopPropagation()}>
+                    <span className="flex items-center justify-end gap-1.5">
+                      <ReachButtons phone={deal.phone} />
+                      {canReopen ? (
+                        <button
+                          type="button"
+                          title="إعادة إلى مسار المبيعات"
+                          aria-label="إعادة إلى مسار المبيعات"
+                          disabled={reopening === deal.id}
+                          onClick={() => void reopen(deal.id, deal.title, deal.stage === "won")}
+                          className="flex size-7 items-center justify-center rounded-lg border border-border/70 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+                        >
+                          <Undo2 className="size-3.5" />
+                        </button>
+                      ) : null}
+                    </span>
+                  </td>
                 </tr>
               ))}
             </tbody>
