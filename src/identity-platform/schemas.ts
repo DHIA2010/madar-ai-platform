@@ -1925,8 +1925,8 @@ export const salesLeadSchema = z.object({
 export const salesLeadInterestsSchema = z
   .object({
     interests: z
-      .array(z.enum(["advertising", "ecommerce", "pos"]))
-      .max(3)
+      .array(z.enum(["advertising", "ecommerce", "pos", "booking"]))
+      .max(4)
       .default([]),
     other: z
       .string()

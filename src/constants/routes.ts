@@ -272,6 +272,10 @@ export const ROUTES = {
   solutions: "/solutions",
   // Madar One's cashier on a page of its own.
   cashierLanding: "/cashier",
+  // Madar One's booking app on a page of its own ("/booking" is the app itself).
+  bookingLanding: "/booking-system",
+  // Running several branches from Madar One, on a page of its own.
+  branchesLanding: "/branches",
   // The "مخزون واحد" ad's landing page.
   unifiedInventory: "/unified-inventory",
   solution: (slug: string) => `/solutions/${slug}`,

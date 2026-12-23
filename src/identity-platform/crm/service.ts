@@ -268,6 +268,7 @@ const WEBSITE_INTEREST_LABEL: Record<string, string> = {
   advertising: "الحملات الإعلانية",
   ecommerce: "المتاجر الإلكترونية",
   pos: "نقطة البيع",
+  booking: "الحجوزات",
 }
 
 // That request's lead asked for a phone call at a time it picked: on the lead, on its timeline,
