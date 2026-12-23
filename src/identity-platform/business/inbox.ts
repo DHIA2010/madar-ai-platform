@@ -6,6 +6,7 @@ import { z } from "zod"
 
 import { IdentityError } from "../application/errors/IdentityError"
 import type { PostgresDatabase } from "../infrastructure/postgres/database"
+import { loadOrganizationEntitlements } from "../subscriptions/entitlements"
 import type { GraphAuth } from "../whatsapp/cloud-api"
 import {
   downloadMedia,
@@ -989,6 +990,8 @@ export class BusinessInboxService {
       [organizationId]
     )
     if (settings.rows[0]?.enabled !== true) return
+    // Turned on under a package that had it, and the company is on a smaller one now.
+    if (!(await loadOrganizationEntitlements(this.db, organizationId)).businessAi) return
     const row = await this.conversation(organizationId, conversationId)
     if (row.ai_enabled !== true) return
     // Handed to a person already, who hasn't answered yet: the AI goes on answering what the

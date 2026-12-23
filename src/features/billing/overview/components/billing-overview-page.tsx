@@ -14,7 +14,8 @@ import {
   Loader2,
   Printer,
   Receipt,
-  Target,
+  UserPlus,
+  UsersRound,
   Wallet,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -34,20 +35,17 @@ import {
   AppTableRow,
 } from "@/components/app"
 
-import {
-  ActivationRequestDialog,
-  type ActivationRequestTarget,
-  useApplicationsCatalog,
-} from "@/features/applications"
-import { useBusinessShell } from "@/features/business"
+import { formatRiyals } from "@/features/applications"
 
 import {
   type BillingOverview,
   billingOverviewService,
   type BillingPayment,
+  type BillingSeats,
   type BillingSubscription,
 } from "../services/billing-overview.service"
 
+import { useBusinessShell } from "@/hooks/use-business-shell"
 import { type Locale, localeDirection } from "@/i18n/locales"
 
 // Same surface language as the Categories / Inventory list pages.
@@ -181,19 +179,27 @@ export function BillingOverviewPage() {
   const receiptRef = useRef<HTMLDivElement>(null)
   // Madar Business is one product with no apps page: it is subscribed to and renewed here.
   const business = useBusinessShell().active
-  const { trialAvailableByCategory, submitActivationRequest, startTrial, activateFreeApplication } =
-    useApplicationsCatalog()
-  const [subscribing, setSubscribing] = useState<ActivationRequestTarget | null>(null)
-  const subscribeToBusiness = () =>
-    setSubscribing({
-      applicationId: "advertising-campaigns",
-      category: "advertising",
-      name: "مدار للأعمال",
-      icon: Target,
-      iconWrapperClassName: "bg-emerald-50 text-emerald-600",
-      trialAvailable: trialAvailableByCategory.advertising,
-      trialDays: 14,
-    })
+  // Its packages are chosen on a page of their own (per user, monthly or yearly).
+  const subscribeToBusiness = () => router.push(ROUTES.businessPlans)
+  // The users the subscription covers, when it is one sold per user.
+  const [seats, setSeats] = useState<BillingSeats | null>(null)
+  useEffect(() => {
+    if (!business) return
+    let cancelled = false
+    billingOverviewService
+      .seats()
+      .then((next) => {
+        if (!cancelled) setSeats(next)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [business])
+  const addUsers = () =>
+    router.push(
+      `${ROUTES.marketplaceBillingCheckout}?purpose=seats&application=advertising&count=1&name=${encodeURIComponent("مدار للأعمال")}`
+    )
 
   useEffect(() => {
     let cancelled = false
@@ -309,16 +315,60 @@ export function BillingOverviewPage() {
           <h2 className={cn("text-[16px] font-bold", HEADING)}>
             {business ? "اشتراكي" : t("subscriptions.title")}
           </h2>
-          {business && (overview === null || subscribed) ? null : (
+          {business && overview === null ? null : (
             <AppButton
               variant="outline"
               className="h-10 rounded-full border-[#c4d5f0] px-4 text-[13px] font-semibold text-[#2878ff] hover:bg-[#eef4ff]"
               onClick={() => (business ? subscribeToBusiness() : router.push(ROUTES.marketplace))}
             >
-              {business ? "اشترك في مدار للأعمال" : t("subscriptions.browse")}
+              {business
+                ? subscribed
+                  ? "الباقات: تغيير أو تجديد"
+                  : "اشترك في مدار للأعمال"
+                : t("subscriptions.browse")}
             </AppButton>
           )}
         </div>
+
+        {business && seats?.enforced && seats.seats !== null ? (
+          <div className={cn(PANEL, "flex flex-wrap items-center gap-4 p-5")}>
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-[12px] bg-[#eef4ff] text-[#2878ff]">
+              <UsersRound className="size-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className={cn("text-[15px] font-bold", HEADING)}>
+                المستخدمون: {seats.used} من {seats.seats}
+              </p>
+              <p className={cn("mt-0.5 text-[12.5px] leading-5", MUTED)}>
+                {seats.used >= seats.seats
+                  ? "اكتمل العدد. لإضافة شخص جديد للفريق أضيفوا مستخدمًا للاشتراك أولًا."
+                  : `بقي ${seats.seats - seats.used} مكان في اشتراككم.`}
+                {seats.invitations > 0 ? ` (منهم ${seats.invitations} دعوة لم تُقبل بعد)` : ""}
+                {seats.canBuySeats && seats.proratedHalalasPerSeat !== null
+                  ? ` المستخدم الإضافي الآن بـ ${formatRiyals(seats.proratedHalalasPerSeat)} ر.س عن المدة الباقية.`
+                  : ""}
+              </p>
+              <div className="mt-2.5 h-1.5 w-full max-w-sm overflow-hidden rounded-full bg-[#eef1f6]">
+                <div
+                  className={cn(
+                    "h-full rounded-full",
+                    seats.used >= seats.seats ? "bg-amber-500" : "bg-[#2878ff]"
+                  )}
+                  style={{ width: `${Math.min(100, (seats.used / seats.seats) * 100)}%` }}
+                />
+              </div>
+            </div>
+            {seats.canBuySeats ? (
+              <AppButton
+                className="h-10 rounded-full bg-[#2878ff] px-4 text-[13px] font-semibold text-white hover:bg-[#1f63d6]"
+                icon={<UserPlus />}
+                onClick={addUsers}
+              >
+                إضافة مستخدمين
+              </AppButton>
+            ) : null}
+          </div>
+        ) : null}
 
         {overview === null ? (
           <div
@@ -367,6 +417,7 @@ export function BillingOverviewPage() {
                         </p>
                         <p className={cn("truncate text-[12.5px]", MUTED)}>
                           {subscription.packageName ?? t(`sources.${subscription.source}`)}
+                          {subscription.seats ? ` · ${subscription.seats} مستخدمًا` : ""}
                         </p>
                       </div>
                     </div>
@@ -672,16 +723,6 @@ export function BillingOverviewPage() {
           </div>
         ) : null}
       </AppDialog>
-      <ActivationRequestDialog
-        key={subscribing?.applicationId ?? "none"}
-        target={subscribing}
-        onOpenChange={(open) => {
-          if (!open) setSubscribing(null)
-        }}
-        onSubmit={submitActivationRequest}
-        onStartTrial={startTrial}
-        onActivateFree={activateFreeApplication}
-      />
     </div>
   )
 }

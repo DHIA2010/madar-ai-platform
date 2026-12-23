@@ -3,8 +3,8 @@
 import { type ReactNode, useEffect, useState } from "react"
 import Image from "next/image"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
-import { BadgeCheck, LineChart, Target, Users } from "lucide-react"
+import { usePathname, useRouter } from "next/navigation"
+import { BadgeCheck, LineChart, LockKeyhole, Target, Users } from "lucide-react"
 import { toast } from "sonner"
 
 import { ASSETS } from "@/constants/assets"
@@ -12,10 +12,24 @@ import { ROUTES } from "@/constants/routes"
 
 import { AppButton } from "@/components/app"
 
-import { getActiveApplications, isTrialAvailable } from "@/features/applications"
+import {
+  getActiveApplications,
+  isTrialAvailable,
+  useEntitlementsState,
+} from "@/features/applications"
 import { useWorkspace } from "@/features/workspace"
 
 import { useBusinessShell } from "@/hooks/use-business-shell"
+
+// The pages that are beyond the CRM: in the packages from الاحترافية up.
+const PRO_PAGES = [
+  ROUTES.businessCampaigns,
+  ROUTES.businessAnalytics,
+  ROUTES.businessSearch,
+  ROUTES.businessInbox,
+  ROUTES.businessAutomation,
+  ROUTES.businessWhatsApp,
+]
 
 // Wraps every Madar Business page. Only a Madar Business organization sees it; one that has not
 // started the Ad Campaigns app it runs on is shown the way in.
@@ -24,6 +38,8 @@ export function BusinessArea({ children }: { children: ReactNode }) {
   const { edition, loaded } = useBusinessShell()
   const router = useRouter()
   const [starting, setStarting] = useState(false)
+  const pathname = usePathname() ?? ""
+  const plan = useEntitlementsState()
 
   // Madar Business is not part of Madar One: an organization of that product goes back to it.
   const outsider = loaded && !edition
@@ -34,6 +50,38 @@ export function BusinessArea({ children }: { children: ReactNode }) {
   if (!currentOrganization || outsider) return null
   const settings = currentOrganization.settings
   const ready = getActiveApplications(settings).includes("advertising")
+  // Locked only once the package is known, and known not to include the page. Until it is
+  // known such a page draws nothing: it would ask the server for what may be closed.
+  const beyond = PRO_PAGES.some((page) => pathname === page || pathname.startsWith(`${page}/`))
+  const locked =
+    ready &&
+    beyond &&
+    plan.loaded &&
+    plan.entitlements !== null &&
+    plan.entitlements.businessPro !== true
+  if (ready && beyond && !plan.loaded) return null
+  if (locked) {
+    return (
+      <div
+        dir="rtl"
+        className="biz-area mx-auto flex w-full max-w-2xl flex-col items-center py-16 text-center"
+      >
+        <span className="flex size-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+          <LockKeyhole className="size-7" />
+        </span>
+        <h1 className="mt-5 text-2xl font-extrabold tracking-tight text-foreground">
+          هذه الصفحة ضمن باقة «الاحترافية»
+        </h1>
+        <p className="mt-2 max-w-xl text-sm leading-7 text-muted-foreground">
+          باقتكم الحالية تشمل إدارة العملاء والصفقات. أداء الحملات الإعلانية، حملات واتساب،
+          المحادثات والأتمتة تأتي مع باقة «الاحترافية» وما فوقها.
+        </p>
+        <AppButton size="lg" className="mt-6" asChild>
+          <Link href={ROUTES.businessPlans}>عرض الباقات</Link>
+        </AppButton>
+      </div>
+    )
+  }
   if (ready) {
     return (
       <div dir="rtl" className="biz-area mx-auto w-full max-w-[1440px] space-y-5 pb-8">
@@ -82,7 +130,7 @@ export function BusinessArea({ children }: { children: ReactNode }) {
           </AppButton>
         ) : (
           <AppButton size="lg" asChild>
-            <Link href={`${ROUTES.accountBilling}?subscribe`}>فعّل الاشتراك</Link>
+            <Link href={ROUTES.businessPlans}>فعّل الاشتراك</Link>
           </AppButton>
         )}
       </div>

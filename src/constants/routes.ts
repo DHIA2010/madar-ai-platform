@@ -40,6 +40,8 @@ export const ROUTES = {
   liveVisitors: "/live-visitors",
   websiteAnalytics: "/website-analytics",
   accountBilling: "/account/billing",
+  // Madar Business's packages (per user), beside its billing page.
+  businessPlans: "/account/plans",
   marketplace: "/marketplace",
   marketplaceDetails: (appId: string) => `/marketplace/${appId}`,
   marketplaceBillingCallback: "/marketplace/billing/callback",

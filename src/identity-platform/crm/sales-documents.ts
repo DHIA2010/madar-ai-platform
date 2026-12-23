@@ -1,3 +1,4 @@
+import { parseEntitlements } from "../pricing/service"
 import { randomBytes, randomUUID } from "node:crypto"
 
 import type { AuthenticatedActor } from "../application/dto/identity-dtos"
@@ -385,6 +386,17 @@ async function activateItems(
       "UPDATE organizations SET settings = $2::jsonb, updated_at = now() WHERE id = $1",
       [organizationId, JSON.stringify(merged)]
     )
+    // A package sold per user: the invoice line's quantity is the number of users.
+    const perUser = item.packageId
+      ? parseEntitlements(
+          (
+            await db.query<{ entitlements: unknown }>(
+              "SELECT entitlements FROM platform_packages WHERE id = $1",
+              [item.packageId]
+            )
+          ).rows[0]?.entitlements
+        ).perUser === true
+      : false
     const activated = activatePaid(
       await subscriptions.findByOrganizationAndApplication(organizationId, item.application),
       {
@@ -395,6 +407,7 @@ async function activateItems(
         package: item.packageId ? { id: item.packageId, name: item.packageName ?? "" } : null,
         interval: item.interval,
         priceHalalas: item.quantity * item.unitPriceHalalas,
+        seats: perUser ? Math.max(1, Math.round(item.quantity)) : null,
         source,
         now: new Date().toISOString(),
       }

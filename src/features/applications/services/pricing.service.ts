@@ -20,6 +20,14 @@ export interface PricingPackage {
   extraBranchMonthlyHalalas: number | null
   extraBranchYearlyHalalas: number | null
   isRecommended: boolean
+  // What the package unlocks, and whether it is sold per user (Madar Business's packages).
+  entitlements?: {
+    perUser?: boolean
+    minUsers?: number
+    businessPro?: boolean
+    businessAi?: boolean
+    customRoles?: boolean
+  }
   // The package's multi-year offer, when Madar Admin has one running: its years for one price,
   // then the subscription renews at the normal yearly price.
   offer?: PackageOffer | null
@@ -80,6 +88,7 @@ export const pricingService = {
     application: PurchasableApplication
     packageId: string
     interval: BillingInterval
+    seats?: number
     extraBranches?: number
   }): Promise<CouponQuote> {
     return client.post(COUPON_QUOTE_ENDPOINT, input)
@@ -125,6 +134,23 @@ export function yearlyFreeMonths(pkg: {
   )
   return months >= 1 ? months : null
 }
+
+// ---- Packages sold per user (the backend's pricing/seats.ts) ----
+
+export const isPerUser = (pkg: PricingPackage | undefined | null) =>
+  pkg?.entitlements?.perUser === true
+// The fewest users the package is sold for.
+export const minUsersOf = (pkg: PricingPackage) => Math.max(1, pkg.entitlements?.minUsers ?? 1)
+// A larger team pays less for every user.
+export const SEAT_DISCOUNTS = [
+  { from: 26, percent: 20 },
+  { from: 11, percent: 10 },
+]
+export const seatDiscountPercent = (seats: number) =>
+  SEAT_DISCOUNTS.find((tier) => seats >= tier.from)?.percent ?? 0
+// What that many users cost for one period, in halalas.
+export const seatsTotal = (unitHalalas: number, seats: number) =>
+  Math.round((unitHalalas * seats * (100 - seatDiscountPercent(seats))) / 100)
 
 export function formatRiyals(halalas: number): string {
   const riyals = halalas / 100

@@ -39,6 +39,10 @@ const BRANCH_CHECKOUT_ENDPOINT = ["", "v1", "billing", "moyasar", "branches", "c
   String.fromCharCode(47)
 )
 
+const SEAT_CHECKOUT_ENDPOINT = ["", "v1", "billing", "moyasar", "seats", "checkout"].join(
+  String.fromCharCode(47)
+)
+
 const sessionManager = createSessionManager()
 const client = createHttpDataClient({
   getSession: () => sessionManager.restore(),
@@ -61,6 +65,11 @@ export const moyasarBillingService = {
     if (input.addBranches) {
       return client.post<{ count: number }, MoyasarCheckoutIntent>(BRANCH_CHECKOUT_ENDPOINT, {
         count: input.addBranches,
+      })
+    }
+    if (input.addSeats) {
+      return client.post<{ count: number }, MoyasarCheckoutIntent>(SEAT_CHECKOUT_ENDPOINT, {
+        count: input.addSeats,
       })
     }
     return client.post<typeof input, MoyasarCheckoutIntent>(CHECKOUT_ENDPOINT, input)

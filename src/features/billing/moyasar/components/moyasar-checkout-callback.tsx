@@ -11,6 +11,7 @@ import { AppButton } from "@/components/app"
 
 import { moyasarBillingService } from "../services"
 
+import { useBusinessShell } from "@/hooks/use-business-shell"
 import { type Locale, localeDirection } from "@/i18n/locales"
 
 type CallbackState = "verifying" | "paid" | "failed" | "invalid_link" | "error"
@@ -26,6 +27,10 @@ export function MoyasarCheckoutCallback() {
   const locale = useLocale() as Locale
   const router = useRouter()
   const searchParams = useSearchParams()
+  // Inside Madar Business the way back is its billing page, not Madar One's apps page.
+  const business = useBusinessShell().active
+  const backTo = business ? ROUTES.accountBilling : ROUTES.marketplace
+  const backLabel = business ? "العودة إلى الاشتراك" : tCommon("backToMarketplace")
   const moyasarPaymentId = searchParams.get("id")
   const checkoutId = searchParams.get("checkout_id")
   const hasValidLink = Boolean(moyasarPaymentId && checkoutId)
@@ -111,7 +116,7 @@ export function MoyasarCheckoutCallback() {
                     ? ROUTES.settingsDailyReport
                     : isBranchPurchase
                       ? ROUTES.settingsWorkspaces
-                      : ROUTES.marketplace
+                      : backTo
                 )
               }
             >
@@ -119,7 +124,7 @@ export function MoyasarCheckoutCallback() {
                 ? t("addonPaid.cta")
                 : isBranchPurchase
                   ? t("branchesPaid.cta")
-                  : tCommon("backToMarketplace")}
+                  : backLabel}
             </AppButton>
           </>
         ) : null}
@@ -131,9 +136,9 @@ export function MoyasarCheckoutCallback() {
             <p className="mt-1.5 text-[12.5px] text-[#6b7b96]">{t("failed.description")}</p>
             <AppButton
               className="mt-5 h-11 w-full rounded-[10px] text-[13.5px] font-bold"
-              onClick={() => router.push(ROUTES.marketplace)}
+              onClick={() => router.push(backTo)}
             >
-              {tCommon("backToMarketplace")}
+              {backLabel}
             </AppButton>
           </>
         ) : null}
@@ -147,9 +152,9 @@ export function MoyasarCheckoutCallback() {
             <p className="mt-1.5 text-[12.5px] text-[#6b7b96]">{t("invalidLink.description")}</p>
             <AppButton
               className="mt-5 h-11 w-full rounded-[10px] text-[13.5px] font-bold"
-              onClick={() => router.push(ROUTES.marketplace)}
+              onClick={() => router.push(backTo)}
             >
-              {tCommon("backToMarketplace")}
+              {backLabel}
             </AppButton>
           </>
         ) : null}

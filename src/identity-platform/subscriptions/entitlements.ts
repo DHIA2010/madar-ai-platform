@@ -24,6 +24,8 @@ export type EntitlementSwitch =
   | "customReports"
   | "invoicing"
   | "whatsappCampaigns"
+  | "businessPro"
+  | "businessAi"
 
 export interface OrganizationEntitlements {
   invoiceReader: boolean
@@ -33,6 +35,9 @@ export interface OrganizationEntitlements {
   customReports: boolean
   invoicing: boolean
   whatsappCampaigns: boolean
+  // Madar Business beyond the CRM, and its AI replies (see pricing/types.ts).
+  businessPro: boolean
+  businessAi: boolean
   // null = no limit.
   maxAdPlatforms: number | null
   maxStores: number | null
@@ -46,6 +51,8 @@ const SWITCHES: EntitlementSwitch[] = [
   "customReports",
   "invoicing",
   "whatsappCampaigns",
+  "businessPro",
+  "businessAi",
 ]
 const LIVE = new Set(["active", "trial", "overdue"])
 // What a trial of each app unlocks: everything its own plans can include.
@@ -60,7 +67,8 @@ const TRIAL_GRANTS: Record<string, EntitlementSwitch[]> = {
     "invoicing",
     "whatsappCampaigns",
   ],
-  advertising: ["customRoles", "customReports"],
+  // A Madar Business trial is of its الاحترافية package: everything but the AI replies.
+  advertising: ["customRoles", "customReports", "businessPro"],
   ecommerce: ["customRoles", "customReports"],
   booking: ["customRoles", "customReports"],
   whatsapp: ["whatsappCampaigns"],
@@ -104,6 +112,8 @@ export async function loadOrganizationEntitlements(
     customReports: false,
     invoicing: false,
     whatsappCampaigns: false,
+    businessPro: false,
+    businessAi: false,
     maxAdPlatforms: null,
     maxStores: null,
   }
@@ -124,13 +134,62 @@ export async function loadOrganizationEntitlements(
     // A trial (no package bought yet) unlocks what that app's plans can include.
     const onTrial = status === "trial" && !row.package_id
     const entitlements: PackageEntitlements = onTrial ? {} : parseEntitlements(row.entitlements)
-    const trialGrants = onTrial ? (TRIAL_GRANTS[row.application] ?? []) : []
+    // A paid Ad Campaigns subscription with no package at all is one Madar opened by hand
+    // before packages were chosen: it keeps everything Madar Business has.
+    const byHand = !onTrial && !row.package_id && row.application === "advertising"
+    const trialGrants = onTrial
+      ? (TRIAL_GRANTS[row.application] ?? [])
+      : byHand
+        ? (["customRoles", "customReports", "businessPro", "businessAi"] as EntitlementSwitch[])
+        : []
     for (const key of SWITCHES) {
       if (trialGrants.includes(key) || entitlements[key]) merged[key] = true
     }
     for (const key of ["maxAdPlatforms", "maxStores"] as const) {
       if (!LIMIT_SOURCES[key].includes(row.application)) continue
       limits[key].push(onTrial ? Infinity : (entitlements[key] ?? Infinity))
+    }
+  }
+  // Madar Business before its packages: a company whose Ad Campaigns app is on with no
+  // subscription written for it yet (they are written by a pass that runs every few minutes,
+  // subscriptions/reconcile.ts), or one that pays for a plan that is not one of Madar
+  // Business's own (a Madar One package bought before the account became Madar Business). It
+  // is not closed out of anything it had.
+  const adsRows = result.rows.filter((row) => row.application === "advertising")
+  const liveAds = adsRows.filter((row) =>
+    LIVE.has(
+      effectiveSubscriptionStatus(
+        {
+          status: row.status,
+          trialEndsAt: toIso(row.trial_ends_at),
+          currentPeriodEnd: toIso(row.current_period_end),
+        },
+        now
+      )
+    )
+  )
+  const onOtherPlan = liveAds.some(
+    (row) => row.package_id && parseEntitlements(row.entitlements).businessEdition !== true
+  )
+  if (adsRows.length === 0 || onOtherPlan) {
+    const organization = await db.query<{ settings: Record<string, unknown> | string | null }>(
+      "SELECT settings FROM organizations WHERE id = $1",
+      [organizationId]
+    )
+    const raw = organization.rows[0]?.settings ?? null
+    let settings: Record<string, unknown> | null = null
+    try {
+      settings = typeof raw === "string" ? JSON.parse(raw) : raw
+    } catch {
+      settings = null
+    }
+    if (settings?.edition === "business" && (onOtherPlan || settings.advertisingEnabled === true)) {
+      const trialEnd = settings.advertisingTrialEndsAt
+      const onTrial = !onOtherPlan && typeof trialEnd === "string" && trialEnd !== ""
+      merged.customRoles = true
+      merged.customReports = true
+      merged.businessPro = true
+      if (!onTrial) merged.businessAi = true
     }
   }
   for (const key of ["maxAdPlatforms", "maxStores"] as const) {
@@ -149,6 +208,8 @@ const SWITCH_LABEL: Record<EntitlementSwitch, string> = {
   customReports: "custom reports",
   invoicing: "invoicing and quotations",
   whatsappCampaigns: "WhatsApp campaigns",
+  businessPro: "the Madar Business professional package",
+  businessAi: "AI replies",
 }
 
 export function planFeatureNotIncluded(feature: string, message: string): IdentityError {

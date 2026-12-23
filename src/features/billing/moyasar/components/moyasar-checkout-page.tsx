@@ -3,7 +3,16 @@
 import { useEffect, useMemo, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useLocale, useTranslations } from "next-intl"
-import { AlertCircle, ArrowLeft, Building2, Minus, Plus, TicketPercent, X } from "lucide-react"
+import {
+  AlertCircle,
+  ArrowLeft,
+  Building2,
+  Minus,
+  Plus,
+  TicketPercent,
+  UsersRound,
+  X,
+} from "lucide-react"
 
 import { ROUTES } from "@/constants/routes"
 
@@ -13,18 +22,28 @@ import {
   type CouponQuote,
   extraBranchPriceFor,
   formatRiyals,
+  isPerUser,
+  minUsersOf,
   priceFor,
   pricingService,
+  seatDiscountPercent,
+  seatsTotal,
   usePricingCatalog,
 } from "@/features/applications"
 
-import { type BranchAllowance, branchAllowanceService } from "../services"
+import {
+  type BranchAllowance,
+  branchAllowanceService,
+  type SeatAllowance,
+  seatAllowanceService,
+} from "../services"
 import type { MoyasarPurchase } from "../types"
 import { MoyasarAddonCheckout } from "./moyasar-addon-checkout"
 import { MoyasarOfferCheckout } from "./moyasar-offer-checkout"
 import { MoyasarPaymentPanel } from "./moyasar-payment-panel"
 
 import type { BillingInterval, PurchasableApplication } from "@/application/contracts"
+import { useBusinessShell } from "@/hooks/use-business-shell"
 import { type Locale, localeDirection } from "@/i18n/locales"
 
 const VALID_APPLICATIONS: ReadonlySet<string> = new Set<PurchasableApplication>([
@@ -56,16 +75,26 @@ const BRANCH_APPLICATIONS: ReadonlySet<string> = new Set([
 // Ads and E-commerce call the same add-on a workspace; POS calls it a branch.
 const WORKSPACE_APPLICATIONS: ReadonlySet<string> = new Set(["advertising", "ecommerce"])
 
-const clampCount = (value: string | null, min: number) =>
-  Math.min(100, Math.max(min, Math.floor(Number(value) || min)))
+const clampCount = (value: string | null, min: number, max = 100) =>
+  Math.min(max, Math.max(min, Math.floor(Number(value) || min)))
+const MOST_USERS = 1000
+// A number of users, in words that agree with it.
+const usersWord = (count: number) =>
+  count === 1
+    ? "مستخدم واحد"
+    : count === 2
+      ? "مستخدمان"
+      : `${count} ${count <= 10 ? "مستخدمين" : "مستخدمًا"}`
 
 function Stepper({
   value,
   min,
+  max = 100,
   onChange,
 }: {
   value: number
   min: number
+  max?: number
   onChange: (next: number) => void
 }) {
   return (
@@ -83,7 +112,7 @@ function Stepper({
       <button
         type="button"
         aria-label="+"
-        disabled={value >= 100}
+        disabled={value >= max}
         onClick={() => onChange(value + 1)}
         className="flex size-9 items-center justify-center rounded-[9px] border border-[#e1e7f0] text-[#0b1738] hover:bg-[#f7f9fc] disabled:opacity-40"
       >
@@ -123,12 +152,37 @@ function PackageCheckoutPage() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const catalog = usePricingCatalog()
+  const business = useBusinessShell().active
+  const backTo = business ? ROUTES.accountBilling : ROUTES.marketplace
+  const backLabel = business ? "العودة إلى الاشتراك" : tCommon("backToMarketplace")
   const application = searchParams.get("application")
   const packageId = searchParams.get("packageId")
   const interval = searchParams.get("interval")
   const applicationName = searchParams.get("name")
   // purpose=branches: add branches to the running subscription instead of buying a package.
   const addingBranches = searchParams.get("purpose") === "branches"
+  // purpose=seats: add users to the running per-user subscription (Madar Business).
+  const addingSeats = searchParams.get("purpose") === "seats"
+  const [seatCount, setSeatCount] = useState(() =>
+    clampCount(searchParams.get("seats"), 1, MOST_USERS)
+  )
+  const [addSeatCount, setAddSeatCount] = useState(() => clampCount(searchParams.get("count"), 1))
+  const [seatAllowance, setSeatAllowance] = useState<SeatAllowance | null>(null)
+  useEffect(() => {
+    if (!addingSeats) return
+    let stale = false
+    seatAllowanceService
+      .get(addSeatCount)
+      .then((next) => {
+        if (!stale) setSeatAllowance(next)
+      })
+      .catch(() => {
+        if (!stale) setSeatAllowance(null)
+      })
+    return () => {
+      stale = true
+    }
+  }, [addingSeats, addSeatCount])
   // Total branches for a new subscription (the package includes one), or branches to add.
   // Branches on top of those the package includes.
   const [extraCount, setExtraCount] = useState(() => clampCount(searchParams.get("extra"), 0))
@@ -150,14 +204,16 @@ function PackageCheckoutPage() {
   const isWorkspaceUnit = Boolean(application && WORKSPACE_APPLICATIONS.has(application))
   const unitKey = isWorkspaceUnit ? "workspaces" : "branches"
   const addKey = isWorkspaceUnit ? "addWorkspaces" : "addBranches"
-  const isValid = addingBranches
-    ? Boolean(application && BRANCH_APPLICATIONS.has(application)) &&
-      Boolean(interval && VALID_INTERVALS.has(interval)) &&
-      Boolean(applicationName)
-    : Boolean(application && VALID_APPLICATIONS.has(application)) &&
-      Boolean(packageId) &&
-      Boolean(interval && VALID_INTERVALS.has(interval)) &&
-      Boolean(applicationName)
+  const isValid = addingSeats
+    ? application === "advertising" && Boolean(applicationName)
+    : addingBranches
+      ? Boolean(application && BRANCH_APPLICATIONS.has(application)) &&
+        Boolean(interval && VALID_INTERVALS.has(interval)) &&
+        Boolean(applicationName)
+      : Boolean(application && VALID_APPLICATIONS.has(application)) &&
+        Boolean(packageId) &&
+        Boolean(interval && VALID_INTERVALS.has(interval)) &&
+        Boolean(applicationName)
 
   const pkg = catalog
     ?.find((entry) => entry.application === application)
@@ -171,6 +227,9 @@ function PackageCheckoutPage() {
       ? (pkg?.offer ?? null)
       : null
   const extraBranches = !addingBranches && branchPrice !== null ? extraCount : 0
+  // A package sold per user: the team's size sets the amount.
+  const perUser = !addingSeats && !addingBranches && (searchParams.has("seats") || isPerUser(pkg))
+  const seats = perUser ? Math.max(seatCount, pkg ? minUsersOf(pkg) : 1) : null
 
   const purchase = useMemo<MoyasarPurchase | null>(
     () =>
@@ -178,12 +237,32 @@ function PackageCheckoutPage() {
         ? {
             application: application as PurchasableApplication,
             packageId: (packageId ?? "") as string,
-            interval: interval as BillingInterval,
-            ...(addingBranches ? { addBranches: addCount } : { extraBranches }),
+            interval: (addingSeats
+              ? (seatAllowance?.subscription?.interval ?? "monthly")
+              : interval) as BillingInterval,
+            ...(addingSeats
+              ? { addSeats: addSeatCount }
+              : addingBranches
+                ? { addBranches: addCount }
+                : { extraBranches }),
+            ...(seats !== null ? { seats } : {}),
             ...(offer ? { offer: true } : {}),
           }
         : null,
-    [isValid, application, packageId, interval, addingBranches, addCount, extraBranches, offer]
+    [
+      isValid,
+      application,
+      packageId,
+      interval,
+      addingBranches,
+      addCount,
+      extraBranches,
+      offer,
+      addingSeats,
+      addSeatCount,
+      seatAllowance?.subscription?.interval,
+      seats,
+    ]
   )
 
   // The checkout (and its Moyasar form) is re-created whenever the coupon changes, so the amount
@@ -205,6 +284,7 @@ function PackageCheckoutPage() {
           packageId: purchase.packageId,
           interval: purchase.interval,
           extraBranches: purchase.extraBranches ?? 0,
+          ...(purchase.seats ? { seats: purchase.seats } : {}),
         })
       )
     } catch (error) {
@@ -232,9 +312,9 @@ function PackageCheckoutPage() {
           <p className="mt-1.5 text-[12.5px] text-[#6b7b96]">{t("invalidLink.description")}</p>
           <AppButton
             className="mt-5 h-11 w-full rounded-[10px] text-[13.5px] font-bold"
-            onClick={() => router.push(ROUTES.marketplace)}
+            onClick={() => router.push(backTo)}
           >
-            {tCommon("backToMarketplace")}
+            {backLabel}
           </AppButton>
         </div>
       </div>
@@ -242,32 +322,44 @@ function PackageCheckoutPage() {
   }
 
   const basePrice = pkg ? priceFor(pkg, purchase.interval) : null
-  const amount = addingBranches
-    ? allowance?.proratedHalalasPerBranch != null
-      ? allowance.proratedHalalasPerBranch * addCount
-      : null
-    : offer
-      ? offer.priceHalalas + extraBranches * (branchPrice ?? 0) * offer.years
-      : basePrice === null
+  const amount = addingSeats
+    ? (seatAllowance?.add?.amountHalalas ?? null)
+    : seats !== null
+      ? basePrice === null
         ? null
-        : basePrice + extraBranches * (branchPrice ?? 0)
+        : seatsTotal(basePrice, seats)
+      : addingBranches
+        ? allowance?.proratedHalalasPerBranch != null
+          ? allowance.proratedHalalasPerBranch * addCount
+          : null
+        : offer
+          ? offer.priceHalalas + extraBranches * (branchPrice ?? 0) * offer.years
+          : basePrice === null
+            ? null
+            : basePrice + extraBranches * (branchPrice ?? 0)
+  const longDay = (instant: string) =>
+    new Intl.DateTimeFormat(locale === "ar" ? "ar-SA-u-nu-latn-ca-gregory" : "en-US", {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    }).format(new Date(instant))
   const periodEnd = allowance?.subscription?.currentPeriodEnd
-    ? new Intl.DateTimeFormat(locale === "ar" ? "ar-SA-u-nu-latn-ca-gregory" : "en-US", {
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-      }).format(new Date(allowance.subscription.currentPeriodEnd))
+    ? longDay(allowance.subscription.currentPeriodEnd)
     : null
+  const seatPeriodEnd = seatAllowance?.subscription?.currentPeriodEnd
+    ? longDay(seatAllowance.subscription.currentPeriodEnd)
+    : null
+  const seatDiscount = seats !== null ? seatDiscountPercent(seats) : 0
 
   return (
     <div dir={localeDirection(locale)} className="mx-auto max-w-[32rem] p-6">
       <button
         type="button"
-        onClick={() => router.push(ROUTES.marketplace)}
+        onClick={() => router.push(backTo)}
         className="mb-4 flex items-center gap-1.5 text-[12.5px] font-semibold text-[#6b7b96] hover:text-[#0b1738]"
       >
         <ArrowLeft className="size-3.5 rtl:rotate-180" />
-        {tCommon("backToMarketplace")}
+        {backLabel}
       </button>
 
       <div className="rounded-[16px] border border-[#e1e7f0] bg-white p-6 shadow-sm">
@@ -275,9 +367,11 @@ function PackageCheckoutPage() {
           <div>
             <p className="text-[16px] font-extrabold text-[#0b1738]">{applicationName}</p>
             <p className="text-[12px] text-[#6b7b96]">
-              {addingBranches
-                ? t(`${addKey}.subtitle`, { count: addCount })
-                : t("planLabel", { tier: pkg?.name ?? "…" })}{" "}
+              {addingSeats
+                ? `إضافة ${usersWord(addSeatCount)}`
+                : addingBranches
+                  ? t(`${addKey}.subtitle`, { count: addCount })
+                  : t("planLabel", { tier: pkg?.name ?? "…" })}{" "}
               ·{" "}
               {offer
                 ? offer.title || tDialog("offer.defaultTitle", { years: offer.years })
@@ -295,7 +389,7 @@ function PackageCheckoutPage() {
               ) : null}
               <p className="text-[18px] font-extrabold text-[#2878ff]">
                 SAR {formatRiyals(coupon ? coupon.finalAmountHalalas : amount)}{" "}
-                {addingBranches ? null : (
+                {addingBranches || addingSeats ? null : (
                   <span className="text-[12px] font-semibold text-[#6b7b96]">
                     {offer
                       ? tDialog("offer.duration", { years: offer.years })
@@ -309,7 +403,47 @@ function PackageCheckoutPage() {
           ) : null}
         </div>
 
-        {addingBranches ? (
+        {addingSeats ? (
+          <div className="mb-5 rounded-[12px] border border-[#e1e7f0] p-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="flex items-center gap-2 text-[13px] font-bold text-[#0b1738]">
+                <UsersRound className="size-4 text-[#2878ff]" />
+                مستخدمون إضافيون
+              </p>
+              <Stepper value={addSeatCount} min={1} onChange={setAddSeatCount} />
+            </div>
+            <p className="mt-2.5 text-[12px] leading-5 text-[#6b7b96]">
+              {seatAllowance?.add && seatPeriodEnd
+                ? `تدفعون الآن عن المدة الباقية حتى ${seatPeriodEnd} فقط. بعدها يصبح اشتراككم ${formatRiyals(seatAllowance.add.periodHalalas)} ر.س ${seatAllowance.subscription?.interval === "yearly" ? "سنويًا" : "شهريًا"} عن ${(seatAllowance.seats ?? 0) + seatAllowance.add.count} مستخدمًا.`
+                : seatAllowance && !seatAllowance.canBuySeats
+                  ? "يمكن إضافة المستخدمين لاشتراك مدفوع جارٍ فقط. جدّدوا الاشتراك بعدد المستخدمين الذي تريدون."
+                  : "…"}
+            </p>
+          </div>
+        ) : seats !== null && pkg && basePrice !== null ? (
+          <div className="mb-5 rounded-[12px] border border-[#e1e7f0] p-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="flex items-center gap-2 text-[13px] font-bold text-[#0b1738]">
+                <UsersRound className="size-4 text-[#2878ff]" />
+                عدد المستخدمين
+              </p>
+              <Stepper
+                value={seats}
+                min={minUsersOf(pkg)}
+                max={MOST_USERS}
+                onChange={(next) => {
+                  setSeatCount(next)
+                  setCoupon(null)
+                }}
+              />
+            </div>
+            <p className="mt-2.5 text-[12px] leading-5 text-[#6b7b96]">
+              {`${usersWord(seats)} × ${formatRiyals(basePrice)} ر.س`}
+              {seatDiscount > 0 ? ` − خصم الفرق الكبيرة ${seatDiscount}%` : ""}
+              {minUsersOf(pkg) > 1 ? ` · هذه الباقة تبدأ من ${minUsersOf(pkg)} مستخدمين` : ""}
+            </p>
+          </div>
+        ) : addingBranches ? (
           <div className="mb-5 rounded-[12px] border border-[#e1e7f0] p-4">
             <div className="flex items-center justify-between gap-3">
               <p className="flex items-center gap-2 text-[13px] font-bold text-[#0b1738]">
@@ -373,7 +507,7 @@ function PackageCheckoutPage() {
           </p>
         ) : null}
 
-        <div className={addingBranches || offer ? "hidden" : "mb-5"}>
+        <div className={addingBranches || addingSeats || offer ? "hidden" : "mb-5"}>
           <label className="mb-2 flex items-center gap-1.5 text-[12.5px] font-semibold text-[#0b1738]">
             <TicketPercent className="size-4 text-[#2878ff]" />
             {t("couponLabel")}
@@ -431,7 +565,7 @@ function PackageCheckoutPage() {
         </div>
 
         <MoyasarPaymentPanel
-          key={`${purchase.application}:${purchase.packageId}:${purchase.interval}:${coupon?.code ?? ""}:${purchase.extraBranches ?? 0}:${purchase.addBranches ?? 0}`}
+          key={`${purchase.application}:${purchase.packageId}:${purchase.interval}:${coupon?.code ?? ""}:${purchase.extraBranches ?? 0}:${purchase.addBranches ?? 0}:${purchase.seats ?? 0}:${purchase.addSeats ?? 0}`}
           purchase={purchaseWithCoupon}
           applicationName={applicationName as string}
         />

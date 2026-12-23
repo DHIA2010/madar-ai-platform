@@ -126,6 +126,11 @@ export function mapHttpResponseError(response: Response, body: unknown): AppErro
   const traceId =
     response.headers.get("x-correlation-id") ?? response.headers.get("x-request-id") ?? undefined
 
+  if (apiError?.code === "SEAT_LIMIT_REACHED" && typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(PLAN_FEATURE_REQUIRED_EVENT, { detail: { feature: "seats" } })
+    )
+  }
   if (response.status === 401 || response.status === 403) {
     if (apiError?.code === "PLAN_FEATURE_NOT_INCLUDED" && typeof window !== "undefined") {
       window.dispatchEvent(

@@ -208,6 +208,7 @@ import { WhatsAppMessagingAccess } from "../../whatsapp/messaging-plan"
 import { WhatsAppCustomTextsService } from "../../whatsapp/custom-texts"
 import { PackageEntitlementsService } from "../../subscriptions/entitlements"
 import { BranchAllowanceService } from "../../subscriptions/branches"
+import { SeatAllowanceService } from "../../subscriptions/seats"
 import { MoyasarBillingService } from "../../billing/moyasar/service"
 import { MoyasarBillingRepository } from "../../billing/moyasar/repository"
 import { resolveMoyasarCredentials } from "../../billing/moyasar/credentials"
@@ -216,6 +217,7 @@ import {
   confirmCheckoutSchema,
   couponQuoteSchema,
   createBranchCheckoutSchema,
+  createSeatCheckoutSchema,
   createAddonCheckoutSchema,
   createOfferCheckoutSchema,
   createCheckoutIntentSchema,
@@ -909,6 +911,11 @@ export function createIdentityApiServer(
   const branchAllowanceService =
     container.infrastructure.database && pricingService
       ? new BranchAllowanceService(container.infrastructure.database, pricingService)
+      : null
+  // The users a per-user package was bought for (subscriptions/seats.ts).
+  const seatAllowanceService =
+    container.infrastructure.database && pricingService
+      ? new SeatAllowanceService(container.infrastructure.database, pricingService)
       : null
   // Offers (العروض): limited-time deals Madar Admin switches on and off (pricing/offers.ts).
   const platformOffers =
@@ -5756,6 +5763,10 @@ export function createIdentityApiServer(
       }
       if (method === "POST" && organizationMembersMatch) {
         const payload = createMemberDirectSchema.parse(await readJsonBody(request))
+        // A per-user subscription takes one more person only while a paid user is free.
+        if (organizationMembersMatch[1] === actor.organizationId) {
+          await seatAllowanceService?.assertCanAddUser(actor.organizationId)
+        }
         return send(
           201,
           await container.commands.createMemberDirect(
@@ -5953,6 +5964,9 @@ export function createIdentityApiServer(
       )
       if (organizationInvitationsMatch && method === "POST") {
         const payload = inviteOrganizationMemberSchema.parse(await readJsonBody(request))
+        if (organizationInvitationsMatch[1] === actor.organizationId) {
+          await seatAllowanceService?.assertCanAddUser(actor.organizationId)
+        }
         return send(
           201,
           await container.commands.inviteMember(
@@ -6202,6 +6216,14 @@ export function createIdentityApiServer(
           interval: payload.interval,
         })
         await pricingService.assertPurchaseAllowed(organizationId, purchase)
+        // A package sold per user is paid by card, where the team's size is chosen: a transfer
+        // request carries no number of users.
+        if (purchase.seats !== null) {
+          throw ERRORS.conflict(
+            "PACKAGE_NOT_PURCHASABLE",
+            "This package is paid by card -- choose the number of users at checkout."
+          )
+        }
         const buffer = Buffer.from(payload.attachmentDataBase64, "base64")
         const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
         if (buffer.length === 0 || buffer.length > MAX_ATTACHMENT_BYTES) {
@@ -6312,6 +6334,26 @@ export function createIdentityApiServer(
             actor.organizationId
           ),
         })
+      }
+
+      // Users added to the running per-user subscription (see subscriptions/seats.ts).
+      if (url.pathname === "/v1/billing/moyasar/seats/checkout" && method === "POST") {
+        if (!moyasarBillingService) {
+          return send(503, {
+            code: "MOYASAR_BILLING_UNAVAILABLE",
+            message: "Moyasar billing is unavailable in memory mode.",
+          })
+        }
+        if (!actor.modulePermissions.includes("settings:edit")) {
+          throw ERRORS.forbidden()
+        }
+        return send(
+          201,
+          await moyasarBillingService.createSeatCheckout(
+            actor,
+            createSeatCheckoutSchema.parse(await readJsonBody(request))
+          )
+        )
       }
 
       // Branches added to the running POS / Madar Complete subscription (see subscriptions/branches.ts).
@@ -6429,6 +6471,9 @@ export function createIdentityApiServer(
           )
         }
         if (action === "reactivate") {
+          if (organizationId === actor.organizationId) {
+            await seatAllowanceService?.assertCanReactivate(organizationId, memberUserId)
+          }
           return send(
             200,
             await container.commands.reactivateMember(
@@ -6565,6 +6610,41 @@ export function createIdentityApiServer(
         // Every package includes one branch; more are an add-on (subscriptions/branches.ts).
         await branchAllowanceService?.assertCanAddBranch(payload.organizationId)
         return send(201, await container.commands.createWorkspace(actor, payload, context))
+      }
+
+      // How many users the subscription covers, how many it has, and what one more costs.
+      if (method === "GET" && url.pathname === "/v1/seats/allowance") {
+        if (!seatAllowanceService) {
+          return send(200, {
+            enforced: false,
+            used: 0,
+            members: 0,
+            invitations: 0,
+            seats: null,
+            subscription: null,
+            seatPriceHalalas: null,
+            discountPercent: 0,
+            canBuySeats: false,
+            proratedHalalasPerSeat: null,
+          })
+        }
+        const allowance = await seatAllowanceService.get(actor.organizationId)
+        // ?add=N: what adding that many users costs right now.
+        const adding = Math.floor(Number(url.searchParams.get("add")))
+        const quote =
+          Number.isFinite(adding) && adding >= 1 && adding <= 500
+            ? await seatAllowanceService.quoteMore(actor.organizationId, adding).catch(() => null)
+            : null
+        return send(200, {
+          ...allowance,
+          add: quote
+            ? {
+                count: adding,
+                amountHalalas: quote.amountHalalas,
+                periodHalalas: quote.periodHalalas,
+              }
+            : null,
+        })
       }
 
       // How many branches the subscription allows, how many are in use, and what one more costs.

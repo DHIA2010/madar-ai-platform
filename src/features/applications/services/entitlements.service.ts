@@ -11,6 +11,9 @@ export interface OrganizationEntitlements {
   customReports: boolean
   invoicing: boolean
   whatsappCampaigns: boolean
+  // Madar Business: what is beyond its CRM, and its AI replies.
+  businessPro?: boolean
+  businessAi?: boolean
   // null = no limit.
   maxAdPlatforms: number | null
   maxStores: number | null

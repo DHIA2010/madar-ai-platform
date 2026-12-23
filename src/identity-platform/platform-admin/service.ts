@@ -15,6 +15,7 @@ import type { CouponService } from "../coupons/service"
 import type { BillingMaintenanceResult } from "../subscriptions/maintenance"
 import type { Coupon, CouponInput } from "../coupons/types"
 import type { PlatformSettings, PlatformSettingsRepository } from "../platform-settings/types"
+import { isPerUser, minSeats } from "../pricing/seats"
 import type { PricingService } from "../pricing/service"
 import type { PackageInput, PlatformPackage, PricingMode } from "../pricing/types"
 import {
@@ -505,6 +506,7 @@ export class PlatformAdminService {
       interval: BillingInterval
       priceHalalas: number | null
       extraBranches?: number
+      seats?: number
     }
   ): Promise<PlatformAdminSubscriptionView> {
     requirePlatformAdmin(actor)
@@ -529,6 +531,8 @@ export class PlatformAdminService {
           interval: input.interval,
           priceHalalas: input.priceHalalas,
           extraBranches: input.extraBranches,
+          // A per-user package always says how many users it is for; any other package has none.
+          seats: pkg && isPerUser(pkg) ? (input.seats ?? minSeats(pkg)) : null,
           source: "admin",
           now,
         }

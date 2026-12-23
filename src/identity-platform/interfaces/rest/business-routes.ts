@@ -130,6 +130,9 @@ export async function handlePublicBusinessRoute(input: {
   return false
 }
 
+// The parts of Madar Business that are beyond its CRM.
+const PRO_PATHS = ["/campaigns", "/timeline", "/search", "/inbox", "/automations"]
+
 // Every /v1/business/* route. The subscription is checked before this (app-access.ts: it comes
 // with the Ad Campaigns app); here it is the person's own permission -- campaigns:view to read,
 // campaigns:manage to import, add, change or remove.
@@ -161,6 +164,11 @@ export async function handleBusinessRoute(input: {
   const org = actor.organizationId
   const path = url.pathname.slice("/v1/business".length)
   const body = () => input.readJsonBody()
+  // What is beyond the CRM comes with the packages from الاحترافية up: ad performance, the
+  // company's Google Search, the inbox and automation.
+  if (PRO_PATHS.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))) {
+    await service.requirePlan(org, "businessPro")
+  }
 
   // The company's own Google Search Console.
   if (path.startsWith("/search")) {
@@ -221,6 +229,8 @@ export async function handleBusinessRoute(input: {
     requireManage()
     if (method === "POST" && path === "/crm/connect") {
       const { provider } = businessCrmConnectSchema.parse(await body())
+      // An outside CRM is connected from الاحترافية up; Madar's own CRM is in every package.
+      await service.requirePlan(org, "businessPro")
       return send(200, await crm.start(org, actor.userId, provider, input.publicOrigin))
     }
     if (method === "POST" && path === "/crm/madar") return send(200, await crm.useMadar(org))
@@ -368,10 +378,10 @@ export async function handleBusinessRoute(input: {
       if (method === "GET") return send(200, await inbox.settings(org))
       if (method === "PUT") {
         requireManage()
-        return send(
-          200,
-          await inbox.saveSettings(org, inboxSettingsSchema.parse(await body()), actor.userId)
-        )
+        const settings = inboxSettingsSchema.parse(await body())
+        // The AI answers customers in the top package only; turning it off is always allowed.
+        if (settings.enabled) await service.requirePlan(org, "businessAi")
+        return send(200, await inbox.saveSettings(org, settings, actor.userId))
       }
     }
     // The company's Facebook Page and Instagram account, for Messenger and Instagram messages.
@@ -418,7 +428,9 @@ export async function handleBusinessRoute(input: {
       }
       if (action === "/ai" && method === "POST") {
         requireManage()
-        return send(200, await inbox.setAi(org, id, inboxAiSchema.parse(await body()).on))
+        const { on } = inboxAiSchema.parse(await body())
+        if (on) await service.requirePlan(org, "businessAi")
+        return send(200, await inbox.setAi(org, id, on))
       }
     }
   }

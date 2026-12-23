@@ -10,6 +10,12 @@ export const createCheckoutIntentSchema = z.object({
   couponCode: z.string().trim().max(40).nullish(),
   // Buy the package's multi-year offer (yearly only; not combinable with a coupon).
   offer: z.boolean().default(false),
+  // A package sold per user: how many users to pay for (the package's minimum when omitted).
+  seats: z.number().int().min(1).max(1000).nullish(),
+})
+
+export const createSeatCheckoutSchema = z.object({
+  count: z.number().int().min(1).max(500),
 })
 
 export const createBranchCheckoutSchema = z.object({
@@ -31,6 +37,7 @@ export const couponQuoteSchema = z.object({
   packageId: z.string().uuid(),
   interval: z.enum(["monthly", "yearly"]),
   extraBranches: z.number().int().min(0).max(500).default(0),
+  seats: z.number().int().min(1).max(1000).nullish(),
 })
 
 // Buying one of Madar Admin's offers (pricing/offers.ts) -- everything is priced from the offer.

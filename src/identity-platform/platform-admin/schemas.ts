@@ -46,6 +46,8 @@ export const grantSubscriptionSchema = z.object({
   priceHalalas: z.number().int().min(0).nullable().default(null),
   // Branches beyond the one included; omitted keeps what the subscription has.
   extraBranches: z.number().int().min(0).max(500).optional(),
+  // A package sold per user: the users granted; omitted keeps what the subscription has.
+  seats: z.number().int().min(1).max(1000).optional(),
 })
 
 // A paid add-on's price (subscriptions/addons.ts), in halalas.
@@ -104,6 +106,11 @@ export const packageInputSchema = z.object({
       whatsappCampaigns: z.boolean().optional(),
       // Madar Business's own plan (kept as it is when the package is edited).
       businessEdition: z.boolean().optional(),
+      // Madar Business: what is beyond the CRM, the AI replies, and a price per user.
+      businessPro: z.boolean().optional(),
+      businessAi: z.boolean().optional(),
+      perUser: z.boolean().optional(),
+      minUsers: z.number().int().min(1).max(1000).optional(),
       // Absent = no limit.
       maxAdPlatforms: z.number().int().min(0).max(100).optional(),
       maxStores: z.number().int().min(0).max(1000).optional(),

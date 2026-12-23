@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 
-import { ERRORS } from "../application/errors/IdentityError"
+import { ERRORS, IdentityError } from "../application/errors/IdentityError"
 import type { PostgresDatabase } from "../infrastructure/postgres/database"
 import {
   type BillingInterval,
@@ -18,6 +18,7 @@ import type {
   PricingMode,
   ResolvedPurchase,
 } from "./types"
+import { isPerUser, MAX_SEATS, minSeats, seatsTotal } from "./seats"
 
 // Only the known keys, with the right types -- anything else stored there is ignored.
 export function parseEntitlements(value: unknown): PackageEntitlements {
@@ -41,10 +42,13 @@ export function parseEntitlements(value: unknown): PackageEntitlements {
     "invoicing",
     "whatsappCampaigns",
     "businessEdition",
+    "businessPro",
+    "businessAi",
+    "perUser",
   ] as const) {
     if (raw[key] === true) entitlements[key] = true
   }
-  for (const key of ["maxAdPlatforms", "maxStores"] as const) {
+  for (const key of ["maxAdPlatforms", "maxStores", "minUsers"] as const) {
     const limit = Number(raw[key])
     if (raw[key] !== undefined && raw[key] !== null && Number.isInteger(limit) && limit >= 0) {
       entitlements[key] = limit
@@ -245,6 +249,8 @@ export class PricingService {
     extraBranches?: number
     // true = buy the package's multi-year offer instead of one ordinary period.
     offer?: boolean
+    // A package sold per user: how many users to pay for.
+    seats?: number | null
   }): Promise<ResolvedPurchase> {
     const pricing = (await this.getCatalog({ includeInactive: false, audience: "all" })).find(
       (entry) => entry.application === input.application
@@ -261,6 +267,31 @@ export class PricingService {
     const amount = input.interval === "yearly" ? pkg.yearlyPriceHalalas : pkg.monthlyPriceHalalas
     if (amount === null) {
       throw purchaseUnavailable(`This package has no ${input.interval} price.`)
+    }
+    if (isPerUser(pkg)) {
+      // The price is for one user: the team's size sets the amount, and its discount.
+      const seats = Math.floor(input.seats ?? minSeats(pkg))
+      if (!Number.isFinite(seats) || seats < minSeats(pkg) || seats > MAX_SEATS) {
+        throw new IdentityError(
+          "SEATS_OUT_OF_RANGE",
+          409,
+          "business",
+          `This package is sold for ${minSeats(pkg)} users or more.`,
+          { minUsers: minSeats(pkg), maxUsers: MAX_SEATS }
+        )
+      }
+      if (input.offer) throw purchaseUnavailable("This package has no offer available right now.")
+      return {
+        application: input.application,
+        package: pkg,
+        interval: input.interval,
+        extraBranches: 0,
+        extraBranchesHalalas: 0,
+        amountHalalas: seatsTotal(amount, seats),
+        seats,
+        offerYears: null,
+        renewalHalalas: null,
+      }
     }
     const extraBranches = Math.max(0, Math.floor(input.extraBranches ?? 0))
     const branchPrice = extraBranchPrice(pkg, input.interval)
@@ -282,6 +313,7 @@ export class PricingService {
         extraBranches,
         extraBranchesHalalas: branchesPerYear * offer.years,
         amountHalalas: offer.priceHalalas + branchesPerYear * offer.years,
+        seats: null,
         offerYears: offer.years,
         renewalHalalas: amount + branchesPerYear,
       }
@@ -294,6 +326,7 @@ export class PricingService {
       extraBranches,
       extraBranchesHalalas,
       amountHalalas: amount + extraBranchesHalalas,
+      seats: null,
       offerYears: null,
       renewalHalalas: null,
     }

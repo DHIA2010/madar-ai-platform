@@ -32,6 +32,15 @@ export interface PackageEntitlements {
   // Madar Business's own plan: shown to and bought by Madar Business only, never Madar One
   // (see PricingService.getCatalog).
   businessEdition?: boolean
+  // Madar Business beyond the CRM: ad performance, WhatsApp campaigns, the inbox, automation,
+  // goals and outside CRMs.
+  businessPro?: boolean
+  // Madar Business's AI replies in the inbox.
+  businessAi?: boolean
+  // Sold per user: the package's prices are for one user (pricing/seats.ts).
+  perUser?: boolean
+  // The fewest users a per-user package is sold for.
+  minUsers?: number
   // How many ad platforms (Meta, Google Ads, TikTok, Snapchat) can be connected.
   maxAdPlatforms?: number
   // How many stores (Salla, Zid, Shopify) can be connected.
@@ -112,6 +121,8 @@ export interface ResolvedPurchase {
   extraBranches: number
   extraBranchesHalalas: number
   amountHalalas: number
+  // A package sold per user: how many users are being paid for (null for every other package).
+  seats: number | null
   // Set when the package's offer is being bought: the years paid for now, and what one year
   // costs when the subscription renews after them.
   offerYears: number | null

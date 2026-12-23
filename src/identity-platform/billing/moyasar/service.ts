@@ -9,10 +9,17 @@ import { notify } from "../../notifications/service"
 import type { CouponService } from "../../coupons/service"
 import type { PlatformOffersService } from "../../pricing/offers"
 import type { PricingService } from "../../pricing/service"
+import { minSeats, seatPrice, seatsTotal } from "../../pricing/seats"
 import { extraBranchPrice } from "../../pricing/service"
 import { activationSettingsPatch } from "../../subscriptions/activation"
 import { BranchAllowanceService } from "../../subscriptions/branches"
-import { activatePaid, addExtraBranches, trialEndFromSettings } from "../../subscriptions/lifecycle"
+import {
+  activatePaid,
+  addExtraBranches,
+  addSeats,
+  trialEndFromSettings,
+} from "../../subscriptions/lifecycle"
+import { SeatAllowanceService } from "../../subscriptions/seats"
 import {
   ADDON_CODES,
   ADDON_ERRORS,
@@ -31,6 +38,7 @@ import type {
   CreateBranchCheckoutInput,
   CreateCheckoutIntentInput,
   CreateCheckoutIntentResult,
+  CreateSeatCheckoutInput,
   MoyasarPaymentRecord,
   MoyasarWebhookPayload,
 } from "./types"
@@ -65,6 +73,11 @@ export class MoyasarBillingService {
     // A "contact us" application, an inactive package, or a period with no price is refused here.
     const purchase = await this.pricing.resolvePurchase(input)
     await this.pricing.assertPurchaseAllowed(actor.organizationId, purchase)
+    // A per-user package is bought for the whole team at least.
+    await new SeatAllowanceService(this.db, this.pricing).assertCoversTeam(
+      actor.organizationId,
+      purchase
+    )
     // An offer is already a reduced price: no coupon on top of it.
     if (purchase.offerYears && input.couponCode) {
       throw ERRORS.conflict(
@@ -94,6 +107,7 @@ export class MoyasarBillingService {
       packageId: purchase.package.id,
       billingInterval: purchase.interval,
       extraBranches: purchase.extraBranches,
+      seats: purchase.seats,
       offerYears: purchase.offerYears,
       coupon: quote
         ? {
@@ -147,6 +161,38 @@ export class MoyasarBillingService {
       extraBranches: input.count,
       coupon: null,
       amount: allowance.proratedHalalasPerBranch * input.count,
+      currency: MOYASAR_CURRENCY,
+    })
+    return {
+      checkoutId: payment.id,
+      amount: payment.amount,
+      currency: payment.currency,
+      publishableKey: credentials.publishableKey,
+    }
+  }
+
+  // Users added to the running per-user subscription, charged for what is left of its current
+  // period. The price comes from the package, never from the client.
+  async createSeatCheckout(
+    actor: AuthenticatedActor,
+    input: CreateSeatCheckoutInput
+  ): Promise<CreateCheckoutIntentResult> {
+    const quote = await new SeatAllowanceService(this.db, this.pricing).quoteMore(
+      actor.organizationId,
+      input.count
+    )
+    const credentials = await this.requireCredentials()
+    const payment = await this.repository.createCheckout({
+      organizationId: actor.organizationId,
+      requestedByUserId: actor.userId,
+      application: quote.subscription.application,
+      planTier: null,
+      packageId: quote.pkg.id,
+      billingInterval: quote.interval,
+      purpose: "seats",
+      seats: input.count,
+      coupon: null,
+      amount: quote.amountHalalas,
       currency: MOYASAR_CURRENCY,
     })
     return {
@@ -359,6 +405,45 @@ export class MoyasarBillingService {
             moyasarPaymentId: moyasarPayment.id,
           },
         })
+      } else if (isGenuinelyPaid && payment.purpose === "seats") {
+        // More users on the running subscription; its next renewal charges for the larger team.
+        const subscriptions = new PostgresOrganizationSubscriptionRepository(this.db)
+        const existing = await subscriptions.findByOrganizationAndApplication(
+          payment.organizationId,
+          payment.application
+        )
+        const added = payment.seats ?? 0
+        if (existing && added > 0) {
+          const pkg = existing.packageId
+            ? await this.pricing.getPackage(existing.packageId).catch(() => null)
+            : null
+          const had = existing.seats ?? (pkg ? minSeats(pkg) : 0)
+          const unit = pkg ? seatPrice(pkg, payment.billingInterval) : null
+          await subscriptions.save(
+            addSeats(
+              { ...existing, seats: had },
+              {
+                count: added,
+                priceHalalas:
+                  unit === null ? (existing.priceHalalas ?? 0) : seatsTotal(unit, had + added),
+                now: new Date().toISOString(),
+              }
+            )
+          )
+        }
+        await writeAuditLog(this.db, {
+          action: "billing.seats_added",
+          actorUserId: payment.requestedByUserId,
+          organizationId: payment.organizationId,
+          workspaceId: null,
+          entityType: "billing_moyasar_payment",
+          entityId: payment.id,
+          metadata: {
+            application: payment.application,
+            count: added,
+            moyasarPaymentId: moyasarPayment.id,
+          },
+        })
       } else if (isGenuinelyPaid && payment.purpose === "branches") {
         // More branches on the running subscription; its next renewal charges for them too.
         const subscriptions = new PostgresOrganizationSubscriptionRepository(this.db)
@@ -435,6 +520,9 @@ export class MoyasarBillingService {
                     payment.extraBranches * (extraBranchPrice(pkg, "yearly") ?? 0)
                   : payment.amount,
               extraBranches: payment.extraBranches,
+              // What is kept as a per-user subscription's price is what its team costs for one
+              // period before any coupon: that is what renewing it costs.
+              seats: payment.seats,
               trialEndsAt,
               source: "payment",
               now: new Date().toISOString(),

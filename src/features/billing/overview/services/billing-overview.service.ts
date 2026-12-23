@@ -33,7 +33,10 @@ export interface BillingSubscription {
   application: string
   status: BillingSubscriptionStatus
   source: string
+  packageId?: string | null
   packageName: string | null
+  // A package sold per user: the users paid for.
+  seats?: number | null
   billingInterval: BillingInterval | null
   price: number | null
   currency: string
@@ -64,8 +67,24 @@ export interface BillingOverview {
   payments: BillingPayment[]
 }
 
+// The users a per-user subscription covers (Madar Business): the part of the seat allowance
+// this page shows (the whole of it is in moyasar/services/seat-allowance.service.ts).
+export interface BillingSeats {
+  enforced: boolean
+  used: number
+  invitations: number
+  seats: number | null
+  canBuySeats: boolean
+  proratedHalalasPerSeat: number | null
+}
+
+const SEATS_ENDPOINT = ["", "v1", "seats", "allowance"].join(String.fromCharCode(47))
+
 export const billingOverviewService = {
   get(): Promise<BillingOverview> {
     return client.get<BillingOverview>(OVERVIEW_ENDPOINT)
+  },
+  seats(): Promise<BillingSeats> {
+    return client.get<BillingSeats>(SEATS_ENDPOINT)
   },
 }

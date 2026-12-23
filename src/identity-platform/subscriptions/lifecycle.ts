@@ -87,6 +87,9 @@ export function activatePaid(
     priceHalalas: number | null
     // Omitted = keep the branches the subscription already has (a renewal).
     extraBranches?: number
+    // A package sold per user: the users paid for. Omitted = keep what the subscription has (a
+    // renewal by hand); null = the package is not sold per user.
+    seats?: number | null
     source: SubscriptionSource
     now: string
     // The app's trial end from the account's settings, for an app opened by the bundle's trial:
@@ -123,6 +126,7 @@ export function activatePaid(
     billingInterval: input.interval,
     priceHalalas: input.priceHalalas,
     extraBranches: input.extraBranches ?? existing?.extraBranches ?? 0,
+    seats: input.seats === undefined ? (existing?.seats ?? null) : input.seats,
     currency: "SAR",
     source: input.source,
     startedAt: stillRunning ? existing.startedAt : input.now,
@@ -187,6 +191,20 @@ export function cancelSubscription(
     status: "cancelled",
     cancelledAt: input.now,
     cancelledByUserId: input.cancelledByUserId,
+    updatedAt: input.now,
+  }
+}
+
+// Users added to a running per-user subscription mid-period: its dates stay, and its price per
+// period becomes what the larger team costs (so the next renewal charges for them too).
+export function addSeats(
+  existing: OrganizationSubscriptionState,
+  input: { count: number; priceHalalas: number; now: string }
+): OrganizationSubscriptionState {
+  return {
+    ...existing,
+    seats: (existing.seats ?? 0) + input.count,
+    priceHalalas: input.priceHalalas,
     updatedAt: input.now,
   }
 }

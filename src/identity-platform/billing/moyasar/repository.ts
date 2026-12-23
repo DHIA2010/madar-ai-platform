@@ -21,6 +21,7 @@ function mapPayment(row: Record<string, unknown>): MoyasarPaymentRecord {
     purpose: (row.purpose as MoyasarPaymentRecord["purpose"]) ?? "subscription",
     addonCode: (row.addon_code as string | null) ?? null,
     extraBranches: Number(row.extra_branches ?? 0),
+    seats: row.seats === null || row.seats === undefined ? null : Number(row.seats),
     offerYears: row.offer_years ? Number(row.offer_years) : null,
     offerId: (row.offer_id as string | null) ?? null,
     couponId: (row.coupon_id as string | null) ?? null,
@@ -53,6 +54,7 @@ export class MoyasarBillingRepository {
     billingInterval: MoyasarPaymentRecord["billingInterval"]
     purpose?: MoyasarPaymentRecord["purpose"]
     extraBranches?: number
+    seats?: number | null
     offerYears?: number | null
     offerId?: string | null
     addonCode?: string | null
@@ -65,8 +67,9 @@ export class MoyasarBillingRepository {
       `INSERT INTO billing_moyasar_payments (
          id, organization_id, requested_by_user_id, application, plan_tier, amount, currency,
          package_id, billing_interval, coupon_id, original_amount, discount_halalas, purpose,
-         extra_branches, addon_code, offer_years, offer_id
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+         extra_branches, addon_code, offer_years, offer_id, seats
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+                 $18)
        RETURNING *`,
       [
         id,
@@ -86,6 +89,7 @@ export class MoyasarBillingRepository {
         input.addonCode ?? null,
         input.offerYears ?? null,
         input.offerId ?? null,
+        input.seats ?? null,
       ]
     )
     return mapPayment(result.rows[0])

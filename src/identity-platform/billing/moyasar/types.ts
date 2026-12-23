@@ -6,7 +6,8 @@ export type MoyasarPaymentStatus = "initiated" | "paid" | "failed"
 // "subscription" buys a package (with any extra branches); "branches" adds branches to a running
 // subscription for what's left of its period; "addon" buys a period of a paid add-on
 // (subscriptions/addons.ts), independent of any package.
-export type MoyasarPaymentPurpose = "subscription" | "branches" | "addon"
+// "seats" adds users to a running per-user subscription (subscriptions/seats.ts).
+export type MoyasarPaymentPurpose = "subscription" | "branches" | "addon" | "seats"
 
 export interface MoyasarPaymentRecord {
   id: string
@@ -22,6 +23,9 @@ export interface MoyasarPaymentRecord {
   addonCode: string | null
   // Branches bought: on top of the package's included one ("subscription"), or added ("branches").
   extraBranches: number
+  // Users paid for: the whole team ("subscription" on a per-user package), or the ones added
+  // ("seats"). null for anything else.
+  seats: number | null
   // The years paid for when the package's multi-year offer was bought (null = one period).
   offerYears: number | null
   // The offer (pricing/offers.ts) this payment bought, whose included apps and add-ons are
@@ -47,6 +51,13 @@ export interface CreateCheckoutIntentInput {
   extraBranches?: number
   couponCode?: string | null
   offer?: boolean
+  // A package sold per user: how many users to pay for.
+  seats?: number | null
+}
+
+// Adds users to the organization's running per-user subscription.
+export interface CreateSeatCheckoutInput {
+  count: number
 }
 
 // Buys a period of a paid add-on (subscriptions/addons.ts).

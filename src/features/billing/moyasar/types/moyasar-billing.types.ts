@@ -39,6 +39,11 @@ export interface MoyasarPurchase {
   // Set instead of buying a package: adds this many branches to the running subscription, for
   // what's left of its period.
   addBranches?: number
+  // A package sold per user: how many users to pay for.
+  seats?: number
+  // Set instead of buying a package: adds this many users to the running per-user subscription,
+  // for what's left of its period.
+  addSeats?: number
   // Set instead of buying a package: a period of this paid add-on, priced server-side.
   addon?: string
   // Set instead of buying a package: one of Madar Admin's offers (العروض), priced server-side.

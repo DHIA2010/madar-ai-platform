@@ -24,6 +24,28 @@ type EntitlementSwitch =
   | "customReports"
   | "invoicing"
   | "whatsappCampaigns"
+  | "businessPro"
+  | "businessAi"
+  | "perUser"
+
+// What only a Madar Business package has (shown when the package is one of its own).
+const BUSINESS_SWITCHES: Array<{ key: EntitlementSwitch; label: string; hint: string }> = [
+  {
+    key: "perUser",
+    label: "السعر لكل مستخدم",
+    hint: "السعر الشهري والسنوي أعلاه لمستخدم واحد، ويدفع العميل بعدد مستخدميه.",
+  },
+  {
+    key: "businessPro",
+    label: "ما بعد إدارة العملاء",
+    hint: "أداء الحملات، حملات واتساب، المحادثات، الأتمتة وربط أنظمة CRM الخارجية.",
+  },
+  {
+    key: "businessAi",
+    label: "رد الذكاء الاصطناعي",
+    hint: "الرد الآلي على العملاء في المحادثات.",
+  },
+]
 
 // The switches a package can turn on (see the backend's subscriptions/entitlements.ts).
 const ENTITLEMENT_SWITCHES: Array<{ key: EntitlementSwitch; label: string; hint: string }> = [
@@ -110,6 +132,8 @@ export function PackageEditorDialog({
       ? ""
       : String(initial.entitlements.maxAdPlatforms)
   )
+  const business = initial?.entitlements?.businessEdition === true
+  const [minUsers, setMinUsers] = useState(String(initial?.entitlements?.minUsers ?? 1))
   const [maxStores, setMaxStores] = useState(
     initial?.entitlements?.maxStores === undefined ? "" : String(initial.entitlements.maxStores)
   )
@@ -187,8 +211,21 @@ export function PackageEditorDialog({
               true,
             ])
           ),
-          // Madar Business's plan stays Madar Business's plan.
-          ...(initial?.entitlements?.businessEdition ? { businessEdition: true } : {}),
+          // Madar Business's plan stays Madar Business's plan, with what only it has.
+          ...(business
+            ? {
+                businessEdition: true,
+                ...Object.fromEntries(
+                  BUSINESS_SWITCHES.filter(({ key }) => entitlements[key]).map(({ key }) => [
+                    key,
+                    true,
+                  ])
+                ),
+                ...(entitlements.perUser
+                  ? { minUsers: Math.min(1000, Math.max(1, Math.floor(Number(minUsers) || 1))) }
+                  : {}),
+              }
+            : {}),
           ...(maxAdPlatforms.trim() === "" ? {} : { maxAdPlatforms: Number(maxAdPlatforms) }),
           ...(maxStores.trim() === "" ? {} : { maxStores: Number(maxStores) }),
         },
@@ -368,6 +405,35 @@ export function PackageEditorDialog({
                   />
                 </div>
               ))}
+              {business
+                ? BUSINESS_SWITCHES.map(({ key, label, hint }) => (
+                    <div
+                      key={key}
+                      className="flex items-center justify-between gap-3 rounded-[10px] bg-emerald-50 px-3.5 py-2.5"
+                    >
+                      <div>
+                        <p className="text-sm font-medium text-foreground">{label}</p>
+                        <p className="text-xs text-muted-foreground">{hint}</p>
+                      </div>
+                      <AppSwitch
+                        checked={entitlements[key] === true}
+                        onCheckedChange={(on) => toggleEntitlement(key, on)}
+                      />
+                    </div>
+                  ))
+                : null}
+              {business && entitlements.perUser ? (
+                <div>
+                  <label className={FIELD_LABEL}>أقل عدد مستخدمين للباقة</label>
+                  <AppInput
+                    type="number"
+                    min={1}
+                    value={minUsers}
+                    onChange={(event) => setMinUsers(event.target.value)}
+                    className="h-11 rounded-[10px]"
+                  />
+                </div>
+              ) : null}
               <div className="grid grid-cols-2 gap-3 pt-1">
                 <div>
                   <label className={FIELD_LABEL}>حد المنصات الإعلانية</label>

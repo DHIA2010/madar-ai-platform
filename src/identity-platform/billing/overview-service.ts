@@ -14,7 +14,10 @@ export interface BillingSubscriptionView {
   application: string
   status: SubscriptionStatus
   source: SubscriptionSource
+  packageId: string | null
   packageName: string | null
+  // A package sold per user: the users paid for (null for any other).
+  seats: number | null
   billingInterval: BillingInterval | null
   price: number | null
   currency: string
@@ -162,6 +165,8 @@ export class BillingOverviewService {
       (subscription): BillingSubscriptionView => ({
         id: subscription.id,
         application: subscription.application,
+        packageId: subscription.packageId,
+        seats: subscription.seats ?? null,
         status: effectiveSubscriptionStatus(subscription, now),
         source: subscription.source,
         packageName: subscription.packageName,

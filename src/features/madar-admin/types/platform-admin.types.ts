@@ -135,6 +135,11 @@ export interface PackageEntitlements {
   whatsappCampaigns?: boolean
   // Madar Business's own plan.
   businessEdition?: boolean
+  // Madar Business: what is beyond its CRM, its AI replies, and a price per user.
+  businessPro?: boolean
+  businessAi?: boolean
+  perUser?: boolean
+  minUsers?: number
   maxAdPlatforms?: number
   maxStores?: number
 }

@@ -16,8 +16,8 @@ async function isCustomReportsEnabledBySubscription(
     [organizationId]
   )
   const settings = result.rows[0]?.settings ?? {}
-  // Madar Business comes with them, as part of its one plan.
-  if (settings.edition === "business") return true
+  // Madar Business has them in its packages from الاحترافية up (read below as an entitlement).
+  if (settings.edition === "business") return false
   if (settings.customReportsEnabled !== true) {
     return false
   }

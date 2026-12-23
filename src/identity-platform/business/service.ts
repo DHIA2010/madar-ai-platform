@@ -18,6 +18,7 @@ import type {
 } from "../campaigns/performance-service"
 import type { ChannelsAggregationService } from "../channels/channels-service"
 import type { PostgresDatabase } from "../infrastructure/postgres/database"
+import { loadOrganizationEntitlements, planFeatureNotIncluded } from "../subscriptions/entitlements"
 import { riyadhToday, toDateString } from "../invoicing/shared"
 import { normalizeUtmValue } from "../tracking/utm"
 import { type BusinessMetaLeadsService, META_LEADS_ORIGIN } from "./meta-leads"
@@ -1314,6 +1315,22 @@ export class BusinessService {
   readonly reports: BusinessReportsService
 
   // Whether the organization signed up to Madar Business (or Madar's staff moved it there).
+  // Whether the company's package includes a part of Madar Business (the CRM is in every
+  // package; what is beyond it, and the AI replies, are not).
+  async planAllows(organizationId: string, feature: "businessPro" | "businessAi") {
+    return (await loadOrganizationEntitlements(this.db, organizationId))[feature]
+  }
+
+  async requirePlan(organizationId: string, feature: "businessPro" | "businessAi") {
+    if (await this.planAllows(organizationId, feature)) return
+    throw planFeatureNotIncluded(
+      feature,
+      feature === "businessAi"
+        ? "AI replies are part of the Enterprise package."
+        : "This is part of the Professional package."
+    )
+  }
+
   // Asked on every request, so the answer is kept for half a minute.
   private readonly editions = new Map<string, { at: number; business: boolean }>()
   async isBusinessEdition(organizationId: string) {
