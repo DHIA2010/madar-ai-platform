@@ -1,8 +1,9 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import Link from "next/link"
-import { ArrowDown, ArrowUp, Plus, Trash2, Zap } from "lucide-react"
+import { useRouter, useSearchParams } from "next/navigation"
+import { ArrowDown, ArrowRight, ArrowUp, Loader2, Plus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 
 import { cn } from "@/lib/utils"
@@ -10,6 +11,7 @@ import { ROUTES } from "@/constants/routes"
 
 import { AppButton, AppInput, AppSwitch, AppTextarea } from "@/components/app"
 
+import { useLoad } from "../hooks/use-load"
 import { businessService } from "../services/business.service"
 import type {
   AutomationCategory,
@@ -32,16 +34,18 @@ import {
   STEP,
   stepLine,
   stepsFor,
+  TEMPLATES,
   TRIGGER,
   TRIGGER_TYPES,
   triggerLine,
   UNIT_LABEL,
 } from "./automation-kit"
-import { BizDialog, BizSelect, Field } from "./biz-dialog"
+import { BizSelect, Field } from "./biz-dialog"
 import { OwnerPicker } from "./owner-picker"
 
-// The builder: what starts the rule on top, its steps under it in order. Each box opens in
-// place to be filled; a plus between two boxes adds a step there.
+// The builder, on a page of its own: what starts the rule on top, its steps under it in order.
+// Each box opens in place to be filled; a plus between two boxes adds a step there. Beside the
+// flow: the rule's name and kind, when it stops by itself, and what it still lacks.
 
 const NONE = "__none__"
 
@@ -359,8 +363,7 @@ function AddHere({ onClick }: { onClick: () => void }) {
   )
 }
 
-export function AutomationEditor({
-  open,
+function AutomationEditor({
   initial,
   editingId,
   wasEnabled,
@@ -368,7 +371,6 @@ export function AutomationEditor({
   onClose,
   onSaved,
 }: {
-  open: boolean
   initial: AutomationInput
   // Null for a new rule.
   editingId: string | null
@@ -440,39 +442,61 @@ export function AutomationEditor({
   const trigger = draft.trigger
   const onLead = ["lead_created", "lead_stage", "lead_idle"].includes(trigger.type)
 
-  return (
-    <BizDialog
-      open={open}
-      onClose={onClose}
-      size="xl"
-      icon={<Zap />}
-      title={editingId ? "تعديل الأتمتة" : "أتمتة جديدة"}
-      description="حدّد ما الذي يبدأها، ثم رتّب الخطوات التي تُنفَّذ بعده."
-      footer={
+  const actions = (
+    <>
+      <AppButton variant="outline" onClick={onClose} disabled={saving}>
+        إلغاء
+      </AppButton>
+      {wasEnabled ? (
+        <AppButton onClick={() => void save(false)} disabled={saving}>
+          حفظ
+        </AppButton>
+      ) : (
         <>
-          <AppButton variant="outline" onClick={onClose} disabled={saving}>
-            إلغاء
+          <AppButton variant="outline" onClick={() => void save(false)} disabled={saving}>
+            حفظ كمسودة
           </AppButton>
-          {wasEnabled ? (
-            <AppButton onClick={() => void save(false)} disabled={saving}>
-              حفظ
-            </AppButton>
-          ) : (
-            <>
-              <AppButton variant="outline" onClick={() => void save(false)} disabled={saving}>
-                حفظ كمسودة
-              </AppButton>
-              <AppButton onClick={() => void save(true)} disabled={saving}>
-                حفظ وتفعيل
-              </AppButton>
-            </>
-          )}
+          <AppButton onClick={() => void save(true)} disabled={saving}>
+            حفظ وتفعيل
+          </AppButton>
         </>
-      }
-    >
-      <div className="-mx-5 -my-5 grid max-h-[70vh] overflow-y-auto md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+      )}
+    </>
+  )
+
+  return (
+    <>
+      {/* The page's own bar: where it is, what it is called, and the way out or on. It stays in
+          sight however long the flow grows. */}
+      <div className="sticky top-0 z-20 -mx-4 flex flex-wrap items-center justify-between gap-3 border-b border-border/70 bg-background/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+        <div className="flex min-w-0 items-center gap-3">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="رجوع إلى الأتمتة"
+            className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border/70 bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <ArrowRight className="size-5" />
+          </button>
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-muted-foreground">الأتمتة</p>
+            <h1 className="truncate text-[20px] font-extrabold leading-7 text-foreground">
+              {draft.name.trim() || (editingId ? "تعديل الأتمتة" : "أتمتة جديدة")}
+            </h1>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">{actions}</div>
+      </div>
+
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
         {/* What the rule is */}
-        <div className="space-y-4 border-border/70 p-5 md:sticky md:top-0 md:self-start md:border-e">
+        <div className="space-y-4 rounded-2xl border border-border/70 bg-card p-5 shadow-xs lg:sticky lg:top-24 lg:order-2">
+          <div>
+            <h2 className="text-[15px] font-bold text-foreground">عن هذه الأتمتة</h2>
+            <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+              اسمها ونوعها، ومتى تتوقف من نفسها.
+            </p>
+          </div>
           <Field label="اسم الأتمتة">
             <AppInput
               value={draft.name}
@@ -535,8 +559,14 @@ export function AutomationEditor({
         </div>
 
         {/* The flow */}
-        <div className="bg-muted/30 p-5">
-          <div className="mx-auto w-full max-w-md">
+        <div className="rounded-2xl border border-border/70 bg-[radial-gradient(circle,theme(colors.border)_1px,transparent_1px)] p-5 [background-size:16px_16px] sm:p-8 lg:order-1">
+          <div className="mx-auto w-full max-w-xl">
+            <div className="mb-5 text-center">
+              <h2 className="text-[16px] font-extrabold text-foreground">مسار الأتمتة</h2>
+              <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                حدّد ما الذي يبدأها، ثم رتّب الخطوات التي تُنفَّذ بعده. اضغط على أي مربع لتعبئته.
+              </p>
+            </div>
             {/* What starts it */}
             <div
               className={cn(
@@ -741,6 +771,91 @@ export function AutomationEditor({
           </div>
         </div>
       </div>
-    </BizDialog>
+    </>
+  )
+}
+
+const BLANK: AutomationInput = {
+  name: "",
+  category: "other",
+  trigger: { type: "lead_created" },
+  steps: [],
+  stopWhenMoved: true,
+  stopOnReply: false,
+}
+
+const inputOf = (rule: AutomationDetail): AutomationInput => ({
+  name: rule.name,
+  category: rule.category,
+  trigger: rule.trigger,
+  steps: rule.steps,
+  stopWhenMoved: rule.stopWhenMoved,
+  stopOnReply: rule.stopOnReply,
+})
+
+// The builder's page: a new rule (blank, from a ready-made one named in the address, or as a
+// copy of another), or the rule with this id.
+export function BusinessAutomationEditorPage({ id }: { id?: string }) {
+  const router = useRouter()
+  const query = useSearchParams()
+  const template = query.get("template")
+  const copyOf = query.get("copy")
+  const options = useLoad(() => businessService.automationOptions(), [])
+  const source = id ?? copyOf
+  const existing = useLoad(
+    () => (source ? businessService.automation(source) : Promise.resolve(null)),
+    [source]
+  )
+  // Where the builder starts from, settled once what it needs has arrived (a ready-made rule
+  // reads the company's own stages).
+  const [start, setStart] = useState<AutomationInput | null>(null)
+  const ready = options.data !== null && (!source || existing.data !== null)
+  useEffect(() => {
+    if (start || !ready) return
+    const timer = setTimeout(() => {
+      if (existing.data) {
+        setStart(
+          id
+            ? inputOf(existing.data)
+            : { ...inputOf(existing.data), name: `${existing.data.name} (نسخة)` }
+        )
+        return
+      }
+      const made = TEMPLATES.find((entry) => entry.key === template)
+      setStart(made ? made.build(options.data) : BLANK)
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [start, ready, existing.data, options.data, id, template])
+
+  const back = (selected?: string) =>
+    router.push(selected ? `${ROUTES.businessAutomation}?a=${selected}` : ROUTES.businessAutomation)
+
+  if ((source && existing.error) || options.error) {
+    return (
+      <p className="py-20 text-center text-sm text-muted-foreground">
+        تعذّر فتح الأتمتة.{" "}
+        <button className="font-bold text-primary" onClick={() => back()}>
+          رجوع إلى الأتمتة
+        </button>
+      </p>
+    )
+  }
+  if (!start) {
+    return (
+      <p className="flex items-center justify-center gap-2 py-24 text-sm text-muted-foreground">
+        <Loader2 className="size-4 animate-spin" />
+        جارٍ التحميل…
+      </p>
+    )
+  }
+  return (
+    <AutomationEditor
+      initial={start}
+      editingId={id ?? null}
+      wasEnabled={Boolean(id && existing.data?.enabled)}
+      options={options.data}
+      onClose={() => back(id)}
+      onSaved={(saved) => back(saved.id)}
+    />
   )
 }

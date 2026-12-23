@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import Link from "next/link"
+import { useRouter, useSearchParams } from "next/navigation"
 import {
   Copy,
   Layers,
@@ -30,11 +31,9 @@ import type {
   Automation,
   AutomationCategory,
   AutomationDetail,
-  AutomationInput,
   AutomationLogEntry,
   AutomationRun,
 } from "../types/business.types"
-import { AutomationEditor } from "./automation-editor"
 import {
   Badge,
   CATEGORY,
@@ -63,24 +62,6 @@ import { confirmAction } from "./confirm"
 
 const ALL = "all"
 type StatusFilter = "all" | "on" | "off"
-
-const BLANK: AutomationInput = {
-  name: "",
-  category: "other",
-  trigger: { type: "lead_created" },
-  steps: [],
-  stopWhenMoved: true,
-  stopOnReply: false,
-}
-
-const inputOf = (rule: Automation): AutomationInput => ({
-  name: rule.name,
-  category: rule.category,
-  trigger: rule.trigger,
-  steps: rule.steps,
-  stopWhenMoved: rule.stopWhenMoved,
-  stopOnReply: rule.stopOnReply,
-})
 
 const moment = (value: string) =>
   new Intl.DateTimeFormat("ar-SA-u-ca-gregory-nu-latn", {
@@ -348,17 +329,24 @@ export function BusinessAutomationPage() {
   const [selected, setSelected] = useState<string | null>(null)
   const [version, setVersion] = useState(0)
   const [showAllTemplates, setShowAllTemplates] = useState(false)
-  const [editor, setEditor] = useState<{
-    key: number
-    id: string | null
-    enabled: boolean
-    initial: AutomationInput
-  } | null>(null)
+  const router = useRouter()
+  // The builder is a page of its own: a new rule (blank, from a ready-made one, or as a copy),
+  // or one being changed. Coming back from it, the rule that was saved is the one shown.
+  const builder = {
+    blank: () => router.push(ROUTES.businessAutomationNew),
+    template: (key: string) => router.push(`${ROUTES.businessAutomationNew}?template=${key}`),
+    copy: (id: string) => router.push(`${ROUTES.businessAutomationNew}?copy=${id}`),
+    edit: (id: string) => router.push(ROUTES.businessAutomationEdit(id)),
+  }
+  const cameFrom = useSearchParams().get("a")
 
   const items = list.data?.items ?? []
   const summary = list.data?.summary
   // The first rule is shown beside the list until another is chosen.
-  const first = items[0]?.id ?? null
+  const first =
+    (cameFrom && items.some((item) => item.id === cameFrom) ? cameFrom : null) ??
+    items[0]?.id ??
+    null
   useEffect(() => {
     if (selected && items.some((item) => item.id === selected)) return
     const timer = setTimeout(() => setSelected(first), 0)
@@ -371,15 +359,13 @@ export function BusinessAutomationPage() {
     await list.reload()
     setVersion((now) => now + 1)
   }
-  const open = (id: string | null, enabled: boolean, initial: AutomationInput) =>
-    setEditor({ key: Date.now(), id, enabled, initial })
 
   async function toggle(rule: Automation, on: boolean) {
     if (on) {
       const gaps = gapsOf(rule)
       if (gaps.length > 0) {
         toast.error(gaps[0])
-        open(rule.id, false, inputOf(rule))
+        builder.edit(rule.id)
         return
       }
     }
@@ -434,7 +420,7 @@ export function BusinessAutomationPage() {
         description="اكتب القاعدة مرة واحدة: حين يحدث كذا، افعل كذا. ومدار ينفّذها عن فريقك مع كل عميل."
       >
         {canManage ? (
-          <AppButton icon={<Plus />} onClick={() => open(null, false, BLANK)}>
+          <AppButton icon={<Plus />} onClick={builder.blank}>
             أتمتة جديدة
           </AppButton>
         ) : null}
@@ -534,7 +520,7 @@ export function BusinessAutomationPage() {
                     variant="outline"
                     className="mt-3 w-full"
                     disabled={!canManage}
-                    onClick={() => open(null, false, template.build(options.data))}
+                    onClick={() => builder.template(template.key)}
                   >
                     استخدام القالب
                   </AppButton>
@@ -680,10 +666,8 @@ export function BusinessAutomationPage() {
                 options={options.data}
                 version={version}
                 onToggle={(rule, on) => void toggle(rule, on)}
-                onEdit={(rule) => open(rule.id, rule.enabled, inputOf(rule))}
-                onCopy={(rule) =>
-                  open(null, false, { ...inputOf(rule), name: `${rule.name} (نسخة)` })
-                }
+                onEdit={(rule) => builder.edit(rule.id)}
+                onCopy={(rule) => builder.copy(rule.id)}
                 onDelete={(rule) => void remove(rule)}
               />
             ) : (
@@ -701,24 +685,6 @@ export function BusinessAutomationPage() {
           </div>
         </>
       )}
-
-      {editor ? (
-        <AutomationEditor
-          key={editor.key}
-          open
-          initial={editor.initial}
-          editingId={editor.id}
-          wasEnabled={editor.enabled}
-          options={options.data}
-          onClose={() => setEditor(null)}
-          onSaved={(saved) => {
-            setEditor(null)
-            setSelected(saved.id)
-            void refresh()
-            void options.reload()
-          }}
-        />
-      ) : null}
     </>
   )
 }

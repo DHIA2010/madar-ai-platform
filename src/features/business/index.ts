@@ -1,5 +1,6 @@
 export { BusinessAgendaPage } from "./components/agenda-page"
 export { BusinessAnalyticsPage } from "./components/analytics-page"
+export { BusinessAutomationEditorPage } from "./components/automation-editor"
 export { BusinessAutomationPage } from "./components/automation-page"
 export { BrandLogo, BrandSwitch, BusinessAuthPanel, NotInBusiness } from "./components/brand"
 export { BusinessArea } from "./components/business-area"
