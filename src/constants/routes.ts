@@ -21,6 +21,7 @@ export const ROUTES = {
   businessWhatsApp: "/business/whatsapp",
   businessInbox: "/business/inbox",
   businessAutomation: "/business/automation",
+  businessInsights: "/business/insights",
   businessAutomationNew: "/business/automation/new",
   businessAutomationEdit: (id: string) => `/business/automation/${id}`,
   businessTeam: "/business/team",

@@ -243,7 +243,7 @@ export const platformAdminService = {
   },
 
   // Brings the leads the CRM already holds into the Madar Business account Madar sells from.
-  importOwnLeads(): Promise<{ found: number; added: number; ready: boolean }> {
+  importOwnLeads(): Promise<{ found: number; added: number; comments?: number; ready: boolean }> {
     return client.post(`${ENDPOINT}/settings/own-leads/import`, {})
   },
 

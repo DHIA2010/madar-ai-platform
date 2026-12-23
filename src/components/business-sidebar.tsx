@@ -17,6 +17,7 @@ import {
   Globe,
   Handshake,
   Kanban,
+  Sparkles,
   UserRoundCheck,
   Landmark,
   LayoutDashboard,
@@ -118,6 +119,7 @@ export function BusinessSidebar({ onHoverChange, ...props }: BusinessSidebarProp
       label: "المبيعات",
       items: [
         { title: "العملاء المحتملون", url: ROUTES.businessLeads, icon: <Users /> },
+        { title: "تحليل العملاء المحتملين", url: ROUTES.businessInsights, icon: <Sparkles /> },
         { title: "مسار المبيعات (SQL)", url: ROUTES.businessPipeline, icon: <Kanban /> },
         { title: "الصفقات", url: ROUTES.businessDeals, icon: <Handshake /> },
         { title: "العملاء", url: ROUTES.businessCustomers, icon: <Building2 /> },

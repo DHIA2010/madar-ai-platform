@@ -36,6 +36,11 @@ import {
   LeadInsightsService,
   registerLeadInsights,
 } from "../../crm/lead-insights"
+import {
+  BusinessLeadInsightsService,
+  ClaudeBizLeadAnalyst,
+  registerBusinessLeadInsights,
+} from "../../business/lead-insights"
 import { CrmOutreach } from "../../crm/outreach"
 import {
   CrmPlacesDirectory,
@@ -1483,8 +1488,11 @@ export function createIdentityApiServer(
   const importOwnLeads = async () => {
     const database = container.infrastructure.database
     const account = (await container.platformSettings.get()).ownLeadsAccountEmail
-    if (!database || !account || !ownLeadsTarget) return { found: 0, added: 0, ready: false }
+    if (!database || !account || !ownLeadsTarget) {
+      return { found: 0, added: 0, comments: 0, ready: false }
+    }
     const rows = await database.query<{
+      id: string
       company_name: string | null
       contact_name: string | null
       phone: string | null
@@ -1494,10 +1502,89 @@ export function createIdentityApiServer(
       attribution: unknown
       created_at: string | Date
     }>(
-      `SELECT company_name, contact_name, phone, email, source, tags, attribution, created_at
+      `SELECT id, company_name, contact_name, phone, email, source, tags, attribution, created_at
        FROM crm_leads WHERE source IN ('website', 'signup')
        ORDER BY created_at LIMIT 5000`
     )
+    // What the team wrote about each of them there: comments, calls, messages and meetings,
+    // and the follow-up tasks (done or still waiting), each with who wrote it.
+    type Brought = Parameters<NonNullable<typeof ownLeadsTarget>["addBroughtHistory"]>[2][number]
+    const history = new Map<string, Brought[]>()
+    const keep = (leadId: string, entry: Brought) =>
+      history.set(leadId, [...(history.get(leadId) ?? []), entry])
+    // One line of text as a title, and the whole of it under the title when it is longer.
+    const titled = (text: string, prefix = "") => {
+      const whole = text.trim()
+      const first = whole.split("\n")[0].trim()
+      const short = first.length <= 200 && first === whole
+      return {
+        subject: `${prefix}${short ? whole : `${first.slice(0, 120)}${first.length > 120 ? "…" : ""}`}`,
+        body: short ? null : whole,
+      }
+    }
+    const written = await database.query<{
+      id: string
+      lead_id: string
+      kind: string
+      body: string | null
+      created_at: string | Date
+      by: string | null
+    }>(
+      `SELECT a.id, a.lead_id, a.kind, a.body, a.created_at, u.full_name AS by
+       FROM crm_activities a
+       JOIN crm_leads l ON l.id = a.lead_id
+       LEFT JOIN users u ON u.id = a.actor_user_id
+       WHERE l.source IN ('website', 'signup')
+         AND a.kind IN ('note', 'call', 'whatsapp', 'email', 'meeting')
+       ORDER BY a.created_at LIMIT 50000`
+    )
+    const WORD: Record<string, string> = {
+      call: "مكالمة",
+      whatsapp: "رسالة واتساب",
+      email: "بريد إلكتروني",
+      meeting: "اجتماع",
+    }
+    for (const row of written.rows) {
+      const text = row.body?.trim() ?? ""
+      const kind =
+        row.kind === "call" ? "call" : row.kind === "meeting" ? "meeting" : ("note" as const)
+      // A message sent is kept as a comment that says how it was sent.
+      const prefix = row.kind === "whatsapp" || row.kind === "email" ? `${WORD[row.kind]}: ` : ""
+      keep(row.lead_id, {
+        key: `madar-admin:${row.id}`,
+        kind,
+        ...(text ? titled(text, prefix) : { subject: WORD[row.kind] ?? "تعليق", body: null }),
+        by: row.by,
+        at: new Date(row.created_at),
+      })
+    }
+    const tasks = await database.query<{
+      id: string
+      lead_id: string
+      title: string
+      due_at: string | Date
+      done_at: string | Date | null
+      by: string | null
+    }>(
+      `SELECT t.id, t.lead_id, t.title, t.due_at, t.done_at,
+              coalesce(a.full_name, c.full_name) AS by
+       FROM crm_tasks t
+       JOIN crm_leads l ON l.id = t.lead_id
+       LEFT JOIN users a ON a.id = t.assignee_user_id
+       LEFT JOIN users c ON c.id = t.created_by_user_id
+       WHERE l.source IN ('website', 'signup')
+       ORDER BY t.created_at LIMIT 50000`
+    )
+    for (const row of tasks.rows) {
+      keep(row.lead_id, {
+        key: `madar-admin-task:${row.id}`,
+        kind: "task",
+        ...titled(row.title),
+        by: row.by,
+        at: new Date(row.due_at),
+        doneAt: row.done_at ? new Date(row.done_at) : null,
+      })
+    }
     const parsed = <T>(value: unknown, fallback: T): T => {
       if (value === null || value === undefined) return fallback
       if (typeof value !== "string") return value as T
@@ -1508,6 +1595,7 @@ export function createIdentityApiServer(
       }
     }
     let added = 0
+    let comments = 0
     for (const row of rows.rows) {
       const tags = parsed<string[]>(row.tags, [])
       const business = tags.includes(BUSINESS_TYPE_LABEL.b2b)
@@ -1523,8 +1611,12 @@ export function createIdentityApiServer(
         leadAt: new Date(row.created_at),
       })
       if (saved?.created) added += 1
+      const lines = history.get(row.id)
+      if (saved && lines) {
+        comments += await ownLeadsTarget.addBroughtHistory(saved.organizationId, saved.id, lines)
+      }
     }
-    return { found: rows.rows.length, added, ready: true }
+    return { found: rows.rows.length, added, comments, ready: true }
   }
   const billingOverviewService = container.infrastructure.database
     ? new BillingOverviewService(container.infrastructure.database)
@@ -1778,6 +1870,20 @@ export function createIdentityApiServer(
     : null
   if (businessService) businessService.subscriptions = businessSubscriptionsService
   ownLeadsTarget = businessService
+  // تحليل العملاء المحتملين: the company's leads by priority, read by the model where the server
+  // has its key.
+  if (businessService && container.infrastructure.database) {
+    businessService.insights = new BusinessLeadInsightsService(
+      container.infrastructure.database,
+      container.config.anthropicApiKey
+        ? new ClaudeBizLeadAnalyst(
+            container.config.anthropicApiKey,
+            process.env.BUSINESS_ANALYST_MODEL ?? container.config.invoiceReaderModel
+          )
+        : null
+    )
+    registerBusinessLeadInsights(businessService.insights)
+  }
   // The conversations inbox: the company's own WhatsApp number, answered by people or by AI.
   if (businessService && container.infrastructure.database && whatsAppMerchantConnections) {
     const business = businessService

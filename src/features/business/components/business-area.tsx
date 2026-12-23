@@ -29,6 +29,7 @@ const PRO_PAGES = [
   ROUTES.businessInbox,
   ROUTES.businessAutomation,
   ROUTES.businessWhatsApp,
+  ROUTES.businessInsights,
 ]
 
 // Wraps every Madar Business page. Only a Madar Business organization sees it; one that has not

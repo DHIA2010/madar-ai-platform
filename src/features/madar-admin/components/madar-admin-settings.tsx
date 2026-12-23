@@ -63,7 +63,7 @@ function OwnLeadsImport() {
             const done = await platformAdminService.importOwnLeads()
             setResult(
               done.ready
-                ? `أُضيف ${done.added} عميلًا محتملًا من أصل ${done.found} في CRM إدارة مدار. الباقي موجود في الحساب من قبل.`
+                ? `أُضيف ${done.added} عميلًا محتملًا من أصل ${done.found} في CRM إدارة مدار، والباقي موجود في الحساب من قبل. ونُقل ${done.comments ?? 0} من التعليقات والمكالمات والمهام السابقة إلى صفحات أصحابها.`
                 : "احفظ بريد مالك حساب مدار للأعمال أولًا، ثم أعد المحاولة."
             )
           } catch {

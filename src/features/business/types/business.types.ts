@@ -929,3 +929,76 @@ export interface AutomationOptions {
   offers: Array<{ id: string; title: string; body: string; status: string; hasButton: boolean }>
   owners: string[]
 }
+
+// ---- تحليل العملاء المحتملين (the backend's business/lead-insights.ts) ----
+
+export type LeadInsightCategory =
+  | "hot_ready"
+  | "wants_demo"
+  | "needs_quote"
+  | "negotiating"
+  | "thinking"
+  | "price_objection"
+  | "no_answer"
+  | "call_later"
+  | "wrong_number"
+  | "not_interested"
+  | "not_qualified"
+  | "has_other"
+  | "untouched"
+  | "won"
+  | "other"
+// 1: act now. 2: follow up soon. 3: later. 4: low. 0: became a customer.
+export type LeadInsightPriority = 0 | 1 | 2 | 3 | 4
+
+export interface LeadInsightView {
+  leadId: string
+  name: string
+  company: string | null
+  phone: string | null
+  status: string
+  stageLabel: string
+  owner: string | null
+  platform: string
+  campaign: string | null
+  leadAt: string
+  lastTouchAt: string | null
+  touches: number
+  next: FollowUp | null
+  openAmount: number
+  priority: LeadInsightPriority
+  category: LeadInsightCategory
+  summary: string
+  nextStep: string | null
+  // Read by the AI (false: sorted by rule).
+  byAi: boolean
+  // Something changed on the lead since the AI read it.
+  stale: boolean
+  // Why the priority differs from what the AI said (a late follow-up, a meeting, silence).
+  adjusted: string | null
+}
+
+export interface LeadInsights {
+  total: number
+  waiting: number
+  aiAvailable: boolean
+  // The company's package includes the AI's reading.
+  aiInPlan: boolean
+  run: {
+    status: "idle" | "running" | "failed"
+    startedAt: string | null
+    finishedAt: string | null
+    done: number
+    total: number
+    error: string | null
+  }
+  headline: string | null
+  priorities: Array<{
+    priority: LeadInsightPriority
+    count: number
+    openAmount: number
+    description: string
+    categories: Array<{ category: LeadInsightCategory; count: number }>
+  }>
+  leads: LeadInsightView[]
+}

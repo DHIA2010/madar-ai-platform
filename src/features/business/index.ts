@@ -16,6 +16,7 @@ export {
   BusinessPipelinePage,
 } from "./components/deals-page"
 export { BusinessInboxPage } from "./components/inbox-page"
+export { BusinessInsightsPage } from "./components/insights-page"
 export { BusinessLeadPage } from "./components/lead-page"
 export { BusinessLeadsPage } from "./components/leads-page"
 export { BusinessOverviewPage } from "./components/overview-page"

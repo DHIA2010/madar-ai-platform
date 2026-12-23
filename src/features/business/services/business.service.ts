@@ -41,6 +41,7 @@ import type {
   InboxSocial,
   InboxThread,
   InvoiceStatus,
+  LeadInsights,
   LeadPlatform,
   LeadStage,
   LeadStatus,
@@ -384,6 +385,11 @@ export const businessService = {
     client.delete<{ removed: boolean }>(path("search", "keywords", id)),
 
   // Automations: when this happens, do these steps.
+  // تحليل العملاء المحتملين: the leads by priority, and the run that has the AI read them.
+  leadInsights: () => client.get<LeadInsights>(path("insights")),
+  runLeadInsights: () =>
+    client.post<Record<string, never>, { started: boolean }>(path("insights", "run"), {}),
+
   automations: () => client.get<AutomationList>(path("automations")),
   automationOptions: () => client.get<AutomationOptions>(path("automations", "options")),
   automation: (id: string) => client.get<AutomationDetail>(path("automations", id)),

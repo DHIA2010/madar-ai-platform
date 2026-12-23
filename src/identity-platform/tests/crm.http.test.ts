@@ -965,6 +965,58 @@ describe("CRM", () => {
     expect(brought).toEqual(expect.arrayContaining(["مطعم قديم", "شركة قديمة"]))
     // Pressed again, nothing is added twice.
     expect((await post<Imported>(staff.token, "/settings/own-leads/import")).body.added).toBe(0)
+
+    // What the team wrote about a lead in Madar Admin comes with it: comments, calls, messages
+    // and follow-up tasks land on the lead's own page, each once.
+    const held = await call<{ items: Array<{ id: string; companyName: string | null }> }>(
+      "GET",
+      staff.token,
+      "/crm/leads"
+    )
+    const old = held.body.items.find((lead) => lead.companyName === "شركة قديمة")!
+    const log = (kind: string, body: string) =>
+      post(staff.token, `/crm/leads/${old.id}/activities`, { kind, body })
+    expect((await log("note", "طلب عرضًا للباقة السنوية")).status).toBeLessThan(300)
+    await log("call", "مكالمة أولى: مهتم ويريد عرض سعر")
+    await log("whatsapp", "أرسلنا له ملف التعريف")
+    expect(
+      (
+        await post(staff.token, `/crm/leads/${old.id}/tasks`, {
+          title: "متابعة العرض",
+          dueAt: new Date(Date.now() + 2 * 86_400_000).toISOString(),
+        })
+      ).status
+    ).toBeLessThan(300)
+    type Carried = Imported & { comments: number }
+    const carried = await post<Carried>(staff.token, "/settings/own-leads/import")
+    expect(carried.body).toMatchObject({ added: 0, comments: 4 })
+    const listed = (await (
+      await fetch(`${baseUrl}/v1/business/leads?pageSize=100`, { headers: headers(sales.token) })
+    ).json()) as { items: Array<{ id: string; company: string | null; status: string }> }
+    const mine = listed.items.find((lead) => lead.company === "شركة قديمة")!
+    // A call was made: the lead is no longer new.
+    expect(mine.status).toBe("contacted")
+    const page = (await (
+      await fetch(`${baseUrl}/v1/business/leads/${mine.id}`, { headers: headers(sales.token) })
+    ).json()) as {
+      history: Array<{ kind: string; title: string | null }>
+      upcoming: Array<{ kind: string; title: string | null }>
+    }
+    const told = page.history.map((event) => `${event.kind}:${event.title}`)
+    expect(told).toEqual(
+      expect.arrayContaining([
+        "note:طلب عرضًا للباقة السنوية",
+        "call:مكالمة أولى: مهتم ويريد عرض سعر",
+        "note:رسالة واتساب: أرسلنا له ملف التعريف",
+      ])
+    )
+    expect(page.upcoming.map((entry) => `${entry.kind}:${entry.title}`)).toContain(
+      "task:متابعة العرض"
+    )
+    // Pressed again: nothing is written twice; a new comment alone comes over.
+    expect((await post<Carried>(staff.token, "/settings/own-leads/import")).body.comments).toBe(0)
+    await log("note", "اتفقنا على اجتماع الأحد")
+    expect((await post<Carried>(staff.token, "/settings/own-leads/import")).body.comments).toBe(1)
     // Only Madar Admin staff may ask for it.
     expect(
       (

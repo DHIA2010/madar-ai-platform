@@ -131,7 +131,7 @@ export async function handlePublicBusinessRoute(input: {
 }
 
 // The parts of Madar Business that are beyond its CRM.
-const PRO_PATHS = ["/campaigns", "/timeline", "/search", "/inbox", "/automations"]
+const PRO_PATHS = ["/campaigns", "/timeline", "/search", "/inbox", "/automations", "/insights"]
 
 // Every /v1/business/* route. The subscription is checked before this (app-access.ts: it comes
 // with the Ad Campaigns app); here it is the person's own permission -- campaigns:view to read,
@@ -433,6 +433,22 @@ export async function handleBusinessRoute(input: {
         return send(200, await inbox.setAi(org, id, on))
       }
     }
+  }
+
+  // تحليل العملاء المحتملين: every potential customer by priority, and the run that has the
+  // model read what changed (the model's part is in the top package).
+  if (path === "/insights" && method === "GET") {
+    if (!service.insights) return send(503, unavailable)
+    return send(200, {
+      ...(await service.insights.report(org)),
+      aiInPlan: await service.planAllows(org, "businessAi"),
+    })
+  }
+  if (path === "/insights/run" && method === "POST") {
+    if (!service.insights) return send(503, unavailable)
+    requireManage()
+    await service.requirePlan(org, "businessAi")
+    return send(200, await service.insights.start(org))
   }
 
   // The ready reports: the list of them, and one for a period.

@@ -18,6 +18,7 @@ import type {
 } from "../campaigns/performance-service"
 import type { ChannelsAggregationService } from "../channels/channels-service"
 import type { PostgresDatabase } from "../infrastructure/postgres/database"
+import type { BusinessLeadInsightsService } from "./lead-insights"
 import { loadOrganizationEntitlements, planFeatureNotIncluded } from "../subscriptions/entitlements"
 import { riyadhToday, toDateString } from "../invoicing/shared"
 import { normalizeUtmValue } from "../tracking/utm"
@@ -489,6 +490,9 @@ function narrowDeals(
 const ownerFilter = (owner: string) => (owner === "__nobody__" ? "" : owner.toLowerCase())
 
 export class BusinessService {
+  // The reading of the potential customers by priority (business/lead-insights.ts); set by the
+  // server, which holds the key of the model.
+  insights: BusinessLeadInsightsService | null = null
   // The subscriptions book: the sample data fills and clears it with the rest.
   subscriptions: BusinessSubscriptionsService | null = null
   // The company's CRM (Madar's own or one outside it), see crm/service.ts.
@@ -2900,7 +2904,7 @@ export class BusinessService {
     }
     if (!organizationId) return null
     const from = lead.attribution
-    return this.saveCaptured(organizationId, {
+    const saved = await this.saveCaptured(organizationId, {
       externalId: null,
       fullName: lead.fullName?.slice(0, 160) || null,
       company: lead.company?.slice(0, 160) || null,
@@ -2922,6 +2926,78 @@ export class BusinessService {
       // Madar's own site saw the visit: nothing known means a direct visit.
       hasTracking: from !== null,
     })
+    return { ...saved, organizationId }
+  }
+
+  // What was written about a lead where it was kept before (Madar Admin's CRM): its comments,
+  // calls, messages, meetings and tasks, put on the lead's page here so the follow-up goes on
+  // from where it stopped. Each line carries the key it had there, so bringing them again adds
+  // only what is new. Answers how many were added.
+  async addBroughtHistory(
+    organizationId: string,
+    leadId: string,
+    entries: Array<{
+      key: string
+      kind: "note" | "call" | "meeting" | "task"
+      subject: string
+      body: string | null
+      by: string | null
+      at: Date
+      doneAt?: Date | null
+    }>
+  ) {
+    if (entries.length === 0) return 0
+    const lead = await this.db.query<{ customer_id: string | null }>(
+      `select customer_id from biz_leads where organization_id = $1 and id = $2`,
+      [organizationId, leadId]
+    )
+    if (!lead.rows[0]) return 0
+    const there = await this.db.query<{ external_id: string | null }>(
+      `select external_id from biz_activities where organization_id = $1 and lead_id = $2`,
+      [organizationId, leadId]
+    )
+    const known = new Set(there.rows.map((row) => row.external_id))
+    const fresh = entries.filter((entry) => !known.has(entry.key))
+    for (const entry of fresh) {
+      await this.db.query(
+        `insert into biz_activities (id, organization_id, origin, external_id, customer_id,
+           lead_id, kind, subject, body, owner_name, happened_at, done_at)
+         values ($1, $2, 'manual', $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        [
+          randomUUID(),
+          organizationId,
+          entry.key,
+          lead.rows[0].customer_id,
+          leadId,
+          entry.kind,
+          entry.subject.slice(0, 300),
+          entry.body?.slice(0, 4000) || null,
+          entry.by?.slice(0, 120) || null,
+          entry.at,
+          entry.doneAt ?? null,
+        ]
+      )
+    }
+    // Someone already spoke to them: the first contact is the earliest call or meeting held.
+    const now = this.now().getTime()
+    const touches = fresh
+      .filter(
+        (entry) => entry.kind === "call" || (entry.kind === "meeting" && entry.at.getTime() <= now)
+      )
+      .map((entry) => entry.at.getTime())
+    if (touches.length > 0) {
+      await this.db.query(
+        `update biz_leads set first_contact_at = $3
+         where organization_id = $1 and id = $2 and first_contact_at is null`,
+        [organizationId, leadId, new Date(Math.min(...touches))]
+      )
+      await this.db.query(
+        `update biz_leads set status = 'contacted', status_label = null, updated_at = now()
+         where organization_id = $1 and id = $2 and status = 'new'`,
+        [organizationId, leadId]
+      )
+    }
+    return fresh.length
   }
 
   // ---- Sample data (to see the pages working before the real data is in) ----
