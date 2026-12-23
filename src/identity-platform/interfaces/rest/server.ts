@@ -80,6 +80,7 @@ import { BusinessSearchService } from "../../business/search"
 import { BusinessService } from "../../business/service"
 import { BusinessCrmService } from "../../business/crm/service"
 import { HubSpotCrmConnector } from "../../business/crm/hubspot"
+import { BusinessAutomationService, registerBusinessAutomations } from "../../business/automation"
 import { BusinessInboxService, ClaudeReplyWriter } from "../../business/inbox"
 import { BusinessSocialService, SOCIAL_STATE_PREFIX } from "../../business/social"
 import { ZohoCrmConnector } from "../../business/crm/zoho"
@@ -1823,6 +1824,33 @@ export function createIdentityApiServer(
         : null,
     })
   }
+  // The company's automations: what they send goes out through the company's own WhatsApp
+  // number (its approved offers) and Madar's mail.
+  if (businessService && container.infrastructure.database) {
+    const business = businessService
+    const mail = container.emailGateway
+    business.automations = new BusinessAutomationService(container.infrastructure.database, {
+      leadStages: business.leadStages,
+      pipeline: business.pipeline,
+      onMadarCrm: (organizationId) => business.usesMadarCrm(organizationId),
+      moveLead: (organizationId, leadId, patch) =>
+        business.patchLead(organizationId, leadId, patch),
+      moveDeal: (organizationId, dealId, patch) =>
+        business.patchDeal(organizationId, dealId, patch),
+      canSendWhatsApp: async (organizationId) =>
+        whatsAppMerchantConnections
+          ? (await whatsAppMerchantConnections.sendingContext(organizationId)) !== null
+          : false,
+      sendOffer: (organizationId, offerId, to, token) => {
+        if (!whatsAppCampaigns) throw new Error("WhatsApp is not set up on this server.")
+        return whatsAppCampaigns.sendOffer(organizationId, offerId, to, token)
+      },
+      sendEmail: mail.sendBusinessMessageEmail
+        ? (input) => mail.sendBusinessMessageEmail!(input)
+        : null,
+    })
+    registerBusinessAutomations(business.automations)
+  }
   // The company's CRM: Madar's own by default, or Zoho read with the company's sign-in.
   let zohoAccountsUrl = "https://accounts.zoho.com"
   if (businessService && container.infrastructure.database) {
@@ -2931,9 +2959,15 @@ export function createIdentityApiServer(
       // Public: a campaign message's button -- counted, then on to the business's own link.
       const whatsAppCampaignLinkMatch = url.pathname.match(/^\/v1\/public\/w\/([A-Za-z0-9]{6,16})$/)
       if (whatsAppCampaignLinkMatch && method === "GET") {
-        const target = whatsAppCampaigns
-          ? await whatsAppCampaigns.click(whatsAppCampaignLinkMatch[1])
-          : null
+        // A campaign's link, or one an automation sent.
+        const target =
+          (whatsAppCampaigns
+            ? await whatsAppCampaigns.click(whatsAppCampaignLinkMatch[1])
+            : null) ??
+          (await businessService?.automations
+            ?.click(whatsAppCampaignLinkMatch[1])
+            .catch(() => null)) ??
+          null
         response.writeHead(target ? 302 : 404, {
           location: target ?? "https://www.madar.my",
           "cache-control": "no-store",

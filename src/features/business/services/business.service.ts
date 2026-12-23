@@ -1,6 +1,10 @@
 import type {
   ActivityKind,
   AgendaItem,
+  AutomationDetail,
+  AutomationInput,
+  AutomationList,
+  AutomationOptions,
   BusinessBreakdown,
   BusinessCampaigns,
   BusinessCustomerDetail,
@@ -364,6 +368,20 @@ export const businessService = {
     }),
   searchRemoveKeyword: (id: string) =>
     client.delete<{ removed: boolean }>(path("search", "keywords", id)),
+
+  // Automations: when this happens, do these steps.
+  automations: () => client.get<AutomationList>(path("automations")),
+  automationOptions: () => client.get<AutomationOptions>(path("automations", "options")),
+  automation: (id: string) => client.get<AutomationDetail>(path("automations", id)),
+  createAutomation: (input: AutomationInput) =>
+    client.post<AutomationInput, AutomationDetail>(path("automations"), input),
+  updateAutomation: (id: string, input: AutomationInput) =>
+    client.put<AutomationInput, AutomationDetail>(path("automations", id), input),
+  setAutomationEnabled: (id: string, enabled: boolean) =>
+    client.put<{ enabled: boolean }, AutomationDetail>(path("automations", id, "enabled"), {
+      enabled,
+    }),
+  deleteAutomation: (id: string) => client.delete<{ deleted: boolean }>(path("automations", id)),
 
   loadSample: () => client.post<Empty, { leads: number; deals: number }>(path("sample"), {}),
   clearSample: () => client.delete<{ cleared: boolean }>(path("sample")),

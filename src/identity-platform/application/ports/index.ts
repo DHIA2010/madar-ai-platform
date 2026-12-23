@@ -43,7 +43,20 @@ export interface RateLimiter {
   }>
 }
 
+// A plain message a Madar Business company sends to one of its own customers (its automations).
+export interface BusinessMessageEmail {
+  to: string
+  subject: string
+  text: string
+  // The company's name, shown as the sender's name.
+  fromName: string
+  // Where an answer goes: the company's own address.
+  replyTo: string | null
+}
+
 export interface EmailGateway {
+  // Optional: a gateway that cannot send it leaves the automations' email step switched off.
+  sendBusinessMessageEmail?(input: BusinessMessageEmail): Promise<void>
   // `product` is set for a Madar Business sign-up: the email then wears that brand.
   sendVerificationEmail(input: {
     email: string

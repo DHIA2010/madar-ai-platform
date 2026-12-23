@@ -3,6 +3,7 @@ import type { CrmAccountRow, CrmActivityRow, CrmContactRow, CrmQuoteRow } from "
 import type { BusinessCrmService } from "./crm/service"
 import { BusinessCustomersService } from "./customers"
 import { BusinessLeadStagesService, BusinessPipelineService } from "./pipeline"
+import type { BusinessAutomationService } from "./automation"
 import type { BusinessInboxService } from "./inbox"
 import type { BusinessSocialService } from "./social"
 import { BusinessReportsService } from "./reports"
@@ -455,6 +456,9 @@ export class BusinessService {
   inbox: BusinessInboxService | null = null
   // The company's Facebook Page and Instagram account, for the inbox (business/social.ts).
   social: BusinessSocialService | null = null
+  // The company's automations (business/automation.ts); set by the server with what they send
+  // through.
+  automations: BusinessAutomationService | null = null
 
   // Saves what that reader found: one lead per Meta lead, with its campaign, ad set and ad.
   importMetaLeads(organizationId: string, rows: BusinessLeadRow[]) {
@@ -1348,6 +1352,10 @@ export class BusinessService {
   }
 
   // Whether the company keeps its customers in Madar's own CRM.
+  usesMadarCrm(organizationId: string) {
+    return this.onMadarCrm(organizationId)
+  }
+
   private async onMadarCrm(organizationId: string) {
     const crm = await this.db.query<{ provider: string }>(
       `select provider from biz_crm where organization_id = $1`,

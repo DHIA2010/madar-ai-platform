@@ -1,5 +1,6 @@
 import type {
   AccountActivatedEmail,
+  BusinessMessageEmail,
   EmailGateway,
   RenewalReminderEmail,
   SalesLeadEmail,
@@ -277,6 +278,32 @@ export class ResendEmailGateway implements EmailGateway {
   <p style="color:#6b7280;font-size:13px">${input.leadKind === "signup" ? "من تطبيق مدار" : "من موقع madar.my"} — ${escapeHtml(input.submittedAt)}</p>
 </div>`,
     })
+  }
+
+  // A company's own message to its own customer: the company's name as the sender's name, its
+  // address for the answer, and a plain page with nothing of Madar's on it.
+  async sendBusinessMessageEmail(input: BusinessMessageEmail) {
+    const address = this.config.resendFromEmail ?? this.config.emailFrom
+    const name = input.fromName.replace(/[<>"\r\n]/g, " ").trim()
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${this.config.resendApiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: name ? `${name} <${address}>` : address,
+        to: [input.to],
+        reply_to: input.replyTo ?? this.config.resendReplyTo,
+        subject: input.subject,
+        text: input.text,
+        html: `<div dir="rtl" style="text-align:right;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:26px;color:#111827">${escapeHtml(input.text).replace(/\n/g, "<br>")}</div>`,
+      }),
+    })
+    if (!response.ok) {
+      const body = await response.text().catch(() => "")
+      throw new Error(`Resend email send failed (${response.status}): ${body}`)
+    }
   }
 
   async sendAccountActivatedEmail(input: AccountActivatedEmail) {

@@ -12,6 +12,7 @@ import { registeredAdsReportService } from "./whatsapp/ads-report"
 import { registeredAdChangeTracker } from "./campaigns/ad-changes"
 import { registeredBookingMessenger } from "./booking/automation"
 import { registeredLoyaltyCampaigns } from "./loyalty/campaigns"
+import { registeredBusinessAutomations } from "./business/automation"
 import { registeredWhatsAppCampaigns } from "./whatsapp/campaigns"
 import { registeredDailyReportService } from "./whatsapp/daily-report"
 import { registeredLeadAlertsService } from "./whatsapp/lead-alerts"
@@ -187,6 +188,23 @@ if (whatsAppCampaigns && whatsAppCampaignMinutes > 0) {
       .catch((error: unknown) => console.error("whatsapp.campaign_pass_failed", error))
   setTimeout(runWhatsAppCampaigns, 120_000).unref()
   setInterval(runWhatsAppCampaigns, whatsAppCampaignMinutes * 60_000).unref()
+}
+
+// Madar Business automations: records that met a rule enter it, and waiting ones do their next
+// steps, every minute. Safe from several tasks at once -- a record enters under a unique key and
+// its next step is claimed before it is done.
+const automationMinutes = Number(process.env.BUSINESS_AUTOMATION_INTERVAL_MINUTES ?? "1")
+const businessAutomations = registeredBusinessAutomations()
+if (businessAutomations && automationMinutes > 0) {
+  const runBusinessAutomations = () =>
+    businessAutomations
+      .runDue()
+      .then((result) => {
+        if (result.entered + result.steps > 0) console.log("business.automation_pass", result)
+      })
+      .catch((error: unknown) => console.error("business.automation_pass_failed", error))
+  setTimeout(runBusinessAutomations, 130_000).unref()
+  setInterval(runBusinessAutomations, automationMinutes * 60_000).unref()
 }
 
 // Ad change log: every campaign and ad set the syncs saved is compared with the last pass, and

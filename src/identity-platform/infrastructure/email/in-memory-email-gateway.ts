@@ -1,6 +1,7 @@
 import type {
   EmailGateway,
   AccountActivatedEmail,
+  BusinessMessageEmail,
   RenewalReminderEmail,
   SalesLeadEmail,
   StoreWelcomeEmail,
@@ -58,6 +59,17 @@ export class InMemoryEmailGateway implements EmailGateway {
       email: input.email ?? "",
       source: input.source ?? "",
       submittedAt: input.submittedAt,
+    })
+  }
+
+  async sendBusinessMessageEmail(input: BusinessMessageEmail) {
+    this.sent.push({
+      kind: "business_message",
+      email: input.to,
+      subject: input.subject,
+      text: input.text,
+      fromName: input.fromName,
+      replyTo: input.replyTo ?? "",
     })
   }
 

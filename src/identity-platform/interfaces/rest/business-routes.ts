@@ -1,5 +1,6 @@
 import type { AuthenticatedActor } from "../../application/dto/identity-dtos"
 import { ERRORS } from "../../application/errors/IdentityError"
+import { automationEnabledSchema, automationInputSchema } from "../../business/automation"
 import { BUSINESS_CAPTURE_JS } from "../../business/capture-script"
 import {
   businessActivityDoneSchema,
@@ -274,6 +275,36 @@ export async function handleBusinessRoute(input: {
         200,
         await service.customers.patch(org, id, businessCustomerPatchSchema.parse(await body()))
       )
+    }
+  }
+  // Automations: when this happens, do these steps (business/automation.ts).
+  if (path === "/automations" || path.startsWith("/automations/")) {
+    const automations = service.automations
+    if (!automations) return send(503, unavailable)
+    if (path === "/automations" && method === "GET") return send(200, await automations.list(org))
+    if (path === "/automations/options" && method === "GET") {
+      return send(200, await automations.options(org))
+    }
+    if (path === "/automations" && method === "POST") {
+      requireManage()
+      return send(201, await automations.create(org, automationInputSchema.parse(await body())))
+    }
+    const one = path.match(new RegExp(`^/automations/${UUID}(/enabled)?$`))
+    if (one) {
+      const [, id, action] = one
+      if (!action && method === "GET") return send(200, await automations.get(org, id))
+      requireManage()
+      if (!action && method === "PUT") {
+        return send(
+          200,
+          await automations.update(org, id, automationInputSchema.parse(await body()))
+        )
+      }
+      if (!action && method === "DELETE") return send(200, await automations.remove(org, id))
+      if (action && method === "PUT") {
+        const { enabled } = automationEnabledSchema.parse(await body())
+        return send(200, await automations.setEnabled(org, id, enabled))
+      }
     }
   }
   // What is due: meetings to come and tasks not done, across every lead and customer.

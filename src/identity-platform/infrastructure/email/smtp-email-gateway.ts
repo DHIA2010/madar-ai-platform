@@ -2,6 +2,7 @@ import nodemailer from "nodemailer"
 
 import type {
   AccountActivatedEmail,
+  BusinessMessageEmail,
   EmailGateway,
   RenewalReminderEmail,
   SalesLeadEmail,
@@ -102,6 +103,18 @@ export class SmtpEmailGateway implements EmailGateway {
       to: input.to,
       subject: salesLeadSubject(input),
       text: salesLeadText(input),
+    })
+  }
+
+  async sendBusinessMessageEmail(input: BusinessMessageEmail) {
+    await this.transport.sendMail({
+      from: input.fromName
+        ? { name: input.fromName, address: this.config.emailFrom }
+        : this.config.emailFrom,
+      to: input.to,
+      replyTo: input.replyTo ?? undefined,
+      subject: input.subject,
+      text: input.text,
     })
   }
 

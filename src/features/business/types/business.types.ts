@@ -787,3 +787,119 @@ export interface BusinessQuote {
   validUntil: string | null
   origin: string
 }
+
+// ---- Automations: when this happens, do these steps ----
+
+export type AutomationCategory =
+  | "welcome"
+  | "followup"
+  | "reminder"
+  | "qualify"
+  | "renewal"
+  | "other"
+
+export type AutomationTrigger =
+  | { type: "lead_created" }
+  | { type: "lead_stage"; stageId: string }
+  | { type: "lead_idle"; days: number }
+  | { type: "deal_created" }
+  | { type: "deal_stage"; stageId: string }
+  | { type: "deal_won" }
+  | { type: "deal_lost" }
+  | { type: "subscription_ending"; days: number }
+export type AutomationTriggerType = AutomationTrigger["type"]
+
+export type AutomationStep =
+  | { id?: string; type: "wait"; amount: number; unit: "minutes" | "hours" | "days" }
+  | { id?: string; type: "whatsapp"; offerId: string | null }
+  | { id?: string; type: "email"; subject: string; body: string; replyTo?: string | null }
+  | { id?: string; type: "task"; subject: string; dueInDays: number; body?: string | null }
+  | { id?: string; type: "note"; text: string }
+  | { id?: string; type: "lead_stage"; stageId: string | null }
+  | { id?: string; type: "deal_stage"; stageId: string | null }
+  | { id?: string; type: "to_sales" }
+  | { id?: string; type: "assign"; owner: string }
+export type AutomationStepType = AutomationStep["type"]
+
+export interface AutomationInput {
+  name: string
+  category: AutomationCategory
+  trigger: AutomationTrigger
+  steps: AutomationStep[]
+  stopWhenMoved: boolean
+  stopOnReply: boolean
+}
+
+export interface AutomationStats {
+  entered: number
+  active: number
+  finished: number
+  stopped: number
+  messages: number
+  tasks: number
+  failed: number
+  converted: number
+}
+
+export interface Automation extends AutomationInput {
+  id: string
+  enabled: boolean
+  activatedAt: string | null
+  createdAt: string
+  updatedAt: string
+  stats: AutomationStats
+}
+
+export interface AutomationList {
+  // Automations run for a company that keeps its customers in Madar's own CRM.
+  madarCrm: boolean
+  summary: {
+    total: number
+    enabled: number
+    // Messages sent by automations in the last 30 days, and in the 30 before.
+    sent: number
+    sentBefore: number
+    entered: number
+    converted: number
+    conversionRate: number | null
+  }
+  items: Automation[]
+}
+
+export interface AutomationRun {
+  id: string
+  name: string | null
+  leadId: string | null
+  status: "active" | "done" | "stopped" | "failed"
+  stopReason: "moved" | "replied" | "gone" | "off" | null
+  stepIndex: number
+  nextAt: string | null
+  startedAt: string
+  finishedAt: string | null
+}
+
+export interface AutomationLogEntry {
+  id: string
+  stepType: AutomationStepType
+  status: "done" | "skipped" | "failed"
+  detail: string | null
+  clicks: number
+  name: string | null
+  leadId: string | null
+  at: string
+}
+
+export interface AutomationDetail extends Automation {
+  runs: AutomationRun[]
+  log: AutomationLogEntry[]
+}
+
+export interface AutomationOptions {
+  madarCrm: boolean
+  whatsappConnected: boolean
+  emailAvailable: boolean
+  leadStages: Array<{ id: string; name: string }>
+  pipelineStages: Array<{ id: string; name: string }>
+  offers: Array<{ id: string; title: string; body: string; status: string; hasButton: boolean }>
+  owners: string[]
+}

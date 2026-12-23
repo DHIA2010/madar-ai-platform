@@ -877,6 +877,40 @@ export class WhatsAppCampaignsService {
     }
   }
 
+  // One approved offer to one person, outside a campaign (Madar Business's automations send
+  // this way). `linkToken` is the key the offer's button carries; whoever sends keeps it to
+  // count the taps.
+  async sendOffer(
+    organizationId: string,
+    offerId: string,
+    to: { phone: string; name: string },
+    linkToken: string
+  ): Promise<{ title: string; body: string }> {
+    const context = await this.context(organizationId)
+    const offer = (
+      await this.db.query<Row>(
+        `SELECT * FROM whatsapp_offers
+          WHERE organization_id = $1 AND id = $2 AND deleted_at IS NULL`,
+        [organizationId, offerId]
+      )
+    ).rows[0]
+    if (!offer) throw refuse("WHATSAPP_OFFER_NOT_FOUND", "The offer was deleted.", 404)
+    if (offer.status !== "APPROVED") {
+      throw refuse("WHATSAPP_OFFER_NOT_APPROVED", "The offer is not approved by Meta.")
+    }
+    await sendTemplateMessage(context.auth, context.phoneNumberId, {
+      to: to.phone,
+      templateName: String(offer.template_name),
+      language: "ar",
+      imageLink: offer.image_url ? String(offer.image_url) : undefined,
+      bodyParameters: String(offer.body).includes(NAME_TOKEN)
+        ? [to.name.trim().split(/\s+/)[0] || "عميلنا"]
+        : [],
+      urlButton: offer.button_url ? { index: 0, suffix: linkToken } : undefined,
+    })
+    return { title: String(offer.title), body: String(offer.body ?? "") }
+  }
+
   // ---- What comes back ----
 
   // A tap on the offer's button: counted, then on to the business's own link.
