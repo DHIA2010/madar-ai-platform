@@ -21,6 +21,7 @@ const TEMPLATE_LABEL: Record<string, string> = {
   madar_account_alert: "تنبيه تسجيل حساب جديد (لفريق مدار)",
   madar_booking_confirmation: "تأكيد الحجز (لعملاء التاجر)",
   madar_booking_reminder: "تذكير بالموعد (لعملاء التاجر)",
+  madar_booking_review: "طلب التقييم بعد الزيارة (لعملاء التاجر)",
   madar_login_code: "رمز الدخول لصفحة الحجز",
   madar_gift_card_notice: "بطاقة هدية (للمُهدى إليه)",
   madar_laundry_ready: "المغسلة: الطلب جاهز للاستلام",

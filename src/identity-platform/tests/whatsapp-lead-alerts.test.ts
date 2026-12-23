@@ -305,6 +305,7 @@ describe("WhatsAppLeadAlertsService", () => {
       "madar_account_alert",
       "madar_booking_confirmation",
       "madar_booking_reminder",
+      "madar_booking_review",
       "madar_login_code",
       "madar_gift_card_notice",
       "madar_laundry_ready",
