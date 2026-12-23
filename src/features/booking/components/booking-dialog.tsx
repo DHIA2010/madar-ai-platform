@@ -4,7 +4,7 @@
 // of the times that are really free, and who it is for. The staff may also book outside the free
 // times ("force") -- a walk-in squeezed in, or an hour outside the provider's usual day.
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslations } from "next-intl"
 import { Loader2 } from "lucide-react"
 import { toast } from "sonner"
@@ -15,6 +15,7 @@ import { AppDialog, AppInput, AppSwitch } from "@/components/app"
 
 import { dayOf, instantAt, today, useBookingError, useBookingFormat } from "../hooks/use-booking"
 import { bookingService } from "../services/booking.service"
+import { latinDigits, normalPhone } from "../services/phone"
 import type {
   Booking,
   BookingCustomerLookup,
@@ -49,6 +50,8 @@ export function BookingDialog({
     serviceId?: string
     customerName?: string
     customerPhone?: string
+    // The time pressed on the calendar ("HH:MM"): the first free time from it is chosen.
+    time?: string
   }
   // The booking being moved; absent when a new one is being taken.
   moving?: Booking | null
@@ -91,6 +94,9 @@ export function BookingDialog({
     [providers, serviceId]
   )
 
+  // The time pressed on the calendar, until the free times arrive and one is chosen for it.
+  const wanted = useRef<string | null>(null)
+
   // Opening the dialog starts it fresh, or from the booking being moved.
   useEffect(() => {
     if (!open) return
@@ -101,6 +107,8 @@ export function BookingDialog({
     setDate(moving ? dayOf(moving.startsAt) : (initial?.date ?? today()))
     setSlot(null)
     setForce(false)
+    wanted.current = moving ? null : (initial?.time ?? null)
+    if (initial?.time) setForcedTime(initial.time)
     setName(moving?.customerName ?? initial?.customerName ?? "")
     setPhone(moving?.customerPhone ?? initial?.customerPhone ?? "")
     setPartySize(String(moving?.partySize ?? 1))
@@ -125,7 +133,8 @@ export function BookingDialog({
 
   // Who the customer is, once a phone is typed: their packages and points.
   useEffect(() => {
-    const typed = phone.trim()
+    // Read the way it will be saved: Arabic digits and +966 are the same number.
+    const typed = normalPhone(phone) ?? latinDigits(phone).trim()
     if (!open || moving || typed.replace(/\D/g, "").length < 9) {
       setKnown(null)
       setPlanId("")
@@ -176,7 +185,14 @@ export function BookingDialog({
         addonIds: moving ? [] : addonIds,
       })
       .then((found) => {
-        if (!cancelled) setSlots(found)
+        if (cancelled) return
+        setSlots(found)
+        const from = wanted.current
+        if (from) {
+          wanted.current = null
+          const near = found.find((entry) => entry.time >= from)
+          if (near) setSlot(near.startsAt)
+        }
       })
       .catch(() => {
         if (!cancelled) setSlots([])
@@ -204,7 +220,7 @@ export function BookingDialog({
           customerPlanId: planOk || null,
           redeemPoints: redeem ? (known?.points ?? 0) : null,
           customerId: known?.customerId ?? null,
-          customerPhone: phone.trim() || null,
+          customerPhone: normalPhone(phone) ?? (latinDigits(phone).trim() || null),
           date,
         })
         .then((found) => {
@@ -265,7 +281,7 @@ export function BookingDialog({
         providerId: chosen,
         startsAt,
         customerName: name.trim(),
-        customerPhone: phone.trim() || null,
+        customerPhone: normalPhone(phone) ?? (latinDigits(phone).trim() || null),
         partySize: people,
         notes: notes.trim() || null,
         force,

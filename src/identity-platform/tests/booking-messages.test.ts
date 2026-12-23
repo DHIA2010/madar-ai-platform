@@ -24,8 +24,10 @@ interface Sent {
   values: string[]
 }
 
-// Meta's Graph API: every template approved, every send accepted.
-function stubMeta() {
+// Meta's Graph API: every template approved, every send accepted -- after the first `refusals`
+// sends, which the gateway turns down.
+function stubMeta(refusals = 0) {
+  let refused = 0
   const sent: Sent[] = []
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = new URL(String(input))
@@ -35,6 +37,7 @@ function stubMeta() {
         data: [
           "madar_booking_confirmation",
           "madar_booking_reminder",
+          "madar_booking_review",
           "madar_gift_card_notice",
         ].map((name) => ({
           name,
@@ -44,6 +47,12 @@ function stubMeta() {
       })
     }
     if (url.pathname.endsWith("/messages")) {
+      if (refused < refusals) {
+        refused += 1
+        return new Response(JSON.stringify({ error: { message: "try later", code: 131000 } }), {
+          status: 500,
+        })
+      }
       const body = JSON.parse(String(init?.body)) as {
         to: string
         template: { name: string; components: Array<{ parameters: Array<{ text: string }> }> }
@@ -252,5 +261,82 @@ describe("booking WhatsApp messages", () => {
     expect(sent).toHaveLength(2)
     expect(far.id).toBeTruthy()
     expect(randomUUID()).toBeTruthy()
+  })
+
+  it("tries a refused reminder again on the next passes, a few times and no more", async () => {
+    const sent = stubMeta(2)
+    const due = await make(20, 48)
+    const tries = async () =>
+      (
+        await database.query<{ reminder_tries: number; reminder_sent_at: Date | null }>(
+          `select reminder_tries, reminder_sent_at from bookings where id = $1`,
+          [due.id]
+        )
+      ).rows[0]
+    // Refused twice: let go of each time, so the next pass picks it up again.
+    expect(await messenger.runDue()).toEqual({ sent: 0, skipped: 1 })
+    expect(await tries()).toMatchObject({ reminder_tries: 1, reminder_sent_at: null })
+    expect(await messenger.runDue()).toEqual({ sent: 0, skipped: 1 })
+    // The third try goes through, and it is not sent again after that.
+    expect(await messenger.runDue()).toEqual({ sent: 1, skipped: 0 })
+    expect(await messenger.runDue()).toEqual({ sent: 0, skipped: 0 })
+    expect(sent.map((entry) => entry.template)).toEqual(["madar_booking_reminder"])
+
+    // One the gateway never takes is given up on after three tries.
+    vi.restoreAllMocks()
+    stubMeta(99)
+    const never = await make(21, 48)
+    for (let pass = 0; pass < 5; pass += 1) await messenger.runDue()
+    const left = await database.query<{ reminder_tries: number; reminder_sent_at: Date | null }>(
+      `select reminder_tries, reminder_sent_at from bookings where id = $1`,
+      [never.id]
+    )
+    expect(Number(left.rows[0].reminder_tries)).toBe(3)
+    expect(left.rows[0].reminder_sent_at).not.toBeNull()
+  })
+
+  it("asks for a review once, a while after a finished visit, where the business wants it", async () => {
+    const sent = stubMeta()
+    const finish = async () => {
+      const booking = await make(1)
+      // The visit's time has come.
+      await database.query(`update bookings set starts_at = $2, ends_at = $3 where id = $1`, [
+        booking.id,
+        new Date(Date.now() - HOUR).toISOString(),
+        new Date(Date.now() - HOUR / 2).toISOString(),
+      ])
+      await bookings.setStatus(ORG, booking.id, "completed", { by: "staff" })
+      return booking
+    }
+    const visit = await finish()
+    const later = new Date(Date.now() + 3 * HOUR)
+    // Not switched on: nothing is asked.
+    expect(await messenger.runDue(later)).toEqual({ sent: 0, skipped: 0 })
+    await bookings.updateSettings(ORG, { reviewsEnabled: true, whatsappReview: true })
+    // Too soon after the visit...
+    expect(await messenger.runDue()).toEqual({ sent: 0, skipped: 0 })
+    // ...then once, with the customer's own link.
+    expect(await messenger.runDue(later)).toEqual({ sent: 1, skipped: 0 })
+    expect(sent.at(-1)).toMatchObject({
+      to: "966501234567",
+      template: "madar_booking_review",
+      values: ["ريم", "صالون نور", "قص شعر", `https://app.madar.test/bk/${visit.publicToken}`],
+    })
+    expect(await messenger.runDue(later)).toEqual({ sent: 0, skipped: 0 })
+
+    // A visit already reviewed is not asked about, and one long past is left alone.
+    const reviewed = await finish()
+    await database.query(
+      `insert into booking_reviews (id, organization_id, booking_id, customer_name, rating)
+       values ($1, $2, $3, 'ريم', 5)`,
+      [randomUUID(), ORG, reviewed.id]
+    )
+    const old = await finish()
+    await database.query(`update bookings set completed_at = $2 where id = $1`, [
+      old.id,
+      new Date(Date.now() - 72 * HOUR).toISOString(),
+    ])
+    expect(await messenger.runDue(later)).toEqual({ sent: 0, skipped: 1 })
+    expect(sent.filter((entry) => entry.template === "madar_booking_review")).toHaveLength(1)
   })
 })

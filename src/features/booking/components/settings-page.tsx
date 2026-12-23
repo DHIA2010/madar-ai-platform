@@ -18,6 +18,7 @@ import { useBookingAccess, useBookingError, useLoad } from "../hooks/use-booking
 import { bookingService } from "../services/booking.service"
 import type { BookingSettings } from "../types/booking.types"
 import { ImageField } from "./image-field"
+import { NumberField } from "./number-field"
 import { ShareBox } from "./share-box"
 import { BookingPage, Choice, LoadFailed, Loading } from "./shell"
 import {
@@ -423,20 +424,13 @@ export function BookingSettingsPage() {
                 <label className={FIELD_LABEL} htmlFor="booking-advance">
                   {t("rules.advance")}
                 </label>
-                <AppInput
+                <NumberField
                   id="booking-advance"
-                  type="number"
-                  inputMode="numeric"
                   min={1}
                   max={365}
                   className={FIELD}
                   value={draft.advanceDays}
-                  onChange={(event) =>
-                    set(
-                      "advanceDays",
-                      Math.min(365, Math.max(1, Math.round(Number(event.target.value) || 1)))
-                    )
-                  }
+                  onChange={(next) => set("advanceDays", next)}
                 />
                 <p className={cn("mt-1 text-[12px] leading-5", MUTED)}>{t("rules.advanceHint")}</p>
               </div>
@@ -497,6 +491,12 @@ export function BookingSettingsPage() {
                 />
               </div>
             ) : null}
+            <Toggle
+              checked={draft.whatsappReview}
+              onChange={(next) => set("whatsappReview", next)}
+              title={t("auto.review")}
+              hint={draft.reviewsEnabled ? t("auto.reviewHint") : t("auto.reviewNeedsReviews")}
+            />
             <p className="rounded-[12px] bg-[#fff7e6] px-3 py-2.5 text-[12.5px] leading-6 text-[#93370d]">
               {t("auto.whatsappNote")}
             </p>
@@ -591,20 +591,13 @@ export function BookingSettingsPage() {
                   <label className={FIELD_LABEL} htmlFor="pay-percent">
                     {t("pay.percent")}
                   </label>
-                  <AppInput
+                  <NumberField
                     id="pay-percent"
-                    type="number"
-                    inputMode="numeric"
                     min={1}
                     max={99}
                     className={FIELD}
                     value={draft.depositPercent}
-                    onChange={(event) =>
-                      set(
-                        "depositPercent",
-                        Math.min(99, Math.max(1, Math.round(Number(event.target.value) || 1)))
-                      )
-                    }
+                    onChange={(next) => set("depositPercent", next)}
                   />
                 </div>
               ) : null}

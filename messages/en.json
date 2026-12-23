@@ -12630,7 +12630,11 @@
       "share": "Share",
       "linkCopied": "Link copied",
       "bookService": "Book this service",
-      "aboutEmpty": "Nothing has been added about the place yet."
+      "aboutEmpty": "Nothing has been added about the place yet.",
+      "signIn": "Sign in",
+      "call": "Call",
+      "directions": "Directions",
+      "other": "Other services"
     },
     "account": {
       "title": "My bookings",
@@ -12683,6 +12687,43 @@
           "unavailable": "Signing in by mobile number is not available right now.",
           "other": "That did not work. Please try again."
         }
+      },
+      "number": "Booking no. {number}",
+      "yourRating": "You rated it {rating} of 5",
+      "cancelAsk": "Cancel this booking?",
+      "cancelFailed": "It could not be cancelled. Try again or contact the business.",
+      "cancelYes": "Yes, cancel it",
+      "cancelNo": "Go back",
+      "pay": "Pay now",
+      "details": "Details",
+      "move": "Change the time",
+      "cancel": "Cancel",
+      "review": "Review your visit",
+      "again": "Book again",
+      "editName": "Edit name",
+      "save": "Save",
+      "verified": "Number confirmed",
+      "stats": {
+        "upcoming": "Upcoming",
+        "visits": "Completed visits",
+        "since": "Customer since"
+      },
+      "nextVisit": "Your next appointment",
+      "tabs": {
+        "upcoming": "Upcoming",
+        "past": "Past",
+        "plans": "My packages",
+        "waitlist": "Waiting list",
+        "notices": "Notifications"
+      },
+      "pastEmpty": "No past bookings yet.",
+      "noticesEmpty": "No notifications.",
+      "plans": {
+        "until": "Valid until {day}",
+        "usable": "Active",
+        "ended": "Ended",
+        "left": "{left} of {total} visits left",
+        "open": "Unlimited visits while the package runs"
       }
     },
     "image": {
@@ -12758,7 +12799,12 @@
       "BOOKING_PAYMENT_KEY_REFUSED": "Moyasar did not accept the secret key. Check it.",
       "BOOKING_REFUND_REFUSED": "Moyasar refused the refund. Check your Moyasar balance.",
       "BOOKING_REFUND_NOTHING": "Nothing was paid online for this booking.",
-      "BOOKING_PAYMENT_NOT_SET_UP": "Online payment is not set up."
+      "BOOKING_PAYMENT_NOT_SET_UP": "Online payment is not set up.",
+      "BOOKING_NOT_YET": "This booking's day has not come yet. Move it to today if the customer came early.",
+      "BOOKING_INVOICED": "This visit has a tax invoice. Return the invoice from the invoices page instead.",
+      "BOOKING_RESTORE_FIRST": "This booking is cancelled. Restore it first.",
+      "BOOKING_DAY_PASSED": "That day has passed.",
+      "BOOKING_MOVE_CLOSED": "The time to move this appointment has passed."
     },
     "overview": {
       "title": "Bookings",
@@ -12809,11 +12855,38 @@
       "providers": {
         "title": "Providers",
         "row": "{count} bookings · {time}",
-        "commission": "commission {amount}"
+        "commission": "commission {amount}",
+        "value": "{amount} revenue",
+        "occupancy": "{share}% full"
       },
       "hours": {
         "title": "Busiest hours",
         "hint": "Bookings by the hour they start."
+      },
+      "quick": {
+        "confirm": "Confirm",
+        "arrived": "Arrived",
+        "noShow": "No-show",
+        "confirmed": "Booking confirmed",
+        "completed": "Visit completed",
+        "missed": "Marked as a no-show"
+      },
+      "rates": {
+        "attended": "Attendance",
+        "attendedHint": "{done} completed of {all} whose time has passed",
+        "noShow": "No-shows",
+        "cancelled": "Cancelled",
+        "ofBookings": "of all bookings",
+        "occupancy": "Occupancy",
+        "occupancyHint": "{booked} booked of {open} working time",
+        "occupancyNone": "Add your staff's working hours to see it",
+        "customers": "Customers",
+        "customersHint": "{fresh} new · {back} returning"
+      },
+      "warn": {
+        "title": "Services not shown on your booking page",
+        "hint": "These services are published but nobody provides them, so customers cannot see them. Open Staff and tick them for whoever provides them.",
+        "fix": "Staff"
       }
     },
     "calendar": {
@@ -12827,7 +12900,19 @@
       "off": "Off",
       "bookWith": "New booking with {name}",
       "noProvidersTitle": "No providers yet",
-      "noProvidersHint": "Add your providers and their working hours to see the calendar."
+      "noProvidersHint": "Add your providers and their working hours to see the calendar.",
+      "view": {
+        "day": "Day",
+        "week": "Week"
+      },
+      "whose": "Staff member",
+      "everyone": "All staff",
+      "previousWeek": "Previous week",
+      "nextWeek": "Next week",
+      "moved": "{name}'s booking moved to {day} at {time}",
+      "undo": "Undo",
+      "dragHint": "Drag the booking to move it to another time",
+      "dragNote": "Press an empty time to start a booking there, and drag a booking to move it to another time, staff member or day."
     },
     "list": {
       "title": "Bookings list",
@@ -12851,7 +12936,8 @@
         "provider": "Provider",
         "price": "Price",
         "status": "State"
-      }
+      },
+      "searchAll": "The search covers every date, not only the chosen period."
     },
     "dialog": {
       "newTitle": "New booking",
@@ -12977,7 +13063,22 @@
       "refundedOnline": "{amount} refunded",
       "refund": "Refund",
       "refunded": "The amount was refunded to the customer",
-      "awaitingPayment": "Waiting for a payment of {amount}"
+      "awaitingPayment": "Waiting for a payment of {amount}",
+      "refundAsk": "Refund {amount} to the customer's card?",
+      "seriesAsk": "Cancel every coming visit of this repeating booking?",
+      "yes": "Yes",
+      "payHow": "How did the customer pay?",
+      "methods": {
+        "cash": "Cash",
+        "mada": "Card",
+        "bank_transfer": "Transfer"
+      },
+      "askReview": "Ask for a review",
+      "whatsappReview": "Hello {name} 👋\n\nThank you for visiting {business} 🌷\nWe would love your review, it takes a minute:\n{link}",
+      "bookAgain": "New booking for this customer",
+      "cancelPaidNote": "The customer paid {amount} online. After cancelling, give it back with \"Refund\" in this window.",
+      "afterVisit": "After the visit",
+      "notToday": "A visit or a no-show is recorded on the day of the appointment."
     },
     "services": {
       "import": {
@@ -13216,7 +13317,10 @@
         "feedHint": "A link you add to Google, Apple or Outlook calendar so your bookings appear there. The link is secret; do not share it.",
         "feedShow": "Show the calendar link",
         "feedRenew": "New link",
-        "feedRenewed": "A new link was made and the old one stopped"
+        "feedRenewed": "A new link was made and the old one stopped",
+        "review": "Ask for a review after the visit",
+        "reviewHint": "Two hours after a completed visit the customer gets a WhatsApp message with the review link. Once per visit.",
+        "reviewNeedsReviews": "Switch on Reviews first for the request to be sent."
       },
       "loyalty": {
         "title": "Reviews and loyalty",
@@ -13276,7 +13380,8 @@
         "limited": "Too many tries. Wait a little and try again.",
         "generic": "The booking could not be completed. Try again.",
         "coupon": "That coupon is not valid.",
-        "gift": "That gift card is not valid or has nothing left on it."
+        "gift": "That gift card is not valid or has nothing left on it.",
+        "phone": "Enter a valid mobile number, like 05XXXXXXXX."
       },
       "done": {
         "account": "My bookings",
@@ -13348,7 +13453,40 @@
         "amount": "Due now: {amount}.",
         "until": "The time is held for you until {time}.",
         "secure": "Payment is secure through Moyasar. We do not keep your card details.",
-        "received": "{amount} received online."
+        "received": "{amount} received online.",
+        "cancelledPaid": "You paid {amount} online. Contact the business about the refund."
+      },
+      "loadFailed": "The page could not be loaded",
+      "loadFailedHint": "Check your internet connection and try again.",
+      "retry": "Try again",
+      "timesFailed": "The times could not be loaded.",
+      "dayFull": "Full",
+      "firstFree": "Nearest free day: {day}",
+      "noDaysSoon": "No free times in the coming days.",
+      "next": {
+        "title": "What next?",
+        "google": "Google Calendar",
+        "calendar": "Add to calendar",
+        "directions": "Directions",
+        "whatsapp": "WhatsApp the business",
+        "call": "Call"
+      },
+      "move": {
+        "button": "Change the time",
+        "title": "Choose the new time",
+        "confirm": "Move my appointment to {day} at {time}",
+        "back": "Go back",
+        "done": "Your appointment was moved.",
+        "failed": "The appointment could not be moved. Try again or contact the business.",
+        "taken": "That time was just taken. Choose another.",
+        "none": "No free times on this day.",
+        "until": "You can move or cancel it until {day} at {time}."
+      },
+      "allServices": "All services",
+      "steps": {
+        "service": "Service",
+        "time": "Time",
+        "details": "Your details"
       }
     },
     "offers": {

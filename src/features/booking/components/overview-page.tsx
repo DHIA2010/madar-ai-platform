@@ -1,19 +1,29 @@
 "use client"
 
-// The booking app's first screen: today's bookings, the period's figures, and -- for a business
+// The booking app's first screen: today's bookings with the one-tap answers a reception desk
+// gives all day (confirm, arrived, did not come), the period's figures, and -- for a business
 // that has not finished setting up -- the few steps left before it can take a booking.
 
 import { useState } from "react"
 import Link from "next/link"
 import { useTranslations } from "next-intl"
-import { CheckCircle2, Circle, Plus } from "lucide-react"
+import { AlertTriangle, Check, CheckCircle2, Circle, Plus, UserX } from "lucide-react"
+import { toast } from "sonner"
 
 import { cn } from "@/lib/utils"
 import { ROUTES } from "@/constants/routes"
 
-import { addDays, today, useBookingAccess, useBookingFormat, useLoad } from "../hooks/use-booking"
+import {
+  addDays,
+  today,
+  useBookingAccess,
+  useBookingError,
+  useBookingFormat,
+  useLoad,
+} from "../hooks/use-booking"
 import { useBookingBoard } from "../hooks/use-booking-board"
 import { bookingService } from "../services/booking.service"
+import type { Booking, BookingStatus } from "../types/booking.types"
 import { BookingPage, Empty, LoadFailed, Loading, StatusPill } from "./shell"
 import { HEADING, MUTED, PANEL, PRIMARY_BUTTON } from "./styles"
 
@@ -48,12 +58,41 @@ export function BookingOverviewPage() {
     [range.from, range.to, board.version]
   )
 
+  const errorText = useBookingError()
+  const [acting, setActing] = useState<string | null>(null)
+  // One tap on a row of today's list: the booking's next step, without opening it.
+  const act = (booking: Booking, status: BookingStatus, done: string) => {
+    setActing(booking.id)
+    bookingService
+      .setStatus(booking.id, status)
+      .then(() => {
+        toast.success(done)
+        overview.reload()
+      })
+      .catch((error: unknown) => toast.error(errorText(error)))
+      .finally(() => setActing(null))
+  }
+  // A service customers are meant to see, that nobody who works provides: it is not on the
+  // page, and nothing else says so.
+  const working = board.providers.filter((provider) => provider.isActive)
+  const unprovided = board.services.filter(
+    (service) =>
+      service.isActive &&
+      service.visibility === "published" &&
+      !working.some((provider) => provider.serviceIds.includes(service.id))
+  )
+
   const steps = board.ready
     ? [
-        { key: "services", done: board.services.length > 0, href: ROUTES.bookingServices },
+        {
+          key: "services",
+          // A service that can really be booked: on, and not only kept for the staff.
+          done: board.services.some((service) => service.isActive),
+          href: ROUTES.bookingServices,
+        },
         {
           key: "providers",
-          done: board.providers.some(
+          done: working.some(
             (provider) => provider.serviceIds.length > 0 && provider.hours.length > 0
           ),
           href: ROUTES.bookingProviders,
@@ -68,6 +107,10 @@ export function BookingOverviewPage() {
   const settingUp = steps.some((step) => !step.done)
   const data = overview.data
   const busiest = data ? Math.max(...data.hours) : 0
+  // Of the bookings whose time came (attended or missed), how many were attended.
+  const past = data ? data.totals.completed + data.totals.noShow : 0
+  const share = (part: number, whole: number) =>
+    whole > 0 ? `${format.number(Math.round((part / whole) * 100))}%` : "—"
 
   return (
     <BookingPage
@@ -129,6 +172,25 @@ export function BookingOverviewPage() {
             </div>
           ) : null}
 
+          {unprovided.length > 0 ? (
+            <div className="flex items-start gap-3 rounded-[14px] border border-[#fedf89] bg-[#fffaeb] p-4">
+              <AlertTriangle className="mt-0.5 size-5 shrink-0 text-[#b54708]" />
+              <div className="min-w-0 flex-1">
+                <p className="text-[14px] font-bold text-[#93370d]">{t("warn.title")}</p>
+                <p className="mt-0.5 text-[12.5px] leading-5 text-[#93370d]">{t("warn.hint")}</p>
+                <p className="mt-1.5 text-[13px] font-semibold text-[#0b1738]">
+                  {unprovided.map((service) => service.name).join("، ")}
+                </p>
+              </div>
+              <Link
+                href={ROUTES.bookingProviders}
+                className="shrink-0 text-[13px] font-bold text-[#6d28d9]"
+              >
+                {t("warn.fix")}
+              </Link>
+            </div>
+          ) : null}
+
           <div className="flex flex-wrap gap-2">
             {PERIODS.map((entry) => (
               <button
@@ -180,6 +242,48 @@ export function BookingOverviewPage() {
             />
           </div>
 
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+            <Figure
+              label={t("rates.occupancy")}
+              value={
+                data.totals.occupancy === null
+                  ? "—"
+                  : `${format.number(Math.round(data.totals.occupancy * 100))}%`
+              }
+              hint={
+                data.totals.occupancy === null
+                  ? t("rates.occupancyNone")
+                  : t("rates.occupancyHint", {
+                      booked: format.duration(data.totals.bookedMinutes),
+                      open: format.duration(data.totals.workingMinutes),
+                    })
+              }
+            />
+            <Figure
+              label={t("rates.customers")}
+              value={format.number(data.totals.newCustomers + data.totals.returningCustomers)}
+              hint={t("rates.customersHint", {
+                fresh: data.totals.newCustomers,
+                back: data.totals.returningCustomers,
+              })}
+            />
+            <Figure
+              label={t("rates.attended")}
+              value={share(data.totals.completed, past)}
+              hint={t("rates.attendedHint", { done: data.totals.completed, all: past })}
+            />
+            <Figure
+              label={t("rates.noShow")}
+              value={share(data.totals.noShow, data.totals.bookings)}
+              hint={t("rates.ofBookings")}
+            />
+            <Figure
+              label={t("rates.cancelled")}
+              value={share(data.totals.cancelled, data.totals.bookings)}
+              hint={t("rates.ofBookings")}
+            />
+          </div>
+
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
             <div className={cn(PANEL, "overflow-hidden")}>
               <div className="flex items-center justify-between gap-3 px-5 pt-4">
@@ -196,11 +300,11 @@ export function BookingOverviewPage() {
               ) : (
                 <ul className="mt-2 divide-y divide-[#eef1f6]">
                   {data.today.map((booking) => (
-                    <li key={booking.id}>
+                    <li key={booking.id} className="flex items-center gap-2 pe-3">
                       <button
                         type="button"
                         onClick={() => board.openDetails(booking)}
-                        className="flex w-full items-center gap-3 px-5 py-3 text-start transition hover:bg-[#f7f9fc]"
+                        className="flex min-w-0 flex-1 items-center gap-3 px-5 py-3 text-start transition hover:bg-[#f7f9fc]"
                       >
                         <span className="w-[76px] shrink-0 text-[13px] font-bold text-[#0b1738]">
                           {format.time(booking.startsAt)}
@@ -215,6 +319,40 @@ export function BookingOverviewPage() {
                         </span>
                         <StatusPill status={booking.status} />
                       </button>
+                      {canManage && booking.status === "pending" ? (
+                        <button
+                          type="button"
+                          disabled={acting !== null}
+                          onClick={() => act(booking, "confirmed", t("quick.confirmed"))}
+                          className="inline-flex h-9 shrink-0 items-center gap-1 rounded-[10px] bg-[#6d28d9] px-3 text-[12.5px] font-bold text-white disabled:opacity-60"
+                        >
+                          <Check className="size-3.5" />
+                          {t("quick.confirm")}
+                        </button>
+                      ) : null}
+                      {canManage && booking.status === "confirmed" ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={acting !== null}
+                            onClick={() => act(booking, "completed", t("quick.completed"))}
+                            className="inline-flex h-9 shrink-0 items-center gap-1 rounded-[10px] bg-[#16a34a] px-3 text-[12.5px] font-bold text-white disabled:opacity-60"
+                          >
+                            <Check className="size-3.5" />
+                            {t("quick.arrived")}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={acting !== null}
+                            aria-label={t("quick.noShow")}
+                            title={t("quick.noShow")}
+                            onClick={() => act(booking, "no_show", t("quick.missed"))}
+                            className="inline-flex size-9 shrink-0 items-center justify-center rounded-[10px] border border-[#e1e7f0] bg-white text-[#667085] disabled:opacity-60"
+                          >
+                            <UserX className="size-4" />
+                          </button>
+                        </>
+                      ) : null}
                     </li>
                   ))}
                 </ul>
@@ -262,6 +400,12 @@ export function BookingOverviewPage() {
                             count: provider.bookings,
                             time: format.duration(provider.bookedMinutes),
                           })}
+                          {provider.occupancy !== null
+                            ? ` · ${t("providers.occupancy", { share: Math.round(provider.occupancy * 100) })}`
+                            : ""}
+                          {provider.value > 0
+                            ? ` · ${t("providers.value", { amount: format.money(provider.value) })}`
+                            : ""}
                           {provider.commission > 0
                             ? ` · ${t("providers.commission", { amount: format.money(provider.commission) })}`
                             : ""}
@@ -288,8 +432,8 @@ export function BookingOverviewPage() {
                       className={cn("rounded-t-[4px]", count ? "bg-[#6d28d9]" : "bg-[#eef1f6]")}
                       style={{ height: `${count ? Math.max(8, (count / busiest) * 100) : 3}%` }}
                     />
-                    <span className="mt-1 text-center text-[10px] text-[#98a2b3]">
-                      {hour % 3 === 0 ? hour : ""}
+                    <span className="mt-1 h-3 whitespace-nowrap text-center text-[9.5px] text-[#98a2b3]">
+                      {hour % 4 === 0 ? format.clock(hour * 60) : ""}
                     </span>
                   </div>
                 ))}

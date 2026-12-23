@@ -28,6 +28,10 @@ import {
   bookingWaitlistCloseSchema,
   bookingWaitlistSchema,
   publicBookingSchema,
+  publicAccountProfileSchema,
+  publicMoveSchema,
+  publicMoveTimesSchema,
+  publicOpenDaysSchema,
   publicPaymentSchema,
   publicQuoteSchema,
   publicReviewSchema,
@@ -85,6 +89,10 @@ export async function handleBookingRoute(input: {
   }
   const org = actor.organizationId
   const path = url.pathname.slice("/v1/booking".length)
+  // The key of the customer's own link opens their booking page, where it can be cancelled or
+  // moved: only for the people who may change bookings.
+  const shown = <T extends { publicToken: string }>(booking: T): T =>
+    actor.modulePermissions.includes("booking:manage") ? booking : { ...booking, publicToken: "" }
   const body = () => input.readJsonBody()
 
   // A picture for the public page or a service. Kept beside the product pictures, a folder the
@@ -446,9 +454,8 @@ export async function handleBookingRoute(input: {
   if (path === "/bookings") {
     if (method === "GET") {
       requireView()
-      return send(200, {
-        items: await service.listBookings(org, bookingListQuerySchema.parse(query(url))),
-      })
+      const items = await service.listBookings(org, bookingListQuerySchema.parse(query(url)))
+      return send(200, { items: items.map(shown) })
     }
     if (method === "POST") {
       requireManage()
@@ -468,7 +475,7 @@ export async function handleBookingRoute(input: {
     const [, id, , action] = bookingMatch
     if (method === "GET" && !action) {
       requireView()
-      return send(200, await service.getBooking(org, id))
+      return send(200, shown(await service.getBooking(org, id)))
     }
     if (method === "POST" && action) {
       requireManage()
@@ -570,10 +577,20 @@ export async function handlePublicBookingRoute(input: {
     return send(200, await service.publicGift(decodeURIComponent(gift[1])))
   }
 
-  const manage = path.match(/^\/manage\/([^/]+)(\/(cancel|review|payment))?$/)
+  const manage = path.match(/^\/manage\/([^/]+)(\/(cancel|review|payment|times|move))?$/)
   if (manage) {
     const token = decodeURIComponent(manage[1])
     if (method === "GET" && !manage[2]) return send(200, await service.publicBooking(token))
+    // The customer moves their own booking: the free times of a day, then the move itself.
+    if (method === "GET" && manage[3] === "times") {
+      const { date } = publicMoveTimesSchema.parse(Object.fromEntries(url.searchParams))
+      return send(200, await service.publicMoveTimes(token, date))
+    }
+    if (method === "POST" && manage[3] === "move") {
+      if (!(await input.limit("booking_public_move", 20, 10 * 60_000))) return limited()
+      const { startsAt } = publicMoveSchema.parse(await input.readJsonBody())
+      return send(200, await service.publicMove(token, startsAt))
+    }
     if (method === "POST" && manage[3] === "cancel") {
       return send(200, await service.publicCancel(token))
     }
@@ -596,12 +613,17 @@ export async function handlePublicBookingRoute(input: {
   }
 
   // A customer's own account on a page: their bookings and what they were told.
-  const account = path.match(/^\/pages\/([^/]+)\/account\/([^/]+)(\/read)?$/)
+  const account = path.match(/^\/pages\/([^/]+)\/account\/([^/]+)(\/(read|profile))?$/)
   if (account && input.accounts) {
     const [accountSlug, accountToken] = [account[1], account[2]].map(decodeURIComponent)
-    if (method === "POST" && account[3]) {
+    if (method === "POST" && account[4] === "read") {
       await input.accounts.markRead(accountSlug, accountToken)
       return send(200, { ok: true })
+    }
+    // The customer changes the name they go by.
+    if (method === "POST" && account[4] === "profile") {
+      const { name } = publicAccountProfileSchema.parse(await input.readJsonBody())
+      return send(200, await input.accounts.rename(accountSlug, accountToken, name))
     }
     if (method === "GET" && !account[3]) {
       return send(
@@ -638,13 +660,19 @@ export async function handlePublicBookingRoute(input: {
     }
   }
 
-  const page = path.match(/^\/pages\/([^/]+)(\/(availability|bookings|quote|waitlist))?$/)
+  const page = path.match(/^\/pages\/([^/]+)(\/(availability|days|bookings|quote|waitlist))?$/)
   if (!page) return false
   const slug = decodeURIComponent(page[1])
   if (method === "GET" && !page[3]) return send(200, await service.publicPage(slug))
   if (method === "GET" && page[3] === "availability") {
     const parsed = availabilityQuerySchema.parse(query(url))
     return send(200, await service.publicAvailability(slug, parsed))
+  }
+  // Which of the coming days have a free time: many days worked out in one answer, so slower
+  // callers are held back more than on a single day.
+  if (method === "GET" && page[3] === "days") {
+    if (!(await input.limit("booking_public_days", 30, 60_000))) return limited()
+    return send(200, await service.publicOpenDays(slug, publicOpenDaysSchema.parse(query(url))))
   }
   if (method === "POST" && page[3] === "waitlist") {
     if (!(await input.limit("booking_public_create", 8, 10 * 60_000))) return limited()

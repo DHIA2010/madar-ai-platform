@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { IdentityError } from "../application/errors/IdentityError"
 import type { PostgresDatabase } from "../infrastructure/postgres/database"
 import type { PosInvoicesService } from "../pos/invoices-service"
-import type { PosPaymentMethodsService } from "../pos/payment-methods-service"
+import { GIFT_CARD_CODE, type PosPaymentMethodsService } from "../pos/payment-methods-service"
 import type { TaxRatesService } from "../tax/tax-rates-service"
 import { invoiceLinkToken } from "../whatsapp/invoice-links"
 import type { WhatsAppCustomTextsService } from "../whatsapp/custom-texts"
@@ -14,6 +14,7 @@ import type { WhatsAppPlatformService, WhatsAppSendingContext } from "../whatsap
 import {
   BOOKING_CONFIRMATION_TEMPLATE,
   BOOKING_REMINDER_TEMPLATE,
+  BOOKING_REVIEW_TEMPLATE,
   LOGIN_CODE_TEMPLATE,
   GIFT_CARD_TEMPLATE,
   type WhatsAppTemplatesService,
@@ -57,7 +58,13 @@ const riyadh = (instant: string, options: Intl.DateTimeFormatOptions) =>
 
 // ---- WhatsApp ----
 
-type MessageKind = "booking_confirmation" | "booking_reminder"
+type MessageKind = "booking_confirmation" | "booking_reminder" | "booking_review"
+
+// A reminder the gateway refused is tried again on the next passes, this many times in all.
+const REMINDER_TRIES = 3
+// The review is asked for once the customer is home, and not for a visit long past.
+const REVIEW_AFTER_MS = 2 * HOUR
+const REVIEW_WITHIN_MS = 48 * HOUR
 
 export class BookingMessenger {
   constructor(
@@ -108,19 +115,38 @@ export class BookingMessenger {
     const to = booking.customerPhone ? toWhatsAppNumber(booking.customerPhone) : null
     if (!to) return "no_phone"
     const template =
-      kind === "booking_confirmation" ? BOOKING_CONFIRMATION_TEMPLATE : BOOKING_REMINDER_TEMPLATE
+      kind === "booking_confirmation"
+        ? BOOKING_CONFIRMATION_TEMPLATE
+        : kind === "booking_reminder"
+          ? BOOKING_REMINDER_TEMPLATE
+          : BOOKING_REVIEW_TEMPLATE
     let wamid: string | null = null
     let error: string | null = null
     let templateName = template.name
     try {
-      const values = [
-        param(booking.customerName, 40),
-        param(await this.businessName(organizationId), 50),
-        param(booking.serviceName, 50),
-        param(riyadh(booking.startsAt, { weekday: "long", day: "numeric", month: "long" }), 40),
-        param(riyadh(booking.startsAt, { hour: "numeric", minute: "2-digit", hour12: true }), 20),
-        `${appUrl()}/bk/${booking.publicToken}`,
-      ]
+      const link = `${appUrl()}/bk/${booking.publicToken}`
+      const values =
+        kind === "booking_review"
+          ? [
+              param(booking.customerName, 40),
+              param(await this.businessName(organizationId), 50),
+              param(booking.serviceName, 50),
+              link,
+            ]
+          : [
+              param(booking.customerName, 40),
+              param(await this.businessName(organizationId), 50),
+              param(booking.serviceName, 50),
+              param(
+                riyadh(booking.startsAt, { weekday: "long", day: "numeric", month: "long" }),
+                40
+              ),
+              param(
+                riyadh(booking.startsAt, { hour: "numeric", minute: "2-digit", hour12: true }),
+                20
+              ),
+              link,
+            ]
       // The business's own wording, once Meta approved it on its number; Madar's otherwise.
       const custom = this.customTexts
         ? await this.customTexts.forOwnNumber(organizationId, template, values).catch(() => null)
@@ -288,9 +314,74 @@ export class BookingMessenger {
           const outcome = await this.send(organizationId, booking, "booking_reminder")
           if (outcome === "sent") sent += 1
           else skipped += 1
+          // Refused for now (the day's limit, the gateway saying no): let go of, so a later
+          // pass tries again -- a few times, not for ever.
+          if (outcome === "failed" || outcome === "limit") {
+            await this.db.query(
+              `UPDATE bookings SET reminder_tries = reminder_tries + 1,
+                      reminder_sent_at = CASE WHEN reminder_tries + 1 < $2 THEN NULL
+                                              ELSE reminder_sent_at END
+                WHERE id = $1`,
+              [row.id, REMINDER_TRIES]
+            )
+          }
         }
       } catch (error) {
         console.error("booking.reminder_pass_failed", { organizationId, error })
+      }
+    }
+    const reviews = await this.askForReviews(now)
+    return { sent: sent + reviews.sent, skipped: skipped + reviews.skipped }
+  }
+
+  // The reviews to ask for: visits finished a couple of hours ago (and not long ago), by
+  // businesses that take reviews and switched the message on, that have no review yet. Each is
+  // claimed before it is sent, so it goes once however many server tasks run the pass.
+  private async askForReviews(now: Date): Promise<{ sent: number; skipped: number }> {
+    const businesses = await this.db.query<Row>(
+      `SELECT organization_id FROM booking_settings
+        WHERE whatsapp_review = true AND reviews_enabled = true`
+    )
+    let sent = 0
+    let skipped = 0
+    for (const business of businesses.rows) {
+      const organizationId = String(business.organization_id)
+      try {
+        const due = await this.db.query<Row>(
+          `SELECT id FROM bookings
+            WHERE organization_id = $1 AND status = 'completed'
+              AND review_request_sent_at IS NULL
+              AND completed_at <= $2 AND completed_at > $3`,
+          [
+            organizationId,
+            new Date(now.getTime() - REVIEW_AFTER_MS).toISOString(),
+            new Date(now.getTime() - REVIEW_WITHIN_MS).toISOString(),
+          ]
+        )
+        for (const row of due.rows) {
+          const claimed = await this.db.query(
+            `UPDATE bookings SET review_request_sent_at = now()
+              WHERE id = $1 AND review_request_sent_at IS NULL AND status = 'completed'
+              RETURNING id`,
+            [row.id]
+          )
+          if (claimed.rows.length === 0) continue
+          // Already said how it went (from the link in an earlier message): nothing to ask.
+          const reviewed = await this.db.query(
+            `SELECT id FROM booking_reviews WHERE booking_id = $1`,
+            [row.id]
+          )
+          if (reviewed.rows.length > 0) {
+            skipped += 1
+            continue
+          }
+          const booking = await this.bookings.getBooking(organizationId, String(row.id))
+          const outcome = await this.send(organizationId, booking, "booking_review")
+          if (outcome === "sent") sent += 1
+          else skipped += 1
+        }
+      } catch (error) {
+        console.error("booking.review_pass_failed", { organizationId, error })
       }
     }
     return { sent, skipped }
@@ -454,6 +545,23 @@ export class BookingInvoicer {
       throw refuse("BOOKING_INVOICE_NO_PAYMENT_METHOD", "The branch has no payment method.")
     }
 
+    // Neither a gift card nor what came in online is cash in the drawer. The gift card's part
+    // goes on the invoice as "gift card" (the money came in when the card was bought), the
+    // online part under a card method the branch accepts (when it has one), and only what is
+    // left under the way the staff took it.
+    const cents = (value: number) => Math.round(value * 100) / 100
+    const gift = cents(Math.min(total, Math.max(0, booking.giftAmount)))
+    const online = cents(
+      Math.min(total - gift, Math.max(0, booking.paidOnline - booking.refundedOnline))
+    )
+    const card = ["mada", "visa_mastercard", "apple_pay", "stc_pay", "bank_transfer"]
+      .map((code) => ordinary.find((entry) => entry.code === code))
+      .find(Boolean)
+    const payments = [
+      ...(gift > 0 ? [{ paymentMethodCode: GIFT_CARD_CODE, amount: gift }] : []),
+      ...(online > 0 && card ? [{ paymentMethodCode: card.code, amount: online }] : []),
+    ]
+
     const productName = [
       booking.serviceName,
       booking.optionName,
@@ -475,22 +583,27 @@ export class BookingInvoicer {
           )
         ).rows[0]
       : undefined
+    // The parts named above are put down first; the invoice puts the rest, to the halala, under
+    // the staff's method.
     const issueWith = (line: { productId: string | null; unitPrice: number }) =>
-      this.invoices.create({
-        organizationId,
-        workspaceId,
-        cashierUserId: userId,
-        customerName: booking.customerName,
-        customerPhone: booking.customerPhone,
-        customerId: booking.customerId,
-        payments: [{ paymentMethodCode: method.code, amount: total }],
-        discountAmount: 0,
-        notes: `حجز رقم ${booking.number}`,
-        notesLines: null,
-        items: [{ ...line, productName, quantity: 1 }],
-        // One invoice per booking, however many times this is asked for.
-        idempotencyKey: `booking:${booking.id}`,
-      })
+      this.invoices.createForApp(
+        {
+          organizationId,
+          workspaceId,
+          cashierUserId: userId,
+          customerName: booking.customerName,
+          customerPhone: booking.customerPhone,
+          customerId: booking.customerId,
+          payments,
+          discountAmount: 0,
+          notes: `حجز رقم ${booking.number}`,
+          notesLines: null,
+          items: [{ ...line, productName, quantity: 1 }],
+          // One invoice per booking, however many times this is asked for.
+          idempotencyKey: `booking:${booking.id}`,
+        },
+        { restMethodCode: method.code, allowMethods: [GIFT_CARD_CODE] }
+      )
     const plain = { productId: null, unitPrice: total / (1 + rate) }
     let invoice
     if (linked) {
@@ -512,7 +625,14 @@ export class BookingInvoicer {
       `UPDATE bookings SET invoice_id = $3, invoice_number = $4, payment_status = 'paid',
               payment_method = $5, updated_at = now()
         WHERE organization_id = $1 AND id = $2`,
-      [organizationId, bookingId, invoice.id, invoice.invoiceNumber, method.code]
+      // A booking paid online stays "online"; the invoice's own lines say the rest.
+      [
+        organizationId,
+        bookingId,
+        invoice.id,
+        invoice.invoiceNumber,
+        booking.paymentMethod === "online" ? "online" : method.code,
+      ]
     )
     return this.bookings.getBooking(organizationId, bookingId)
   }

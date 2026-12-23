@@ -1,113 +1,352 @@
 "use client"
 
-// One day, a column per provider: their working periods in white, the rest of the day shaded,
-// time off hatched, and each booking drawn where it sits. Pressing a free spot starts a booking
-// for that provider on that day.
+// The calendar, as a day or as a week.
+//
+// A day is a column per provider; a week is a column per day (for everyone, or for one provider).
+// Either way a column shows the working periods in white, the rest of the day shaded, time off
+// hatched, and each booking drawn where it sits -- bookings that overlap stand side by side.
+// Pressing a free spot starts a booking there, at the time that was pressed. An open booking can
+// be dragged to another time, another provider (in a day) or another day (in a week): it is moved
+// only if the time is free, and the move can be taken back. Today has a line where "now" is.
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslations } from "next-intl"
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react"
+import { toast } from "sonner"
 
 import { cn } from "@/lib/utils"
 
 import {
   addDays,
+  clockOf,
   dayOf,
+  instantAt,
   minuteOfDay,
   today,
   useBookingAccess,
+  useBookingError,
   useBookingFormat,
   useLoad,
   weekdayOf,
 } from "../hooks/use-booking"
 import { useBookingBoard } from "../hooks/use-booking-board"
 import { bookingService } from "../services/booking.service"
-import { BookingPage, DateField, Empty, LoadFailed, Loading } from "./shell"
+import type { Booking } from "../types/booking.types"
+import { BookingPage, Choice, DateField, Empty, LoadFailed, Loading } from "./shell"
 import { ICON_BUTTON, MUTED, PANEL, PRIMARY_BUTTON, SECONDARY_BUTTON, STATUS_TINT } from "./styles"
 
 const PIXELS_PER_MINUTE = 1.25
 const DAY_MINUTES = 24 * 60
+const SNAP_MINUTES = 15
+const EVERYONE = "all"
+
+type View = "day" | "week"
+interface Stretch {
+  from: number
+  to: number
+}
+// One column of the page: a provider on the day shown, or a day of the week shown.
+interface Column {
+  key: string
+  title: string
+  sub: string
+  date: string
+  // Whose column it is; null for a day of everyone's week.
+  providerId: string | null
+  open: Stretch[]
+  off: Array<Stretch & { id: string }>
+  bookings: Booking[]
+}
+
+const lengthOf = (booking: Booking) =>
+  (new Date(booking.endsAt).getTime() - new Date(booking.startsAt).getTime()) / 60_000
+
+// Where each of a column's bookings is drawn across it: bookings that overlap in time (a group
+// session, one taken outside the free times, two providers' bookings in a week's day) stand side
+// by side instead of one hiding the other. Each gets the first lane that is free, and a group of
+// overlapping bookings shares the column between as many lanes as it needed.
+function lanesOf(bookings: Booking[]) {
+  const placed = new Map<string, { lane: number; of: number }>()
+  const sorted = [...bookings].sort(
+    (a, b) => a.startsAt.localeCompare(b.startsAt) || a.id.localeCompare(b.id)
+  )
+  let group: Booking[] = []
+  let groupEnd = 0
+  let busyUntil: number[] = []
+  const close = () => {
+    for (const booking of group) {
+      const entry = placed.get(booking.id)
+      if (entry) entry.of = busyUntil.length
+    }
+    group = []
+    busyUntil = []
+  }
+  for (const booking of sorted) {
+    const start = new Date(booking.startsAt).getTime()
+    const end = new Date(booking.endsAt).getTime()
+    if (group.length > 0 && start >= groupEnd) close()
+    let lane = busyUntil.findIndex((until) => until <= start)
+    if (lane === -1) lane = busyUntil.length
+    busyUntil[lane] = end
+    placed.set(booking.id, { lane, of: 1 })
+    group.push(booking)
+    groupEnd = Math.max(groupEnd, end)
+  }
+  close()
+  return placed
+}
+
+// Several working periods as the stretches they cover together (two providers' hours in a day
+// of everyone's week).
+function joined(periods: Stretch[]): Stretch[] {
+  const merged: Stretch[] = []
+  for (const period of [...periods].sort((a, b) => a.from - b.from)) {
+    const last = merged[merged.length - 1]
+    if (last && period.from <= last.to) last.to = Math.max(last.to, period.to)
+    else merged.push({ ...period })
+  }
+  return merged
+}
 
 export function BookingCalendarPage() {
   const t = useTranslations("booking.calendar")
   const format = useBookingFormat()
+  const errorText = useBookingError()
   const { canManage } = useBookingAccess()
   const board = useBookingBoard()
+  const [view, setView] = useState<View>("day")
   const [date, setDate] = useState(today())
-  const day = useLoad(
+  const [who, setWho] = useState(EVERYONE)
+
+  // The days on the page: the one day, or its week from Sunday to Saturday.
+  const days = useMemo(() => {
+    if (view === "day") return [date]
+    const first = addDays(date, -weekdayOf(date))
+    return Array.from({ length: 7 }, (_, index) => addDays(first, index))
+  }, [view, date])
+  const from = days[0]
+  const to = days[days.length - 1]
+  const loaded = useLoad(
     () =>
-      Promise.all([
-        bookingService.bookings({ from: date, to: date }),
-        bookingService.timeOff(),
-      ]).then(([bookings, timeOff]) => ({ bookings, timeOff })),
-    [date, board.version]
+      Promise.all([bookingService.bookings({ from, to }), bookingService.timeOff()]).then(
+        ([bookings, timeOff]) => ({ bookings, timeOff, from, to })
+      ),
+    [from, to, board.version]
   )
 
-  const providers = useMemo(
-    () => board.providers.filter((provider) => provider.isActive),
-    [board.providers]
-  )
-  const weekday = weekdayOf(date)
   const bookings = useMemo(
-    () => (day.data?.bookings ?? []).filter((booking) => booking.status !== "cancelled"),
-    [day.data]
+    () => (loaded.data?.bookings ?? []).filter((booking) => booking.status !== "cancelled"),
+    [loaded.data]
   )
+  // Everyone who works, and anyone switched off who still has a booking on the page: a booking
+  // is never left without a column to be seen in.
+  const providers = useMemo(
+    () =>
+      board.providers.filter(
+        (provider) =>
+          provider.isActive || bookings.some((booking) => booking.providerId === provider.id)
+      ),
+    [board.providers, bookings]
+  )
+  const chosen = who === EVERYONE ? null : (providers.find((entry) => entry.id === who) ?? null)
+
+  // Where "now" is on today's column, moved along every minute.
+  const [nowMinute, setNowMinute] = useState(() => minuteOfDay(new Date().toISOString()))
+  useEffect(() => {
+    const timer = setInterval(() => setNowMinute(minuteOfDay(new Date().toISOString())), 60_000)
+    return () => clearInterval(timer)
+  }, [])
+
+  const columns = useMemo<Column[]>(() => {
+    const timeOff = loaded.data?.timeOff ?? []
+    // The parts of a day someone is off, as minutes of that day. `providerId` null: only what
+    // closes the whole business.
+    const offOn = (day: string, providerId: string | null) =>
+      timeOff
+        .filter(
+          (entry) =>
+            entry.providerId === null || (providerId !== null && entry.providerId === providerId)
+        )
+        .map((entry) => {
+          const startDay = dayOf(entry.startsAt)
+          const endDay = dayOf(new Date(new Date(entry.endsAt).getTime() - 1))
+          if (startDay > day || endDay < day) return null
+          return {
+            id: `${entry.id}:${day}`,
+            from: startDay < day ? 0 : minuteOfDay(entry.startsAt),
+            to: endDay > day ? DAY_MINUTES : minuteOfDay(entry.endsAt) || DAY_MINUTES,
+          }
+        })
+        .filter((entry): entry is Stretch & { id: string } => entry !== null)
+    const hoursOn = (day: string, people: typeof providers) =>
+      joined(
+        people.flatMap((provider) =>
+          provider.hours
+            .filter((entry) => entry.weekday === weekdayOf(day))
+            .map((entry) => ({ from: entry.startMinute, to: entry.endMinute }))
+        )
+      )
+    if (view === "day") {
+      return providers.map((provider) => {
+        const own = bookings.filter((booking) => booking.providerId === provider.id)
+        return {
+          key: provider.id,
+          title: provider.name,
+          sub: t("count", { count: own.length }),
+          date,
+          providerId: provider.id,
+          open: hoursOn(date, [provider]),
+          off: offOn(date, provider.id),
+          bookings: own,
+        }
+      })
+    }
+    return days.map((day) => {
+      const own = bookings.filter(
+        (booking) =>
+          dayOf(booking.startsAt) === day && (!chosen || booking.providerId === chosen.id)
+      )
+      return {
+        key: day,
+        title: `${format.weekday(weekdayOf(day), "short")} ${Number(day.slice(8))}`,
+        sub: t("count", { count: own.length }),
+        date: day,
+        providerId: chosen?.id ?? null,
+        open: hoursOn(day, chosen ? [chosen] : providers.filter((entry) => entry.isActive)),
+        off: offOn(day, chosen?.id ?? null),
+        bookings: own,
+      }
+    })
+  }, [view, days, date, providers, chosen, bookings, loaded.data, format, t])
 
   // The part of the day drawn: from the first working minute to the last, widened to hold any
   // booking outside them, on whole hours.
   const [first, last] = useMemo(() => {
     const starts: number[] = []
     const ends: number[] = []
-    for (const provider of providers) {
-      for (const period of provider.hours.filter((entry) => entry.weekday === weekday)) {
-        starts.push(period.startMinute)
-        ends.push(period.endMinute)
+    for (const column of columns) {
+      for (const period of column.open) {
+        starts.push(period.from)
+        ends.push(period.to)
       }
-    }
-    for (const booking of bookings) {
-      const start = minuteOfDay(booking.startsAt)
-      starts.push(start)
-      ends.push(
-        start + (new Date(booking.endsAt).getTime() - new Date(booking.startsAt).getTime()) / 60_000
-      )
+      for (const booking of column.bookings) {
+        const start = minuteOfDay(booking.startsAt)
+        starts.push(start)
+        ends.push(start + lengthOf(booking))
+      }
     }
     if (starts.length === 0) return [9 * 60, 18 * 60]
     return [
       Math.floor(Math.min(...starts) / 60) * 60,
       Math.min(DAY_MINUTES, Math.ceil(Math.max(...ends) / 60) * 60),
     ]
-  }, [providers, bookings, weekday])
+  }, [columns])
   const height = (last - first) * PIXELS_PER_MINUTE
   const top = (minute: number) => (minute - first) * PIXELS_PER_MINUTE
   const hours = Array.from({ length: (last - first) / 60 }, (_, index) => first + index * 60)
 
-  // The parts of this day a provider is off, as minutes of the day.
-  const offFor = (providerId: string) =>
-    (day.data?.timeOff ?? [])
-      .filter((entry) => entry.providerId === null || entry.providerId === providerId)
-      .map((entry) => {
-        const startDay = dayOf(entry.startsAt)
-        const endDay = dayOf(new Date(new Date(entry.endsAt).getTime() - 1))
-        if (startDay > date || endDay < date) return null
-        return {
-          id: entry.id,
-          from: startDay < date ? 0 : minuteOfDay(entry.startsAt),
-          to: endDay > date ? DAY_MINUTES : minuteOfDay(entry.endsAt) || DAY_MINUTES,
+  // ---- Dragging a booking to another time ----
+
+  // The booking in hand, and how far down it the hand took hold (so it lands where it is put,
+  // not where its top would be).
+  const dragged = useRef<{ booking: Booking; grab: number } | null>(null)
+  const [held, setHeld] = useState<Booking | null>(null)
+  const [target, setTarget] = useState<{ key: string; minute: number } | null>(null)
+  const [moving, setMoving] = useState(false)
+  // The minute of the day under the hand, in a column, to the quarter hour.
+  const minuteAt = (event: React.DragEvent<HTMLDivElement>, length: number) => {
+    const raw =
+      first +
+      (event.clientY - event.currentTarget.getBoundingClientRect().top) / PIXELS_PER_MINUTE -
+      (dragged.current?.grab ?? 0)
+    const snapped = Math.round(raw / SNAP_MINUTES) * SNAP_MINUTES
+    return Math.min(Math.max(first, snapped), Math.max(first, DAY_MINUTES - length))
+  }
+  const move = async (booking: Booking, column: Column, minute: number) => {
+    const startsAt = instantAt(column.date, clockOf(minute))
+    // A day's column is a provider's; a week's day keeps the provider the booking has.
+    const providerId = view === "day" ? column.providerId : null
+    if (startsAt === booking.startsAt && (!providerId || providerId === booking.providerId)) return
+    setMoving(true)
+    try {
+      await bookingService.reschedule(booking.id, { startsAt, providerId, force: false })
+      loaded.reload()
+      toast.success(
+        t("moved", {
+          name: booking.customerName,
+          day: format.day(column.date),
+          time: format.time(startsAt),
+        }),
+        {
+          // Put back where it was, whatever has been booked there since.
+          action: {
+            label: t("undo"),
+            onClick: () => {
+              void bookingService
+                .reschedule(booking.id, {
+                  startsAt: booking.startsAt,
+                  providerId: booking.providerId,
+                  force: true,
+                })
+                .then(() => loaded.reload())
+                .catch((error: unknown) => toast.error(errorText(error)))
+            },
+          },
         }
-      })
-      .filter((entry): entry is { id: string; from: number; to: number } => entry !== null)
+      )
+    } catch (error) {
+      toast.error(errorText(error))
+    } finally {
+      setMoving(false)
+    }
+  }
+
+  const step = view === "day" ? 1 : 7
+  const stale = loaded.loading && (loaded.data?.from !== from || loaded.data?.to !== to)
 
   return (
     <BookingPage
       title={t("title")}
-      subtitle={format.day(date)}
+      subtitle={
+        view === "day"
+          ? format.day(date)
+          : `${format.day(from, "short")} – ${format.day(to, "short")}`
+      }
       actions={
         <>
+          <div className="flex h-10 items-center rounded-[10px] border border-[#e1e7f0] bg-white p-0.5">
+            {(["day", "week"] as const).map((entry) => (
+              <button
+                key={entry}
+                type="button"
+                aria-pressed={view === entry}
+                onClick={() => setView(entry)}
+                className={cn(
+                  "h-full rounded-[8px] px-3 text-[13px] font-semibold transition",
+                  view === entry ? "bg-[#6d28d9] text-white" : "text-[#3b4a66] hover:bg-[#f7f9fc]"
+                )}
+              >
+                {t(`view.${entry}`)}
+              </button>
+            ))}
+          </div>
+          {view === "week" && providers.length > 1 ? (
+            <Choice
+              value={chosen ? chosen.id : EVERYONE}
+              onChange={setWho}
+              ariaLabel={t("whose")}
+              className="w-[170px]"
+              options={[
+                { value: EVERYONE, label: t("everyone") },
+                ...providers.map((entry) => ({ value: entry.id, label: entry.name })),
+              ]}
+            />
+          ) : null}
           <button
             type="button"
             className={ICON_BUTTON}
-            aria-label={t("previous")}
-            onClick={() => setDate(addDays(date, -1))}
+            aria-label={t(view === "day" ? "previous" : "previousWeek")}
+            onClick={() => setDate(addDays(date, -step))}
           >
             <ChevronRight className="size-4 rtl:rotate-0 ltr:rotate-180" />
           </button>
@@ -115,15 +354,15 @@ export function BookingCalendarPage() {
           <button
             type="button"
             className={ICON_BUTTON}
-            aria-label={t("next")}
-            onClick={() => setDate(addDays(date, 1))}
+            aria-label={t(view === "day" ? "next" : "nextWeek")}
+            onClick={() => setDate(addDays(date, step))}
           >
             <ChevronLeft className="size-4 rtl:rotate-0 ltr:rotate-180" />
           </button>
           <button
             type="button"
             className={SECONDARY_BUTTON}
-            disabled={date === today()}
+            disabled={days.includes(today())}
             onClick={() => setDate(today())}
           >
             {t("today")}
@@ -141,122 +380,220 @@ export function BookingCalendarPage() {
         </>
       }
     >
-      {board.failed || day.failed ? (
+      {board.failed || loaded.failed ? (
         <LoadFailed
           onRetry={() => {
             board.reload()
-            day.reload()
+            loaded.reload()
           }}
         />
-      ) : !board.ready || day.data === null ? (
+      ) : !board.ready || loaded.data === null ? (
         <Loading />
       ) : providers.length === 0 ? (
         <div className={PANEL}>
           <Empty title={t("noProvidersTitle")}>{t("noProvidersHint")}</Empty>
         </div>
       ) : (
-        <div className={cn(PANEL, "overflow-x-auto")}>
+        <>
+          {/* Faded while another day is on its way, so its bookings are not taken for this one's. */}
           <div
-            className="grid"
-            style={{
-              gridTemplateColumns: `64px repeat(${providers.length}, minmax(170px, 1fr))`,
-              minWidth: 64 + providers.length * 170,
-            }}
+            className={cn(
+              PANEL,
+              "overflow-x-auto transition-opacity",
+              stale || moving ? "pointer-events-none opacity-50" : null
+            )}
           >
-            <div className="sticky top-0 z-20 border-b border-[#e4e9f2] bg-[#f7f9fc]" />
-            {providers.map((provider) => {
-              const count = bookings.filter((booking) => booking.providerId === provider.id).length
-              return (
+            <div
+              className="grid"
+              style={{
+                gridTemplateColumns: `64px repeat(${columns.length}, minmax(${view === "day" ? 170 : 128}px, 1fr))`,
+                minWidth: 64 + columns.length * (view === "day" ? 170 : 128),
+              }}
+            >
+              <div className="sticky top-0 z-30 border-b border-[#e4e9f2] bg-[#f7f9fc]" />
+              {columns.map((column) => (
                 <div
-                  key={provider.id}
-                  className="sticky top-0 z-20 border-s border-b border-[#e4e9f2] bg-[#f7f9fc] px-3 py-2.5"
+                  key={column.key}
+                  className={cn(
+                    "sticky top-0 z-30 border-s border-b border-[#e4e9f2] bg-[#f7f9fc] px-3 py-2.5",
+                    view === "week" && column.date === today() && "bg-[#f1ebff]"
+                  )}
                 >
-                  <p className="truncate text-[13.5px] font-bold text-[#0b1738]">{provider.name}</p>
-                  <p className={cn("text-[11.5px]", MUTED)}>{t("count", { count })}</p>
-                </div>
-              )
-            })}
-
-            <div className="relative" style={{ height }}>
-              {hours.map((minute) => (
-                <span
-                  key={minute}
-                  className="absolute start-0 w-full -translate-y-1/2 px-2 text-[11px] text-[#98a2b3]"
-                  style={{ top: top(minute) }}
-                >
-                  {minute === first ? "" : format.clock(minute)}
-                </span>
-              ))}
-            </div>
-            {providers.map((provider) => {
-              const periods = provider.hours.filter((entry) => entry.weekday === weekday)
-              return (
-                <div
-                  key={provider.id}
-                  className="relative border-s border-[#e4e9f2] bg-[#f4f6fa]"
-                  style={{ height }}
-                >
-                  {periods.map((period) => (
+                  {view === "week" ? (
+                    // A day of the week opens as a day.
                     <button
-                      key={`${period.startMinute}-${period.endMinute}`}
                       type="button"
-                      disabled={!canManage}
-                      aria-label={t("bookWith", { name: provider.name })}
-                      title={canManage ? t("bookWith", { name: provider.name }) : undefined}
-                      onClick={() => board.openNew({ date, providerId: provider.id })}
-                      className="absolute inset-x-0 bg-white transition enabled:hover:bg-[#faf8ff]"
-                      style={{
-                        top: top(Math.max(first, period.startMinute)),
-                        height:
-                          (Math.min(last, period.endMinute) - Math.max(first, period.startMinute)) *
-                          PIXELS_PER_MINUTE,
+                      className="truncate text-[13.5px] font-bold text-[#0b1738] hover:text-[#6d28d9]"
+                      onClick={() => {
+                        setDate(column.date)
+                        setView("day")
                       }}
-                    />
-                  ))}
-                  {hours.map((minute) => (
-                    <span
-                      key={minute}
-                      className="pointer-events-none absolute inset-x-0 border-t border-[#eef1f6]"
-                      style={{ top: top(minute) }}
-                    />
-                  ))}
-                  {offFor(provider.id).map((off) => {
-                    const from = Math.max(first, off.from)
-                    const to = Math.min(last, off.to)
-                    if (to <= from) return null
-                    return (
+                    >
+                      {column.title}
+                    </button>
+                  ) : (
+                    <p className="truncate text-[13.5px] font-bold text-[#0b1738]">
+                      {column.title}
+                    </p>
+                  )}
+                  <p className={cn("text-[11.5px]", MUTED)}>{column.sub}</p>
+                </div>
+              ))}
+
+              <div className="relative" style={{ height }}>
+                {hours.map((minute) => (
+                  <span
+                    key={minute}
+                    className="absolute start-0 w-full -translate-y-1/2 px-2 text-[11px] text-[#98a2b3]"
+                    style={{ top: top(minute) }}
+                  >
+                    {minute === first ? "" : format.clock(minute)}
+                  </span>
+                ))}
+              </div>
+              {columns.map((column) => {
+                const lanes = lanesOf(column.bookings)
+                return (
+                  <div
+                    key={column.key}
+                    className="relative border-s border-[#e4e9f2] bg-[#f4f6fa]"
+                    style={{ height }}
+                    onDragOver={(event) => {
+                      if (!dragged.current) return
+                      event.preventDefault()
+                      const minute = minuteAt(event, lengthOf(dragged.current.booking))
+                      if (target?.key !== column.key || target.minute !== minute) {
+                        setTarget({ key: column.key, minute })
+                      }
+                    }}
+                    onDrop={(event) => {
+                      const inHand = dragged.current
+                      if (!inHand) return
+                      event.preventDefault()
+                      const minute = minuteAt(event, lengthOf(inHand.booking))
+                      dragged.current = null
+                      setHeld(null)
+                      setTarget(null)
+                      void move(inHand.booking, column, minute)
+                    }}
+                  >
+                    {column.open.map((period) => {
+                      const from = Math.max(first, period.from)
+                      const until = Math.min(last, period.to)
+                      if (until <= from) return null
+                      return (
+                        <button
+                          key={`${period.from}-${period.to}`}
+                          type="button"
+                          disabled={!canManage}
+                          aria-label={t("bookWith", { name: column.title })}
+                          title={canManage ? t("bookWith", { name: column.title }) : undefined}
+                          onClick={(event) => {
+                            // The time that was pressed, to the quarter hour before it.
+                            const pressed =
+                              from +
+                              (event.clientY - event.currentTarget.getBoundingClientRect().top) /
+                                PIXELS_PER_MINUTE
+                            const minute = Math.max(
+                              from,
+                              Math.floor(pressed / SNAP_MINUTES) * SNAP_MINUTES
+                            )
+                            board.openNew({
+                              date: column.date,
+                              providerId: column.providerId ?? undefined,
+                              time: clockOf(minute),
+                            })
+                          }}
+                          className="absolute inset-x-0 bg-white transition enabled:hover:bg-[#faf8ff]"
+                          style={{ top: top(from), height: (until - from) * PIXELS_PER_MINUTE }}
+                        />
+                      )
+                    })}
+                    {hours.map((minute) => (
                       <span
-                        key={off.id}
-                        className="pointer-events-none absolute inset-x-0 flex items-start justify-center bg-[repeating-linear-gradient(135deg,#eef1f6_0_8px,#f7f9fc_8px_16px)] pt-1 text-[11px] font-semibold text-[#667085]"
-                        style={{ top: top(from), height: (to - from) * PIXELS_PER_MINUTE }}
+                        key={minute}
+                        className="pointer-events-none absolute inset-x-0 border-t border-[#eef1f6]"
+                        style={{ top: top(minute) }}
+                      />
+                    ))}
+                    {column.off.map((off) => {
+                      const from = Math.max(first, off.from)
+                      const until = Math.min(last, off.to)
+                      if (until <= from) return null
+                      return (
+                        <span
+                          key={off.id}
+                          className="pointer-events-none absolute inset-x-0 flex items-start justify-center bg-[repeating-linear-gradient(135deg,#eef1f6_0_8px,#f7f9fc_8px_16px)] pt-1 text-[11px] font-semibold text-[#667085]"
+                          style={{ top: top(from), height: (until - from) * PIXELS_PER_MINUTE }}
+                        >
+                          {t("off")}
+                        </span>
+                      )
+                    })}
+                    {column.date === today() && nowMinute > first && nowMinute < last ? (
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-0 z-20 border-t-2 border-[#e11d48]"
+                        style={{ top: top(nowMinute) }}
+                      />
+                    ) : null}
+                    {/* Where the booking in hand would land. */}
+                    {held && target?.key === column.key ? (
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-1 z-20 rounded-[8px] border-2 border-dashed border-[#6d28d9] bg-[#6d28d9]/10 px-2 pt-0.5 text-[11.5px] font-bold text-[#5b21b6]"
+                        style={{
+                          top: top(target.minute),
+                          height: Math.max(22, lengthOf(held) * PIXELS_PER_MINUTE),
+                        }}
                       >
-                        {t("off")}
+                        {format.clock(target.minute)}
                       </span>
-                    )
-                  })}
-                  {bookings
-                    .filter((booking) => booking.providerId === provider.id)
-                    .map((booking, _, own) => {
+                    ) : null}
+                    {column.bookings.map((booking) => {
                       const start = minuteOfDay(booking.startsAt)
-                      // Bookings that share a start (a group session) sit side by side.
-                      const sharing = own.filter((other) => other.startsAt === booking.startsAt)
-                      const lane = sharing.indexOf(booking)
-                      const length =
-                        (new Date(booking.endsAt).getTime() -
-                          new Date(booking.startsAt).getTime()) /
-                        60_000
+                      const { lane, of } = lanes.get(booking.id) ?? { lane: 0, of: 1 }
+                      const length = lengthOf(booking)
+                      // Only a booking still to be attended can be moved by hand.
+                      const movable =
+                        canManage &&
+                        (booking.status === "pending" || booking.status === "confirmed")
                       return (
                         <button
                           key={booking.id}
                           type="button"
+                          draggable={movable}
+                          onDragStart={(event) => {
+                            dragged.current = {
+                              booking,
+                              grab:
+                                (event.clientY - event.currentTarget.getBoundingClientRect().top) /
+                                PIXELS_PER_MINUTE,
+                            }
+                            // A moment later: a browser drops a drag whose own element
+                            // changes while the drag is starting.
+                            setTimeout(() => setHeld(booking), 0)
+                            event.dataTransfer.effectAllowed = "move"
+                            event.dataTransfer.setData("text/plain", booking.id)
+                          }}
+                          onDragEnd={() => {
+                            dragged.current = null
+                            setHeld(null)
+                            setTarget(null)
+                          }}
                           onClick={() => board.openDetails(booking)}
+                          title={movable ? t("dragHint") : undefined}
                           className={cn(
                             "absolute z-10 overflow-hidden rounded-[8px] border-s-4 px-2 py-1 text-start shadow-sm transition hover:brightness-95",
+                            movable && "cursor-grab active:cursor-grabbing",
+                            // The one in hand lets what is under it take the drop.
+                            held?.id === booking.id && "opacity-40",
+                            held && held.id !== booking.id && "pointer-events-none",
                             STATUS_TINT[booking.status]
                           )}
                           style={{
-                            insetInlineStart: `calc(${(lane / sharing.length) * 100}% + 3px)`,
-                            width: `calc(${100 / sharing.length}% - 6px)`,
+                            insetInlineStart: `calc(${(lane / of) * 100}% + 3px)`,
+                            width: `calc(${100 / of}% - 6px)`,
                             top: top(start) + 1,
                             height: Math.max(26, length * PIXELS_PER_MINUTE - 2),
                             borderInlineStartColor: booking.serviceColor ?? "#6d28d9",
@@ -267,17 +604,22 @@ export function BookingCalendarPage() {
                           </span>
                           {length >= 40 ? (
                             <span className="block truncate text-[11.5px] opacity-80">
-                              {format.time(booking.startsAt)} · {booking.serviceName}
+                              {format.time(booking.startsAt)} ·{" "}
+                              {view === "week" && !chosen
+                                ? booking.providerName
+                                : booking.serviceName}
                             </span>
                           ) : null}
                         </button>
                       )
                     })}
-                </div>
-              )
-            })}
+                  </div>
+                )
+              })}
+            </div>
           </div>
-        </div>
+          {canManage ? <p className={cn("text-[12px]", MUTED)}>{t("dragNote")}</p> : null}
+        </>
       )}
       {board.windows}
     </BookingPage>

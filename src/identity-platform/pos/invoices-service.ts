@@ -21,6 +21,7 @@ import {
   EXCHANGE_BALANCE_CODE,
   EXCHANGE_CREDIT_CODE,
   exchangeMethods,
+  GIFT_CARD_CODE,
   type PosPaymentMethodsService,
 } from "./payment-methods-service"
 import { parseNoteLines, type NoteLine } from "./saved-notes-service"
@@ -1163,7 +1164,12 @@ export class PosInvoicesService {
         (method) =>
           app?.allowMethods?.includes(method.code) ? { ...method, enabled: true } : method
       ),
-      ...(exchange ? exchangeMethods() : []),
+      // The internal methods: an exchange's own, and any one an app names (a booking's gift
+      // card).
+      ...exchangeMethods().filter(
+        (method) =>
+          (exchange && method.code !== GIFT_CARD_CODE) || app?.allowMethods?.includes(method.code)
+      ),
     ]
     const methodByCode = new Map(methods.map((candidate) => [candidate.code, candidate]))
     for (const payment of input.payments) {
@@ -2004,7 +2010,9 @@ export class PosInvoicesService {
     // more than one (see migration 077_pos_invoice_return_payments.sql), so every line is checked.
     const paymentMethods = [
       ...(await this.paymentMethodsService.list(organizationId, invoiceRow.workspace_id)),
-      ...(options.exchange ? exchangeMethods() : []),
+      ...(options.exchange
+        ? exchangeMethods().filter((method) => method.code !== GIFT_CARD_CODE)
+        : []),
     ]
     const methodByCode = new Map(paymentMethods.map((method) => [method.code, method]))
     for (const payment of input.payments) {

@@ -125,6 +125,8 @@ export default function ReturnedInvoicesPage() {
       // An exchange's internal methods.
       ["exchange_credit", locale === "ar" ? "رصيد استبدال" : "Exchange credit"],
       ["exchange_balance", locale === "ar" ? "رصيد العميل" : "Customer balance"],
+      // The part of a booking's invoice paid with a gift card.
+      ["gift_card", locale === "ar" ? "بطاقة هدية" : "Gift card"],
     ])
     return (code: string) => map.get(code) ?? code
   }, [paymentMethods, locale])

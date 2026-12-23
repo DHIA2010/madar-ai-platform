@@ -113,6 +113,26 @@ function authHeaders(token: string) {
   return { "content-type": "application/json", authorization: `Bearer ${token}` }
 }
 
+// The visit's day has come: a booking is finished (or missed) on its day, not before it. The
+// answer puts the booking back at its own time, for the tests that count a day's bookings.
+async function arrived(bookingId: string) {
+  const kept = await database.query<{ starts_at: Date; ends_at: Date }>(
+    `select starts_at, ends_at from bookings where id = $1`,
+    [bookingId]
+  )
+  await database.query(`update bookings set starts_at = $2, ends_at = $3 where id = $1`, [
+    bookingId,
+    new Date(Date.now() - 60 * 60_000).toISOString(),
+    new Date(Date.now() - 30 * 60_000).toISOString(),
+  ])
+  return () =>
+    database.query(`update bookings set starts_at = $2, ends_at = $3 where id = $1`, [
+      bookingId,
+      new Date(kept.rows[0].starts_at).toISOString(),
+      new Date(kept.rows[0].ends_at).toISOString(),
+    ])
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- bodies are asserted field by field
 async function call<T = any>(method: string, path: string, token?: string, body?: unknown) {
   const response = await fetch(`${baseUrl}${path}`, {
@@ -361,13 +381,22 @@ describe("the Booking app", () => {
     })
     expect(back.body.code).toBe("BOOKING_TIME_TAKEN")
 
+    // A visit is finished on its day, not before it.
+    expect(
+      (await call("POST", `/v1/booking/bookings/${b.id}/status`, token, { status: "completed" }))
+        .body.code
+    ).toBe("BOOKING_NOT_YET")
+    const putBack = await arrived(b.id)
     await call("POST", `/v1/booking/bookings/${b.id}/status`, token, { status: "completed" })
+    await putBack()
     const paid = await call("POST", `/v1/booking/bookings/${b.id}/payment`, token, {
       paid: true,
       method: "cash",
     })
     expect(paid.body).toMatchObject({ status: "completed", paymentStatus: "paid" })
+    const putOtherBack = await arrived(other.body.id)
     await call("POST", `/v1/booking/bookings/${other.body.id}/status`, token, { status: "no_show" })
+    await putOtherBack()
 
     const overview = (await call("GET", `/v1/booking/overview?from=${DAY}&to=${DAY}`, token)).body
     expect(overview.totals).toMatchObject({
@@ -700,6 +729,7 @@ describe("the Booking app: what a booking costs and what follows it", () => {
     ).toMatchObject({ code: "BOOKING_COUPON_INVALID", details: { reason: "customer" } })
 
     // Finishing it earns points on what was paid; they then pay for part of the next visit.
+    await arrived(first.id)
     await call("POST", `/v1/booking/bookings/${first.id}/status`, token, { status: "completed" })
     const known = (await call("GET", "/v1/booking/customers/lookup?phone=0500000777", token)).body
     expect(known).toMatchObject({ name: "منى", points: 10 })
@@ -731,7 +761,22 @@ describe("the Booking app: what a booking costs and what follows it", () => {
     // Cancelling gives back the points spent; un-finishing the first takes back what it earned.
     await call("POST", `/v1/booking/bookings/${second.id}/status`, token, { status: "cancelled" })
     expect(await points()).toBe(10)
-    await call("POST", `/v1/booking/bookings/${first.id}/status`, token, { status: "cancelled" })
+    // A finished visit that has its tax invoice stays finished: the invoice is returned instead.
+    const refused = await call("POST", `/v1/booking/bookings/${first.id}/status`, token, {
+      status: "cancelled",
+    })
+    if ((await call("GET", `/v1/booking/bookings/${first.id}`, token)).body.invoiceId) {
+      expect(refused.body.code).toBe("BOOKING_INVOICED")
+      expect(await points()).toBe(10)
+      // Without an invoice it can still be undone.
+      await database.query(
+        `update bookings set invoice_id = null, invoice_number = null where id = $1`,
+        [first.id]
+      )
+      await call("POST", `/v1/booking/bookings/${first.id}/status`, token, {
+        status: "cancelled",
+      })
+    }
     expect(await points()).toBe(0)
     expect((await cards()).balance).toBe(50)
     expect((await call("GET", "/v1/booking/coupons", token)).body.items[0].usedCount).toBe(0)
@@ -822,9 +867,11 @@ describe("the Booking app: what a booking costs and what follows it", () => {
         comment,
       })
     expect((await review(5)).body.code).toBe("BOOKING_REVIEW_CLOSED")
+    const putBack = await arrived(booking.id)
     const done = await call("POST", `/v1/booking/bookings/${booking.id}/status`, token, {
       status: "completed",
     })
+    await putBack()
     // 30% of the 70 it was sold for.
     expect(done.body.commissionAmount).toBe(21)
     const overview = (await call("GET", `/v1/booking/overview?from=${DAY}&to=${DAY}`, token)).body
@@ -871,6 +918,7 @@ describe("the Booking app: what happens on its own", () => {
       (await call("POST", `/v1/booking/bookings/${booking.id}/invoice`, token)).body.code
     ).toBe("BOOKING_INVOICE_NOT_FINISHED")
 
+    await arrived(booking.id)
     const done = (
       await call("POST", `/v1/booking/bookings/${booking.id}/status`, token, {
         status: "completed",
@@ -1046,6 +1094,7 @@ describe("the Booking app: rooms, repeating bookings and the waiting list", () =
     expect(second.providerId).toBe(first.providerId)
     expect([first.price, second.price]).toEqual([70, 100])
 
+    await arrived(first.id)
     await call("POST", `/v1/booking/bookings/${first.id}/status`, token, { status: "completed" })
     const cancelled = await call("POST", `/v1/booking/series/${series.body.seriesId}/cancel`, token)
     // The finished visit stays; the two still to come go.
@@ -1520,6 +1569,7 @@ describe("the Booking app: rooms, repeating bookings and the waiting list", () =
     const booking = (
       await book(token, { serviceId: service.id, providerId: provider.id, startsAt: at("10:00") })
     ).body
+    await arrived(booking.id)
     const done = (
       await call("POST", `/v1/booking/bookings/${booking.id}/status`, token, {
         status: "completed",
@@ -1543,5 +1593,345 @@ describe("the Booking app: rooms, repeating bookings and the waiting list", () =
     expect(removed.ok).toBe(true)
     await expect.poll(async () => (await serviceNow()).productId).toBeNull()
     expect((await serviceNow()).name).toBe("مساج 45 دقيقة")
+  })
+})
+
+describe("the Booking app: one change at a time", () => {
+  it("gives a time to one of two customers who ask for it at once", async () => {
+    const { token } = await signIn("booking-race@madar.test", "Race")
+    const { haircut } = await salon(token)
+    await call("PUT", "/v1/booking/settings", token, {
+      slug: "race-salon",
+      onlineEnabled: true,
+      autoConfirm: true,
+    })
+    const ask = (name: string, phone: string) =>
+      call("POST", "/v1/public/booking/pages/race-salon/bookings", undefined, {
+        serviceId: haircut.id,
+        startsAt: at("16:00"),
+        customerName: name,
+        customerPhone: phone,
+      })
+    // Only سامي works at 16:00: one place, two people asking in the same moment.
+    const [one, two] = await Promise.all([ask("أحمد", "0500000101"), ask("بدر", "0500000102")])
+    expect([one.status, two.status].sort()).toEqual([201, 409])
+    expect([one.body.code, two.body.code]).toContain("BOOKING_TIME_TAKEN")
+    const kept = (await call("GET", `/v1/booking/bookings?from=${DAY}&to=${DAY}`, token)).body.items
+    expect(kept).toHaveLength(1)
+
+    // A customer books a time the page offers, never one in between.
+    const between = await call("POST", "/v1/public/booking/pages/race-salon/bookings", undefined, {
+      serviceId: haircut.id,
+      startsAt: at("10:10"),
+      customerName: "جاسم",
+      customerPhone: "0500000103",
+    })
+    expect(between.body.code).toBe("BOOKING_TIME_TAKEN")
+    // An impossible date is refused as a bad request, not as a crash.
+    expect(
+      (
+        await call(
+          "GET",
+          `/v1/public/booking/pages/race-salon/availability?serviceId=${haircut.id}&date=2026-13-45`
+        )
+      ).status
+    ).toBeLessThan(500)
+  })
+
+  it("gives a gift card's amount back once, however many times the cancel is sent", async () => {
+    const { token } = await signIn("booking-once@madar.test", "Once")
+    const { haircut, sami } = await salon(token)
+    const gift = (await call("POST", "/v1/booking/gift-cards", token, { amount: 100 })).body
+    const balance = async () =>
+      (await call("GET", "/v1/booking/gift-cards", token)).body.items.find(
+        (card: { id: string }) => card.id === gift.id
+      ).balance
+    const made = (
+      await book(token, {
+        serviceId: haircut.id,
+        providerId: sami.id,
+        startsAt: at("10:00"),
+        giftCode: gift.code,
+      })
+    ).body
+    expect(await balance()).toBe(20)
+    const cancel = () =>
+      call("POST", `/v1/booking/bookings/${made.id}/status`, token, { status: "cancelled" })
+    await Promise.all([cancel(), cancel(), cancel()])
+    expect(await balance()).toBe(100)
+
+    // Two bookings at once cannot both spend what is left on the card.
+    const spend = (time: string) =>
+      book(token, {
+        serviceId: haircut.id,
+        providerId: sami.id,
+        startsAt: at(time),
+        giftCode: gift.code,
+      })
+    const [first, second] = await Promise.all([spend("10:00"), spend("16:00")])
+    expect([first.status, second.status]).toEqual([201, 201])
+    // 100 on the card, two visits of 80: the second one gets only the 20 that is left.
+    expect([first.body.giftAmount, second.body.giftAmount].sort((a, b) => a - b)).toEqual([20, 80])
+    expect(await balance()).toBe(0)
+  })
+
+  it("reminds again after a move, joins touching hours, and finds a customer on any day", async () => {
+    const { token } = await signIn("booking-move@madar.test", "Move")
+    const { haircut, sami } = await salon(token)
+    const made = (
+      await book(token, {
+        serviceId: haircut.id,
+        providerId: sami.id,
+        startsAt: at("10:00"),
+        customerName: "ريم الحربي",
+        customerPhone: "0500000444",
+      })
+    ).body
+    await database.query(`update bookings set reminder_sent_at = now() where id = $1`, [made.id])
+    const moved = (
+      await call("POST", `/v1/booking/bookings/${made.id}/reschedule`, token, {
+        startsAt: at("16:00"),
+      })
+    ).body
+    expect(moved).toMatchObject({ startsAt: at("16:00"), reminderSentAt: null })
+
+    // 10:00-12:00 and 12:00-14:00 are one stretch: an hour from 11:30 fits across the join.
+    const split = (
+      await call("POST", "/v1/booking/providers", token, {
+        name: "نايف",
+        serviceIds: [haircut.id],
+        hours: [
+          { weekday: WEEKDAY, startMinute: 600, endMinute: 720 },
+          { weekday: WEEKDAY, startMinute: 720, endMinute: 840 },
+        ],
+      })
+    ).body
+    const offered = (
+      await call(
+        "GET",
+        `/v1/booking/availability?serviceId=${haircut.id}&date=${DAY}&providerId=${split.id}`,
+        token
+      )
+    ).body.slots
+    expect(times(offered)).toContain("11:30")
+    expect(
+      (
+        await book(token, {
+          serviceId: haircut.id,
+          providerId: split.id,
+          startsAt: at("11:30"),
+        })
+      ).status
+    ).toBe(201)
+
+    // Looking for a person looks through every day, not only the days asked for.
+    const far = new Date(Date.now() + 200 * 24 * 3600_000).toISOString().slice(0, 10)
+    const found = (
+      await call(
+        "GET",
+        `/v1/booking/bookings?from=${far}&to=${far}&search=${encodeURIComponent("0500000444")}`,
+        token
+      )
+    ).body.items
+    expect(found.map((entry: { customerName: string }) => entry.customerName)).toEqual([
+      "ريم الحربي",
+    ])
+  })
+})
+
+describe("the Booking app: the customer's own changes", () => {
+  it("shows which days have a free time, and lets a customer move their own booking", async () => {
+    const { token } = await signIn("booking-self@madar.test", "Self")
+    const { haircut, sami } = await salon(token)
+    await call("PUT", "/v1/booking/settings", token, {
+      slug: "self-salon",
+      onlineEnabled: true,
+      autoConfirm: true,
+      cancellationDeadlineMinutes: 60,
+      mapUrl: "https://maps.example.test/salon",
+    })
+    // The salon works one weekday: of the coming days only that one has times.
+    const days = (
+      await call("GET", `/v1/public/booking/pages/self-salon/days?serviceId=${haircut.id}`)
+    ).body.days as Array<{ date: string; times: number; first: string | null }>
+    expect(days.length).toBeGreaterThan(3)
+    expect(days.find((entry) => entry.date === DAY)).toMatchObject({ first: "10:00" })
+    expect(days.filter((entry) => entry.times > 0).every((entry) => entry.date >= DAY)).toBe(true)
+    expect(days[0].times).toBe(0)
+
+    const made = (
+      await call("POST", "/v1/public/booking/pages/self-salon/bookings", undefined, {
+        serviceId: haircut.id,
+        providerId: sami.id,
+        startsAt: at("10:00"),
+        customerName: "لمى السالم",
+        customerPhone: "0500000555",
+      })
+    ).body
+    expect(made.booking).toMatchObject({
+      canMove: true,
+      business: { mapUrl: "https://maps.example.test/salon" },
+    })
+    const key = made.token as string
+    // The times to move to count its own time as free, and keep to the person it chose.
+    const free = (await call("GET", `/v1/public/booking/manage/${key}/times?date=${DAY}`)).body
+      .slots as Array<{ time: string }>
+    expect(times(free)).toEqual(expect.arrayContaining(["10:00", "10:30", "16:00"]))
+    // Not a time the page does not offer...
+    expect(
+      (
+        await call("POST", `/v1/public/booking/manage/${key}/move`, undefined, {
+          startsAt: at("14:00"),
+        })
+      ).body.code
+    ).toBe("BOOKING_TIME_TAKEN")
+    // ...but one it does: moved, and still theirs to see.
+    const moved = await call("POST", `/v1/public/booking/manage/${key}/move`, undefined, {
+      startsAt: at("16:00"),
+    })
+    expect(moved.body).toMatchObject({ startsAt: at("16:00"), providerName: "سامي" })
+    const staff = (await call("GET", `/v1/booking/bookings?from=${DAY}&to=${DAY}`, token)).body
+      .items
+    expect(staff).toHaveLength(1)
+    expect(staff[0].startsAt).toBe(at("16:00"))
+
+    // Too close to the visit, it can no longer be moved from the link.
+    await database.query(`update bookings set starts_at = $2, ends_at = $3 where id = $1`, [
+      staff[0].id,
+      new Date(Date.now() + 20 * 60_000).toISOString(),
+      new Date(Date.now() + 80 * 60_000).toISOString(),
+    ])
+    expect(
+      (
+        await call("POST", `/v1/public/booking/manage/${key}/move`, undefined, {
+          startsAt: at("10:00"),
+        })
+      ).body.code
+    ).toBe("BOOKING_MOVE_CLOSED")
+  })
+})
+
+describe("the Booking app: the owner's numbers and the invoice's lines", () => {
+  it("puts a gift card on the invoice as its own line, and counts occupancy and who came back", async () => {
+    const { token, actor } = await signIn("booking-numbers@madar.test", "Numbers")
+    const { haircut, sami } = await salon(token)
+    await call("PUT", "/v1/booking/settings", token, { invoiceOnCompletion: true })
+    const gift = (await call("POST", "/v1/booking/gift-cards", token, { amount: 30 })).body
+    const visit = (
+      await book(token, {
+        serviceId: haircut.id,
+        providerId: sami.id,
+        startsAt: at("10:00"),
+        giftCode: gift.code,
+        customerName: "ريم",
+        customerPhone: "0500000881",
+      })
+    ).body
+    expect(visit).toMatchObject({ giftAmount: 30, price: 50 })
+    const putBack = await arrived(visit.id)
+    const done = (
+      await call("POST", `/v1/booking/bookings/${visit.id}/status`, token, {
+        status: "completed",
+      })
+    ).body
+    await putBack()
+    expect(done.invoiceNumber).toMatch(/^INV-/)
+    // The whole visit is invoiced; 30 of it under "gift card", the rest under the staff's method.
+    const lines = await database.query<{ payment_method_code: string; amount: string }>(
+      `select p.payment_method_code, p.amount from pos_invoice_payments p
+         join pos_invoices i on i.id = p.invoice_id
+        where i.organization_id = $1 order by p.amount`,
+      [actor.organizationId]
+    )
+    expect(lines.rows.map((row) => [row.payment_method_code, Number(row.amount)])).toEqual([
+      ["gift_card", 30],
+      ["cash", 50],
+    ])
+
+    // A second customer the same day; ريم had come once before the day counted.
+    await book(token, {
+      serviceId: haircut.id,
+      providerId: sami.id,
+      startsAt: at("16:00"),
+      customerName: "هند",
+      customerPhone: "0500000882",
+    })
+    const earlier = (
+      await book(token, {
+        serviceId: haircut.id,
+        providerId: sami.id,
+        startsAt: at("11:30"),
+        customerName: "ريم",
+        customerPhone: "+966500000881",
+      })
+    ).body
+    await database.query(`update bookings set starts_at = $2, ends_at = $3 where id = $1`, [
+      earlier.id,
+      new Date(Date.now() - 40 * 24 * 3600_000).toISOString(),
+      new Date(Date.now() - 40 * 24 * 3600_000 + 3600_000).toISOString(),
+    ])
+    const { totals, providers } = (
+      await call("GET", `/v1/booking/overview?from=${DAY}&to=${DAY}`, token)
+    ).body
+    // Two one-hour visits; سامي works 5 hours that day and فهد 3.
+    expect(totals).toMatchObject({
+      bookedMinutes: 120,
+      workingMinutes: 480,
+      occupancy: 0.25,
+      newCustomers: 1,
+      returningCustomers: 1,
+    })
+    expect(providers.find((entry: { name: string }) => entry.name === "سامي").occupancy).toBe(0.4)
+  })
+})
+
+describe("the Booking app: the customer's account", () => {
+  it("lets a customer rename themselves, and says what each of their bookings allows", async () => {
+    const { token } = await signIn("booking-profile@madar.test", "Profile")
+    const { haircut, sami } = await salon(token)
+    await call("PUT", "/v1/booking/settings", token, {
+      slug: "profile-salon",
+      onlineEnabled: true,
+      autoConfirm: true,
+    })
+    const made = (
+      await call("POST", "/v1/public/booking/pages/profile-salon/bookings", undefined, {
+        serviceId: haircut.id,
+        providerId: sami.id,
+        startsAt: at("10:00"),
+        customerName: "لمى السالم",
+        customerPhone: "0500000666",
+      })
+    ).body
+    const key = made.accountToken as string
+    const mine = (await call("GET", `/v1/public/booking/pages/profile-salon/account/${key}`)).body
+    expect(mine).toMatchObject({ name: "لمى السالم", visits: 0, plans: [] })
+    expect(mine.upcoming[0]).toMatchObject({
+      serviceId: haircut.id,
+      canMove: true,
+      canCancel: true,
+      rating: null,
+    })
+    // Too short a name is refused; a real one is kept.
+    const rename = (name: string) =>
+      call("POST", `/v1/public/booking/pages/profile-salon/account/${key}/profile`, undefined, {
+        name,
+      })
+    expect((await rename("ل")).status).toBeGreaterThanOrEqual(400)
+    expect((await rename("لمى بنت سالم")).body.name).toBe("لمى بنت سالم")
+    expect(
+      (await call("GET", `/v1/public/booking/pages/profile-salon/account/${key}`)).body.name
+    ).toBe("لمى بنت سالم")
+    // Another page's address does not open this account.
+    expect(
+      (
+        await call(
+          "POST",
+          "/v1/public/booking/pages/other/account/" + key + "/profile",
+          undefined,
+          { name: "آخر" }
+        )
+      ).status
+    ).toBe(404)
   })
 })

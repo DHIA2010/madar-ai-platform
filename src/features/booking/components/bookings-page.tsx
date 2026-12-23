@@ -121,6 +121,7 @@ export function BookingListPage() {
         </div>
       </div>
 
+      {needle ? <p className={cn("text-[12.5px]", MUTED)}>{t("searchAll")}</p> : null}
       <div className={cn(PANEL, "overflow-hidden")}>
         {bookings.failed ? (
           <LoadFailed onRetry={bookings.reload} />
@@ -129,7 +130,10 @@ export function BookingListPage() {
         ) : bookings.data.length === 0 ? (
           <Empty title={t("emptyTitle")}>{t("emptyHint")}</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          // Faded while the answer to a new filter is on its way.
+          <div
+            className={cn("overflow-x-auto transition-opacity", bookings.loading && "opacity-50")}
+          >
             <table className="w-full min-w-[820px] border-collapse">
               <thead>
                 <tr>

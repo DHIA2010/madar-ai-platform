@@ -13,9 +13,9 @@ import { accountMemory } from "../services/account-memory"
 import { publicBookingService } from "../services/booking.service"
 
 const FIELD =
-  "h-12 w-full rounded-[12px] border border-[#d5dbe7] bg-white px-4 text-center text-[17px] font-bold tracking-wide outline-none focus:border-[var(--bk-accent)]"
+  "h-[52px] w-full rounded-[14px] border border-[#dfe3ec] bg-white px-4 text-center text-[17px] font-bold tracking-wide outline-none transition focus:border-[var(--bk-accent)] focus:ring-4 focus:ring-[color-mix(in_srgb,var(--bk-accent)_14%,transparent)]"
 const BUTTON =
-  "inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[var(--bk-accent)] px-5 text-[15px] font-bold text-white disabled:opacity-50"
+  "inline-flex h-[52px] w-full items-center justify-center gap-2 rounded-[14px] bg-[var(--bk-accent)] px-5 text-[15.5px] font-extrabold text-white disabled:opacity-50"
 // How long before another code can be asked for.
 const RESEND_SECONDS = 60
 

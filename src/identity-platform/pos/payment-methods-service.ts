@@ -138,11 +138,16 @@ export const PAYMENT_METHOD_CATALOG: PaymentMethodCatalogEntry[] = [
 //   invoice at once, so no money moves for it;
 // - the customer balance credit: what is left over when the new items cost less, kept on the
 //   customer's account ("prepaid", the same balance a wallet spends).
+//
+// And one a booking's invoice uses: the part of a visit paid with a gift card. The money came in
+// when the card was bought, so nothing reaches the drawer for it at the visit.
 export const EXCHANGE_CREDIT_CODE = "exchange_credit"
 export const EXCHANGE_BALANCE_CODE = "exchange_balance"
+export const GIFT_CARD_CODE = "gift_card"
 export const EXCHANGE_METHOD_NAMES: Record<string, string> = {
   [EXCHANGE_CREDIT_CODE]: "رصيد استبدال",
   [EXCHANGE_BALANCE_CODE]: "رصيد العميل (استبدال)",
+  [GIFT_CARD_CODE]: "بطاقة هدية",
 }
 
 export function exchangeMethods(): PaymentMethodView[] {
@@ -160,7 +165,11 @@ export function exchangeMethods(): PaymentMethodView[] {
     merchantId: null,
     apiKey: null,
   })
-  return [make(EXCHANGE_CREDIT_CODE, "wallet", 900), make(EXCHANGE_BALANCE_CODE, "prepaid", 901)]
+  return [
+    make(EXCHANGE_CREDIT_CODE, "wallet", 900),
+    make(EXCHANGE_BALANCE_CODE, "prepaid", 901),
+    make(GIFT_CARD_CODE, "wallet", 902),
+  ]
 }
 
 export interface PaymentMethodView {

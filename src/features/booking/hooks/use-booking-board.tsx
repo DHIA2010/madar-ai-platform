@@ -4,7 +4,7 @@
 // windows a booking is taken and handled in. A screen asks for `openNew` or `openDetails`, puts
 // `windows` somewhere in its output, and reloads its own bookings whenever `version` changes.
 
-import { useCallback, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 
 import { BookingDetails } from "../components/booking-details"
 import { BookingDialog } from "../components/booking-dialog"
@@ -19,7 +19,12 @@ export interface NewBooking {
   serviceId?: string
   customerName?: string
   customerPhone?: string
+  // The time pressed on the calendar ("HH:MM").
+  time?: string
 }
+
+// How often an open screen asks again, so an online booking shows up by itself.
+const REFRESH_MS = 45_000
 
 export function useBookingBoard() {
   const base = useLoad(
@@ -38,6 +43,22 @@ export function useBookingBoard() {
   const [moving, setMoving] = useState<Booking | null>(null)
   const [viewing, setViewing] = useState<Booking | null>(null)
   const bump = useCallback(() => setVersion((value) => value + 1), [])
+
+  // A screen left open at reception stays true: it asks again every little while, and at once
+  // when the person comes back to it -- never while it is hidden.
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === "visible") bump()
+    }
+    const timer = setInterval(refresh, REFRESH_MS)
+    document.addEventListener("visibilitychange", refresh)
+    window.addEventListener("focus", refresh)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener("visibilitychange", refresh)
+      window.removeEventListener("focus", refresh)
+    }
+  }, [bump])
 
   const services = base.data?.services ?? []
   const providers = base.data?.providers ?? []
@@ -70,6 +91,16 @@ export function useBookingBoard() {
           bump()
         }}
         onMove={(booking) => setMoving(booking)}
+        onBookAgain={(booking) => {
+          setViewing(null)
+          setAfterSave(null)
+          setCreating({
+            serviceId: booking.serviceId,
+            providerId: booking.providerId,
+            customerName: booking.customerName,
+            customerPhone: booking.customerPhone ?? undefined,
+          })
+        }}
       />
     </>
   )
@@ -86,7 +117,15 @@ export function useBookingBoard() {
       setAfterSave(then ? () => then : null)
       setCreating(initial)
     },
-    openDetails: (booking: Booking) => setViewing(booking),
+    // Shown at once from the list, then as it stands now: the customer may have cancelled or
+    // moved it since the list was read.
+    openDetails: (booking: Booking) => {
+      setViewing(booking)
+      bookingService
+        .booking(booking.id)
+        .then((fresh) => setViewing((current) => (current?.id === fresh.id ? fresh : current)))
+        .catch(() => undefined)
+    },
     windows,
   }
 }

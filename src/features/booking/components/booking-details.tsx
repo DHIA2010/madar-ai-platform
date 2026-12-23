@@ -4,11 +4,13 @@
 // with it -- confirm, finish, mark a no-show, cancel, bring back, move, record payment, and send
 // the customer a confirmation or a reminder on WhatsApp from the staff's own phone. Finishing a
 // visit issues its tax invoice, and the box that then appears prints it or sends it on WhatsApp.
+// What cannot be taken back with a tap (giving money back, cancelling a whole series) asks first.
 
 import { useEffect, useState } from "react"
 import { useTranslations } from "next-intl"
 import {
   CalendarClock,
+  CalendarPlus,
   Check,
   CircleDollarSign,
   Copy,
@@ -18,6 +20,7 @@ import {
   Printer,
   ReceiptText,
   RotateCcw,
+  Star,
   UserX,
   X,
 } from "lucide-react"
@@ -31,7 +34,13 @@ import { AppDialog } from "@/components/app"
 import { posInvoicesService } from "@/features/pos"
 import { useWorkspace } from "@/features/workspace"
 
-import { dayOf, useBookingAccess, useBookingError, useBookingFormat } from "../hooks/use-booking"
+import {
+  dayOf,
+  today,
+  useBookingAccess,
+  useBookingError,
+  useBookingFormat,
+} from "../hooks/use-booking"
 import { bookingService } from "../services/booking.service"
 import { whatsAppNumber } from "../services/whatsapp-number"
 import type { Booking, BookingStatus } from "../types/booking.types"
@@ -55,12 +64,15 @@ export function BookingDetails({
   onClose,
   onChanged,
   onMove,
+  onBookAgain,
 }: {
   booking: Booking | null
   businessName: string | null
   onClose: () => void
   onChanged: (booking: Booking) => void
   onMove: (booking: Booking) => void
+  // A new booking for the same customer, the same service and person filled in.
+  onBookAgain?: (booking: Booking) => void
 }) {
   const t = useTranslations("booking.details")
   const format = useBookingFormat()
@@ -71,12 +83,18 @@ export function BookingDetails({
   const [cancelling, setCancelling] = useState(false)
   const [reason, setReason] = useState("")
   const [notes, setNotes] = useState("")
+  // The question being asked before something that cannot be taken back, and the choice of how
+  // a payment was made.
+  const [asking, setAsking] = useState<"refund" | "series" | null>(null)
+  const [paying, setPaying] = useState(false)
 
   useEffect(() => {
     setCancelling(false)
+    setAsking(null)
+    setPaying(false)
     setReason("")
     setNotes(booking?.notes ?? "")
-  }, [booking?.id, booking?.notes])
+  }, [booking?.id, booking?.notes, booking?.status])
 
   if (!booking) return null
 
@@ -101,17 +119,24 @@ export function BookingDetails({
   const link = `${window.location.origin}${ROUTES.publicBookingManage(booking.publicToken)}`
   const business = businessName || currentOrganization?.name || ""
   const number = booking.customerPhone ? whatsAppNumber(booking.customerPhone) : null
-  const message = (kind: "confirm" | "remind") =>
-    t(kind === "confirm" ? "whatsappConfirm" : "whatsappRemind", {
-      name: booking.customerName,
-      business,
-      service: booking.serviceName,
-      day: format.day(dayOf(booking.startsAt)),
-      time: format.time(booking.startsAt),
-      provider: booking.providerName,
-      link,
-    })
-  const whatsApp = (kind: "confirm" | "remind") => {
+  const message = (kind: "confirm" | "remind" | "review") =>
+    t(
+      kind === "confirm"
+        ? "whatsappConfirm"
+        : kind === "remind"
+          ? "whatsappRemind"
+          : "whatsappReview",
+      {
+        name: booking.customerName,
+        business,
+        service: booking.serviceName,
+        day: format.day(dayOf(booking.startsAt)),
+        time: format.time(booking.startsAt),
+        provider: booking.providerName,
+        link,
+      }
+    )
+  const whatsApp = (kind: "confirm" | "remind" | "review") => {
     if (!number) return
     window.open(
       `https://wa.me/${number}?text=${encodeURIComponent(message(kind))}`,
@@ -159,6 +184,8 @@ export function BookingDetails({
   }
 
   const open = booking.status === "pending" || booking.status === "confirmed"
+  // A visit is finished or missed on its day (or after it), not before.
+  const onItsDay = dayOf(booking.startsAt) <= today()
   const spinner = (key: string) =>
     busy === key ? <Loader2 className="size-4 animate-spin" /> : null
 
@@ -252,16 +279,39 @@ export function BookingDetails({
                 {t("refundedOnline", { amount: format.money(booking.refundedOnline) })}
               </span>
             ) : canManage ? (
-              <button
-                type="button"
-                className="ms-2 text-[12.5px] font-semibold text-[#b42318] underline"
-                disabled={busy !== null}
-                onClick={() =>
-                  void run("refund", () => bookingService.refund(booking.id), t("refunded"))
-                }
-              >
-                {t("refund")}
-              </button>
+              asking === "refund" ? (
+                <span className="mt-1.5 block rounded-[10px] bg-[#fef3f2] p-2 text-[12.5px] font-semibold text-[#b42318]">
+                  {t("refundAsk", { amount: format.money(booking.paidOnline) })}
+                  <span className="mt-1.5 flex justify-end gap-2">
+                    <button
+                      type="button"
+                      className="h-8 rounded-[8px] border border-[#e1e7f0] bg-white px-3 text-[#344054]"
+                      onClick={() => setAsking(null)}
+                    >
+                      {t("keep")}
+                    </button>
+                    <button
+                      type="button"
+                      className="h-8 rounded-[8px] bg-[#d92d20] px-3 text-white disabled:opacity-60"
+                      disabled={busy !== null}
+                      onClick={() =>
+                        void run("refund", () => bookingService.refund(booking.id), t("refunded"))
+                      }
+                    >
+                      {t("yes")}
+                    </button>
+                  </span>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="ms-2 text-[12.5px] font-semibold text-[#b42318] underline"
+                  disabled={busy !== null}
+                  onClick={() => setAsking("refund")}
+                >
+                  {t("refund")}
+                </button>
+              )
             ) : null}
           </Line>
         ) : booking.paymentDue > 0 && booking.status === "pending" ? (
@@ -282,26 +332,49 @@ export function BookingDetails({
         {booking.seriesId ? (
           <Line label={t("series")}>
             {t("seriesPart")}
-            {canManage ? (
+            {canManage && asking !== "series" ? (
               <button
                 type="button"
                 className="ms-2 text-[12.5px] font-semibold text-[#b42318] underline"
                 disabled={busy !== null}
-                onClick={() => {
-                  if (!booking.seriesId) return
-                  setBusy("series")
-                  bookingService
-                    .cancelSeries(booking.seriesId)
-                    .then(async ({ cancelled }) => {
-                      toast.success(t("seriesCancelled", { count: cancelled }))
-                      onChanged(await bookingService.setNotes(booking.id, booking.notes))
-                    })
-                    .catch((error: unknown) => toast.error(errorText(error)))
-                    .finally(() => setBusy(null))
-                }}
+                onClick={() => setAsking("series")}
               >
                 {t("cancelSeries")}
               </button>
+            ) : null}
+            {canManage && asking === "series" ? (
+              <span className="mt-1.5 block rounded-[10px] bg-[#fef3f2] p-2 text-[12.5px] font-semibold text-[#b42318]">
+                {t("seriesAsk")}
+                <span className="mt-1.5 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    className="h-8 rounded-[8px] border border-[#e1e7f0] bg-white px-3 text-[#344054]"
+                    onClick={() => setAsking(null)}
+                  >
+                    {t("keep")}
+                  </button>
+                  <button
+                    type="button"
+                    className="h-8 rounded-[8px] bg-[#d92d20] px-3 text-white disabled:opacity-60"
+                    disabled={busy !== null}
+                    onClick={() => {
+                      if (!booking.seriesId) return
+                      setAsking(null)
+                      setBusy("series")
+                      bookingService
+                        .cancelSeries(booking.seriesId)
+                        .then(async ({ cancelled }) => {
+                          toast.success(t("seriesCancelled", { count: cancelled }))
+                          onChanged(await bookingService.setNotes(booking.id, booking.notes))
+                        })
+                        .catch((error: unknown) => toast.error(errorText(error)))
+                        .finally(() => setBusy(null))
+                    }}
+                  >
+                    {t("yes")}
+                  </button>
+                </span>
+              </span>
             ) : null}
           </Line>
         ) : null}
@@ -383,6 +456,13 @@ export function BookingDetails({
 
           {cancelling ? (
             <div className="mt-3 rounded-[12px] bg-[#fef3f2] p-3">
+              {booking.paidOnline - booking.refundedOnline > 0 ? (
+                <p className="mb-2 text-[12.5px] font-semibold leading-5 text-[#93370d]">
+                  {t("cancelPaidNote", {
+                    amount: format.money(booking.paidOnline - booking.refundedOnline),
+                  })}
+                </p>
+              ) : null}
               <label
                 className="mb-1.5 block text-[12.5px] font-semibold text-[#b42318]"
                 htmlFor="details-reason"
@@ -429,10 +509,10 @@ export function BookingDetails({
                   {t("confirm")}
                 </button>
               ) : null}
-              {booking.status === "confirmed" ? (
+              {open && onItsDay ? (
                 <button
                   type="button"
-                  className={PRIMARY_BUTTON}
+                  className={booking.status === "confirmed" ? PRIMARY_BUTTON : SECONDARY_BUTTON}
                   disabled={busy !== null}
                   onClick={() => void status("completed", t("done.completed"))}
                 >
@@ -451,11 +531,13 @@ export function BookingDetails({
                 className={SECONDARY_BUTTON}
                 disabled={busy !== null}
                 onClick={() =>
-                  void run(
-                    "payment",
-                    () => bookingService.setPayment(booking.id, booking.paymentStatus !== "paid"),
-                    booking.paymentStatus === "paid" ? t("done.unpaid") : t("done.paid")
-                  )
+                  booking.paymentStatus === "paid"
+                    ? void run(
+                        "payment",
+                        () => bookingService.setPayment(booking.id, false),
+                        t("done.unpaid")
+                      )
+                    : setPaying((now) => !now)
                 }
               >
                 {spinner("payment") ?? <CircleDollarSign className="size-4" />}
@@ -484,7 +566,7 @@ export function BookingDetails({
                   {t("issueInvoice")}
                 </button>
               ) : null}
-              {booking.status === "confirmed" ? (
+              {booking.status === "confirmed" && onItsDay ? (
                 <button
                   type="button"
                   className={SECONDARY_BUTTON}
@@ -494,6 +576,28 @@ export function BookingDetails({
                   {spinner("no_show") ?? <UserX className="size-4" />}
                   {t("noShow")}
                 </button>
+              ) : null}
+              {paying && booking.paymentStatus !== "paid" ? (
+                <div className="flex w-full flex-wrap items-center gap-2 rounded-[12px] bg-[#f7f9fc] p-2.5">
+                  <span className="text-[12.5px] font-semibold text-[#344054]">{t("payHow")}</span>
+                  {(["cash", "mada", "bank_transfer"] as const).map((method) => (
+                    <button
+                      key={method}
+                      type="button"
+                      className={cn(SECONDARY_BUTTON, "h-9")}
+                      disabled={busy !== null}
+                      onClick={() =>
+                        void run(
+                          "payment",
+                          () => bookingService.setPayment(booking.id, true, method),
+                          t("done.paid")
+                        )
+                      }
+                    >
+                      {t(`methods.${method}`)}
+                    </button>
+                  ))}
+                </div>
               ) : null}
               {open ? (
                 <button type="button" className={DANGER_BUTTON} onClick={() => setCancelling(true)}>
@@ -514,6 +618,35 @@ export function BookingDetails({
             </div>
           )}
         </>
+      ) : null}
+
+      {booking.status === "completed" || booking.status === "no_show" ? (
+        <div className="mt-4 rounded-[12px] bg-[#f7f9fc] p-3">
+          <p className="text-[12.5px] font-semibold text-[#344054]">{t("afterVisit")}</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {booking.status === "completed" && booking.publicToken ? (
+              <button
+                type="button"
+                className={cn(SECONDARY_BUTTON, "text-[#137a41]")}
+                disabled={!number}
+                onClick={() => whatsApp("review")}
+              >
+                <Star className="size-4" />
+                {t("askReview")}
+              </button>
+            ) : null}
+            {canManage && onBookAgain ? (
+              <button
+                type="button"
+                className={SECONDARY_BUTTON}
+                onClick={() => onBookAgain(booking)}
+              >
+                <CalendarPlus className="size-4" />
+                {t("bookAgain")}
+              </button>
+            ) : null}
+          </div>
+        </div>
       ) : null}
 
       <div className="mt-4 rounded-[12px] bg-[#f7f9fc] p-3">
@@ -537,16 +670,18 @@ export function BookingDetails({
             <MessageCircle className="size-4" />
             {t("sendReminder")}
           </button>
-          <button
-            type="button"
-            className={SECONDARY_BUTTON}
-            onClick={() => {
-              void navigator.clipboard.writeText(link).then(() => toast.success(t("linkCopied")))
-            }}
-          >
-            <Copy className="size-4" />
-            {t("copyLink")}
-          </button>
+          {booking.publicToken ? (
+            <button
+              type="button"
+              className={SECONDARY_BUTTON}
+              onClick={() => {
+                void navigator.clipboard.writeText(link).then(() => toast.success(t("linkCopied")))
+              }}
+            >
+              <Copy className="size-4" />
+              {t("copyLink")}
+            </button>
+          ) : null}
         </div>
         {number ? null : <p className={cn("mt-2 text-[12px]", MUTED)}>{t("noPhone")}</p>}
         {booking.confirmationSentAt || booking.reminderSentAt ? (

@@ -169,21 +169,31 @@ export class BookingAccounts {
       throw SIGN_IN_ERRORS.wait()
     }
     if (recent.rows.length >= CODES_PER_DAY_PER_BUSINESS) throw SIGN_IN_ERRORS.unavailable()
-    if (!(await this.known(organizationId, key))) return answer
-
+    const known = await this.known(organizationId, key)
     const id = randomUUID()
     const code = String(randomInt(0, 1_000_000)).padStart(6, "0")
+    // Every request is written down, for a number the business knows or not, so the "wait a
+    // minute" answer is the same for both and tells nobody whose numbers have booked here. An
+    // unknown number's row holds a code nobody was sent.
     await this.db.query(
       `INSERT INTO booking_sign_in_codes
          (id, organization_id, phone_key, code_hash, expires_at, created_at)
        VALUES ($1, $2, $3, $4, $5, $6)`,
-      [id, organizationId, key, hashCode(id, code), new Date(nowMs + CODE_LIFE_MS), this.now()]
+      [
+        id,
+        organizationId,
+        key,
+        hashCode(id, known ? code : randomUUID()),
+        new Date(nowMs + CODE_LIFE_MS),
+        this.now(),
+      ]
     )
-    try {
-      await this.codeSender.send(organizationId, key, code)
-    } catch (error) {
-      // A number that is not on WhatsApp, say. The page is told the same as ever.
-      console.error("booking.sign_in_code_failed", error)
+    // Not waited for: the answer takes as long whether a message went out or not.
+    if (known) {
+      void this.codeSender.send(organizationId, key, code).catch((error: unknown) => {
+        // A number that is not on WhatsApp, say. The page is told the same as ever.
+        console.error("booking.sign_in_code_failed", error)
+      })
     }
     return answer
   }
@@ -205,20 +215,20 @@ export class BookingAccounts {
       [organizationId, key]
     )
     const sent = codes.rows[0]
-    if (
-      !sent ||
-      new Date(iso(sent.expires_at)).getTime() < this.now().getTime() ||
-      Number(sent.attempts) >= CODE_TRIES
-    ) {
+    if (!sent || new Date(iso(sent.expires_at)).getTime() < this.now().getTime()) {
       throw SIGN_IN_ERRORS.wrong()
     }
+    // The try is counted before the code is looked at, in one statement: many guesses sent at
+    // once cannot all slip under the limit.
+    const counted = await this.db.query(
+      `UPDATE booking_sign_in_codes SET attempts = attempts + 1
+        WHERE id = $1 AND attempts < $2 RETURNING id`,
+      [sent.id, CODE_TRIES]
+    )
+    if (counted.rows.length === 0) throw SIGN_IN_ERRORS.wrong()
     const given = Buffer.from(hashCode(String(sent.id), input.code.trim()))
     const kept = Buffer.from(String(sent.code_hash))
     if (given.length !== kept.length || !timingSafeEqual(given, kept)) {
-      await this.db.query(
-        `UPDATE booking_sign_in_codes SET attempts = attempts + $2 WHERE id = $1`,
-        [sent.id, 1]
-      )
       throw SIGN_IN_ERRORS.wrong()
     }
     await this.db.query(`UPDATE booking_sign_in_codes SET used_at = $2 WHERE id = $1`, [
@@ -482,17 +492,44 @@ export class BookingAccounts {
         startsAt: view.startsAt,
         endsAt: view.endsAt,
         price: view.price,
+        serviceId: view.serviceId,
         needsPayment: view.payment !== null,
         canCancel: view.canCancel,
+        canMove: view.canMove,
         canReview: view.canReview && view.review === null,
+        rating: view.review?.rating ?? null,
       })
     }
+    // The packages and memberships bought for this number: only for a number that was proved,
+    // since they are worth money.
+    const plans =
+      account.verified_at && account.phone
+        ? (
+            await this.bookings.extras.listCustomerPlans(organizationId, {
+              phone: String(account.phone),
+            })
+          )
+            .filter((plan) => plan.status === "active")
+            .map((plan) => ({
+              id: plan.id,
+              name: plan.planName,
+              kind: plan.kind,
+              usesTotal: plan.usesTotal,
+              usesLeft: plan.usesLeft,
+              expiresOn: plan.expiresOn,
+              usable: plan.usable,
+            }))
+        : []
     const nowMs = this.now().getTime()
     const open = (status: string) => status === "pending" || status === "confirmed"
     return {
       name: String(account.name),
       phone: account.phone ? String(account.phone) : null,
       verified: Boolean(account.verified_at),
+      memberSince: iso(account.created_at),
+      // Visits that were finished, of the ones listed.
+      visits: bookings.filter((entry) => entry.status === "completed").length,
+      plans,
       upcoming: bookings
         .filter((entry) => open(entry.status) && new Date(entry.endsAt).getTime() >= nowMs)
         .reverse(),
@@ -509,6 +546,16 @@ export class BookingAccounts {
       notices,
       unread: notices.filter((notice) => !notice.read).length,
     }
+  }
+
+  // The name the customer goes by on this page, changed by them.
+  async rename(slug: string, token: string, name: string) {
+    const account = await this.accountRow(slug, token)
+    await this.db.query(`UPDATE booking_accounts SET name = $2 WHERE id = $1`, [
+      account.id,
+      name.trim().slice(0, 120),
+    ])
+    return this.brief(slug, token)
   }
 
   async markRead(slug: string, token: string): Promise<void> {

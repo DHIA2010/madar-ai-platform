@@ -35,6 +35,8 @@ export interface BookingSettings {
   reviewsEnabled: boolean
   whatsappConfirmation: boolean
   whatsappReminder: boolean
+  // A review asked for on WhatsApp a couple of hours after a finished visit.
+  whatsappReview: boolean
   reminderHoursBefore: number
   invoiceOnCompletion: boolean
   calendarToken: string | null
@@ -369,6 +371,14 @@ export interface BookingOverview {
   range: { from: string; to: string }
   totals: {
     bookings: number
+    // The working time that was booked: minutes booked, minutes the staff were there to be
+    // booked, and the share (null when nobody's hours are set or the period is too long).
+    bookedMinutes: number
+    workingMinutes: number
+    occupancy: number | null
+    // People who came for the first time in the period, and people who had come before.
+    newCustomers: number
+    returningCustomers: number
     pending: number
     confirmed: number
     completed: number
@@ -386,6 +396,7 @@ export interface BookingOverview {
     name: string
     bookings: number
     bookedMinutes: number
+    occupancy: number | null
     value: number
     commission: number
   }>
@@ -444,6 +455,7 @@ export interface PublicBooking {
   // Empty when the customer chose "anyone available": decided on arrival.
   providerName: string | null
   customerName: string
+  serviceId: string
   partySize: number
   startsAt: string
   endsAt: string
@@ -471,9 +483,20 @@ export interface PublicBooking {
     address: string | null
     slug: string | null
     accentColor: string | null
+    // Where the business is, for "directions".
+    mapUrl: string | null
   }
   canCancel: boolean
+  // The customer may move it to another time themselves (the same rule as cancelling).
+  canMove: boolean
   cancelDeadline: string
+}
+
+// One coming day on a booking page: how many free times it has, and the first of them.
+export interface OpenDay {
+  date: string
+  times: number
+  first: string | null
 }
 
 // A customer's own account on a business's page.
@@ -494,9 +517,13 @@ export interface PublicAccountBooking {
   startsAt: string
   endsAt: string
   price: number
+  serviceId: string
   needsPayment: boolean
   canCancel: boolean
+  canMove: boolean
   canReview: boolean
+  // The stars the customer gave this visit, once they did.
+  rating: number | null
 }
 
 export interface PublicAccount {
@@ -504,6 +531,18 @@ export interface PublicAccount {
   phone: string | null
   // The number was proved with a code: the account shows every booking made for it.
   verified: boolean
+  memberSince: string
+  visits: number
+  // Packages and memberships bought for this number (a proved account only).
+  plans: Array<{
+    id: string
+    name: string
+    kind: string
+    usesTotal: number | null
+    usesLeft: number | null
+    expiresOn: string
+    usable: boolean
+  }>
   upcoming: PublicAccountBooking[]
   past: PublicAccountBooking[]
   waitlist: Array<{

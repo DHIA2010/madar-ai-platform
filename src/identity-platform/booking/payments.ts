@@ -159,17 +159,30 @@ export class BookingPayments {
     const paid = Number(payment.amount) / 100
 
     // Its time was let go while the customer was paying. It is taken back if still free; if
-    // someone else has it by now, the money goes straight back.
+    // someone else has it by now, the money goes straight back. A booking the business or the
+    // customer cancelled is not brought back by a payment: that money goes back too.
     if (row.status === "cancelled") {
-      try {
-        await this.bookings.setStatus(organizationId, bookingId, "pending", { by: "staff" })
-      } catch {
-        await this.giveBack(secretKey, paymentId, paid)
+      let restored = row.cancel_reason === "unpaid"
+      if (restored) {
+        try {
+          await this.bookings.setStatus(organizationId, bookingId, "pending", { by: "staff" })
+        } catch {
+          restored = false
+        }
+      }
+      if (!restored) {
+        // On record before it is sent back: if the gateway refuses the refund now, the staff
+        // still see what was paid and can give it back from the booking.
         await this.db.query(
-          `UPDATE bookings SET moyasar_payment_id = $2, paid_online = $3, refunded_online = $3,
+          `UPDATE bookings SET moyasar_payment_id = $2, paid_online = $3,
                   payment_expires_at = NULL, updated_at = now()
             WHERE id = $1`,
           [bookingId, paymentId, paid]
+        )
+        await this.giveBack(secretKey, paymentId, paid)
+        await this.db.query(
+          `UPDATE bookings SET refunded_online = paid_online, updated_at = now() WHERE id = $1`,
+          [bookingId]
         )
         return { outcome: "refunded" }
       }

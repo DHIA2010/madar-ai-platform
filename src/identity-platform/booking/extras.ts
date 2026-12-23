@@ -673,7 +673,13 @@ export class BookingExtras {
       )
       if (found.usageLimit !== null && counted.length >= found.usageLimit) throw refuse("used")
       if (found.perCustomerLimit !== null && input.customerPhone) {
-        const mine = counted.filter((row) => row.customer_phone === input.customerPhone).length
+        // The same person however they typed their number (0501234567, +966501234567...).
+        const key = (phone: unknown) =>
+          String(phone ?? "")
+            .replace(/\D/g, "")
+            .slice(-9)
+        const me = key(input.customerPhone)
+        const mine = counted.filter((row) => me.length > 0 && key(row.customer_phone) === me).length
         if (mine >= found.perCustomerLimit) throw refuse("customer")
       }
       let discount = found.kind === "percent" ? (subtotal * found.value) / 100 : found.value
@@ -719,6 +725,17 @@ export class BookingExtras {
     }
     quote.total = due
     return quote
+  }
+
+  // A package pays for a visit on a day inside its own dates, while it is still running: asked
+  // again when a booking it pays for is moved to another day or brought back.
+  async planCovers(organizationId: string, customerPlanId: string, day: string): Promise<void> {
+    const held = (await this.listCustomerPlans(organizationId)).find(
+      (entry) => entry.id === customerPlanId
+    )
+    if (!held || held.status !== "active" || held.expiresOn < day || held.startsOn > day) {
+      throw invalid("BOOKING_PLAN_INVALID", "The package does not cover that day.")
+    }
   }
 
   // Takes what a booking uses: a visit from the package, the gift card's amount, the points

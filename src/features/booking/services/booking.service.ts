@@ -24,6 +24,7 @@ import type {
   BookingTimeOff,
   GiftWhatsApp,
   LinkableProduct,
+  OpenDay,
   PublicAccount,
   PublicBooking,
   PublicBookingPage,
@@ -268,6 +269,8 @@ export const bookingService = {
   }) => client.post<typeof input, { id: string }>(path("waitlist"), input),
   closeWaitlist: (id: string, status: "booked" | "removed") =>
     client.post<{ status: string }, { ok: true }>(path("waitlist", id, "close"), { status }),
+  // One booking as it stands now.
+  booking: (id: string) => client.get<Booking>(path("bookings", id)),
   reschedule: (
     id: string,
     input: { startsAt: string; providerId: string | null; force: boolean }
@@ -319,6 +322,38 @@ export const publicBookingService = {
         })
       )
     ).slots,
+  // Which of the coming days have a free time (three weeks from `from`).
+  openDays: async (
+    slug: string,
+    params: {
+      serviceId: string
+      from?: string
+      providerId?: string | null
+      partySize?: number
+      optionId?: string | null
+      addonIds?: string[]
+    }
+  ) =>
+    (
+      await publicRequest<{ days: OpenDay[] }>(
+        withQuery(publicPath("pages", slug, "days"), {
+          ...params,
+          addonIds: params.addonIds?.join(","),
+        })
+      )
+    ).days,
+  // The customer moves their own booking: a day's free times, then the move.
+  moveTimes: async (token: string, date: string) =>
+    (
+      await publicRequest<{ slots: Slot[] }>(
+        withQuery(publicPath("manage", token, "times"), { date })
+      )
+    ).slots,
+  move: (token: string, startsAt: string) =>
+    publicRequest<PublicBooking>(publicPath("manage", token, "move"), {
+      method: "POST",
+      body: JSON.stringify({ startsAt }),
+    }),
   quote: (
     slug: string,
     input: {
@@ -378,6 +413,11 @@ export const publicBookingService = {
       method: "POST",
       body: JSON.stringify(input),
     }),
+  renameAccount: (slug: string, token: string, name: string) =>
+    publicRequest<{ name: string; phone: string | null; unread: number }>(
+      publicPath("pages", slug, "account", token, "profile"),
+      { method: "POST", body: JSON.stringify({ name }) }
+    ),
   markAccountRead: (slug: string, token: string) =>
     publicRequest<{ ok: true }>(publicPath("pages", slug, "account", token, "read"), {
       method: "POST",

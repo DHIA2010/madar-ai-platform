@@ -123,16 +123,24 @@ export function useBookingFormat() {
 export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
   const [data, setData] = useState<T | null>(null)
   const [failed, setFailed] = useState(false)
+  // True while an answer is on its way: what is on screen may be the answer to the question
+  // before (another day, another filter), so the screen can show it as not yet current.
+  const [loading, setLoading] = useState(true)
   const [tick, setTick] = useState(0)
   useEffect(() => {
     let cancelled = false
     setFailed(false)
+    setLoading(true)
     load()
       .then((value) => {
-        if (!cancelled) setData(value)
+        if (cancelled) return
+        setData(value)
+        setLoading(false)
       })
       .catch(() => {
-        if (!cancelled) setFailed(true)
+        if (cancelled) return
+        setFailed(true)
+        setLoading(false)
       })
     return () => {
       cancelled = true
@@ -140,5 +148,5 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the caller lists what a reload depends on
   }, [...deps, tick])
   const reload = useCallback(() => setTick((value) => value + 1), [])
-  return { data, setData, failed, reload }
+  return { data, setData, failed, loading, reload }
 }

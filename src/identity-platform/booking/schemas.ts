@@ -2,7 +2,14 @@ import { z } from "zod"
 
 // What the Booking app's routes accept (booking/service.ts).
 
-const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+// A real day of the calendar (2026-13-45 has the right shape and is no day).
+const day = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .refine((value) => {
+    const parsed = new Date(`${value}T00:00:00Z`)
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
+  }, "Not a real date.")
 const uuid = z.string().uuid()
 const optional = <T extends z.ZodTypeAny>(schema: T) =>
   z.preprocess((value) => (value === "" || value === "all" ? undefined : value), schema.optional())
@@ -75,6 +82,7 @@ export const bookingSettingsSchema = z
     reviewsEnabled: z.boolean(),
     whatsappConfirmation: z.boolean(),
     whatsappReminder: z.boolean(),
+    whatsappReview: z.boolean(),
     reminderHoursBefore: z.number().int().min(1).max(168),
     invoiceOnCompletion: z.boolean(),
     paymentMode: z.enum(["off", "deposit", "full"]),
@@ -294,6 +302,18 @@ export const bookingRangeQuerySchema = z.object({ from: day, to: day })
 
 // The public page: what a customer sends to book. `website` is a trap field a person never
 // fills in.
+// The customer's own name on their account.
+export const publicAccountProfileSchema = z.object({ name: text(120).min(2) })
+
+// A customer moving their own booking: the day whose free times they look at, and the new time.
+export const publicMoveTimesSchema = z.object({ date: day })
+export const publicMoveSchema = z.object({ startsAt: z.string().datetime({ offset: true }) })
+
+// Which coming days have a free time for a service (three weeks from `from`).
+export const publicOpenDaysSchema = availabilityQuerySchema
+  .omit({ date: true, ignoreBookingId: true })
+  .extend({ from: optional(day) })
+
 export const publicBookingSchema = z.object({
   serviceId: uuid,
   providerId: uuid.nullish(),

@@ -253,6 +253,24 @@ export const BOOKING_REMINDER_TEMPLATE: TemplateDefinition = {
   footer: "أُرسلت عبر مدار",
 }
 
+// After a finished visit: thanks, and the link where the customer can say how it went (the
+// booking's own page holds the review form). Sent once, a couple of hours after the visit, by a
+// business that switched it on.
+export const BOOKING_REVIEW_TEMPLATE: TemplateDefinition = {
+  name: "madar_booking_review",
+  language: "ar",
+  category: "UTILITY",
+  body: [
+    "مرحباً {{1}}،",
+    "شكراً لزيارتك {{2}}.",
+    "يهمنا رأيك في خدمة {{3}}.",
+    "رابط التقييم: {{4}}",
+    "نسعد بخدمتك دائماً.",
+  ].join("\n"),
+  bodyExamples: ["نورة", "صالون نور", "قص شعر", "https://app.madar.my/bk/abc123"],
+  footer: "أُرسلت عبر مدار",
+}
+
 // The sign-in code a business's customer gets on a booking page (booking/accounts.ts). Meta's
 // own fixed wording for codes; the code lasts as long as the server keeps it.
 export const LOGIN_CODE_TEMPLATE: TemplateDefinition = {
@@ -412,6 +430,7 @@ export const MADAR_TEMPLATES: TemplateDefinition[] = [
   SIGNUP_ALERT_TEMPLATE,
   BOOKING_CONFIRMATION_TEMPLATE,
   BOOKING_REMINDER_TEMPLATE,
+  BOOKING_REVIEW_TEMPLATE,
   LOGIN_CODE_TEMPLATE,
   GIFT_CARD_TEMPLATE,
   LAUNDRY_READY_TEMPLATE,

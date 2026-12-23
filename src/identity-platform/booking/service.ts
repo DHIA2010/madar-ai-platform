@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks"
 import { randomBytes, randomUUID } from "node:crypto"
 
 import type { z } from "zod"
@@ -98,6 +99,8 @@ export interface BookingSettingsView {
   reviewsEnabled: boolean
   whatsappConfirmation: boolean
   whatsappReminder: boolean
+  // A review asked for on WhatsApp after a finished visit.
+  whatsappReview: boolean
   reminderHoursBefore: number
   invoiceOnCompletion: boolean
   calendarToken: string | null
@@ -323,6 +326,7 @@ const mapSettings = (row: Row): BookingSettingsView => ({
   reviewsEnabled: row.reviews_enabled !== false,
   whatsappConfirmation: row.whatsapp_confirmation === true,
   whatsappReminder: row.whatsapp_reminder === true,
+  whatsappReview: row.whatsapp_review === true,
   reminderHoursBefore: Number(row.reminder_hours_before ?? 24),
   invoiceOnCompletion: row.invoice_on_completion === true,
   calendarToken: text(row.calendar_token),
@@ -414,17 +418,65 @@ export class BookingService {
     event?: (event: BookingEvent) => Promise<void>
   } = {}
 
+  // What follows a change (a notice, a message) starts only once the change is saved for good:
+  // inside a transaction it waits for the commit, and never runs if that is rolled back.
   private tell(event: BookingEvent) {
-    void this.hooks
-      .event?.(event)
-      .catch((error: unknown) => console.error("booking.event_failed", { event, error }))
+    void this.db.afterCommit(() => {
+      // Outside the fence: what a hook goes on to change waits its own turn.
+      this.inside.exit(() => {
+        void this.hooks
+          .event?.(event)
+          .catch((error: unknown) => console.error("booking.event_failed", { event, error }))
+      })
+    })
   }
 
-  private after(work: Promise<void> | undefined, what: string, bookingId: string) {
-    void work?.catch((error: unknown) =>
-      console.error(`booking.${what}_failed`, { bookingId, error })
-    )
+  private after(work: () => Promise<void> | undefined, what: string, bookingId: string) {
+    void this.db.afterCommit(() => {
+      this.inside.exit(() => {
+        void work()?.catch((error: unknown) =>
+          console.error(`booking.${what}_failed`, { bookingId, error })
+        )
+      })
+    })
   }
+
+  // One change to a business's bookings at a time. Taking a time is "look whether it is free,
+  // then write the booking", and so is spending a gift card or a package visit: two requests
+  // doing that at once would both find it free. Each one waits here for the one before it (a
+  // lock on the business's own row, held until the change is saved), and all of it is saved
+  // together or not at all.
+  //
+  // Two fences: the requests of this server task queue up here in memory, and the lock on the
+  // row keeps the other server tasks out. A change made from inside another (a series cancelling
+  // its visits) is already inside the fence and goes straight on.
+  private locked<T>(organizationId: string, work: () => Promise<T>): Promise<T> {
+    if (this.inside.getStore() === organizationId) return work()
+    const before = this.queues.get(organizationId) ?? Promise.resolve()
+    const run = before.then(() =>
+      this.inside.run(organizationId, () =>
+        this.db.withTransaction(async () => {
+          await this.db.query(`SELECT id FROM organizations WHERE id = $1 FOR UPDATE`, [
+            organizationId,
+          ])
+          return work()
+        })
+      )
+    )
+    // The queue goes on whether this change worked or not, and is forgotten once it is empty.
+    const settled = run.then(
+      () => undefined,
+      () => undefined
+    )
+    this.queues.set(organizationId, settled)
+    void settled.then(() => {
+      if (this.queues.get(organizationId) === settled) this.queues.delete(organizationId)
+    })
+    return run
+  }
+
+  private readonly queues = new Map<string, Promise<void>>()
+  private readonly inside = new AsyncLocalStorage<string>()
 
   // ---- Settings ----
 
@@ -482,7 +534,7 @@ export class BookingService {
          reviews_enabled = $14, whatsapp_confirmation = $15, whatsapp_reminder = $16,
          reminder_hours_before = $17, invoice_on_completion = $18, calendar_token = $19,
          payment_mode = $20, deposit_percent = $21, moyasar_publishable_key = $22,
-         updated_at = now()
+         whatsapp_review = $23, updated_at = now()
        WHERE organization_id = $1`,
       [
         organizationId,
@@ -507,6 +559,7 @@ export class BookingService {
         next.paymentMode,
         next.depositPercent,
         clean(next.moyasarPublishableKey),
+        next.whatsappReview === true,
       ]
     )
     // The page's look, kept apart from the rules above.
@@ -549,10 +602,17 @@ export class BookingService {
     }))
   }
 
-  private async service(organizationId: string, id: string): Promise<BookingServiceView> {
+  // `evenDeleted` is for a booking's own service: a booking made before its service was removed
+  // can still be moved or brought back.
+  private async service(
+    organizationId: string,
+    id: string,
+    evenDeleted = false
+  ): Promise<BookingServiceView> {
     const result = await this.db.query<Row>(
-      `SELECT * FROM booking_services WHERE organization_id = $1 AND id = $2 AND deleted_at IS NULL`,
-      [organizationId, id]
+      `SELECT * FROM booking_services WHERE organization_id = $1 AND id = $2
+          AND ($3::boolean OR deleted_at IS NULL)`,
+      [organizationId, id, evenDeleted]
     )
     if (!result.rows[0]) throw BOOKING_ERRORS.notFound("Service")
     const links = await this.db.query<Row>(
@@ -1222,7 +1282,8 @@ export class BookingService {
     if (settings.paymentMode === "off" || total <= 0) return 0
     if (!settings.moyasarPublishableKey || !settings.moyasarSecretSet) return 0
     if (settings.paymentMode === "full") return total
-    return Math.max(1, Math.round(total * settings.depositPercent) / 100)
+    // A deposit is at least one riyal, and never more than the price itself.
+    return Math.min(total, Math.max(1, Math.round(total * settings.depositPercent) / 100))
   }
 
   // The places a provider has left for a service at a start time: 0 when it cannot be taken.
@@ -1238,11 +1299,8 @@ export class BookingService {
       const day = dayOf(start)
       const from = minuteOfDay(start)
       const until = from + service.durationMinutes
-      const fits = provider.hours.some(
-        (period) =>
-          period.weekday === weekdayOf(day) &&
-          from >= period.startMinute &&
-          until <= period.endMinute
+      const fits = this.shifts(provider, weekdayOf(day)).some(
+        (period) => from >= period.startMinute && until <= period.endMinute
       )
       if (!fits) return 0
       const off = context.timeOff.some(
@@ -1284,6 +1342,36 @@ export class BookingService {
     return Math.max(0, service.capacity - used)
   }
 
+  // A provider's working stretches on a weekday, as one piece where the periods touch: 09:00-12:00
+  // and 12:00-17:00 take a visit from 11:30 to 12:30, and a day that ends at midnight runs on
+  // into the next day's period that starts at midnight (a shop open 16:00 to 02:00), so a visit
+  // may start before midnight and end after it.
+  private shifts(
+    provider: BookingProviderView,
+    weekday: number
+  ): Array<{ startMinute: number; endMinute: number }> {
+    const merged: Array<{ startMinute: number; endMinute: number }> = []
+    const own = provider.hours
+      .filter((period) => period.weekday === weekday)
+      .sort((a, b) => a.startMinute - b.startMinute)
+    for (const period of own) {
+      const last = merged[merged.length - 1]
+      if (last && period.startMinute <= last.endMinute) {
+        last.endMinute = Math.max(last.endMinute, period.endMinute)
+      } else {
+        merged.push({ startMinute: period.startMinute, endMinute: period.endMinute })
+      }
+    }
+    const tail = merged[merged.length - 1]
+    if (tail && tail.endMinute >= 1440) {
+      const after = provider.hours.find(
+        (period) => period.weekday === (weekday + 1) % 7 && period.startMinute === 0
+      )
+      if (after) tail.endMinute = 1440 + after.endMinute
+    }
+    return merged
+  }
+
   // The service as long as the chosen option and add-ons make it -- what has to fit in a slot.
   private sized(
     service: BookingServiceView,
@@ -1320,7 +1408,21 @@ export class BookingService {
       this.service(organizationId, query.serviceId),
       this.listProviders(organizationId),
     ])
-    const service = this.sized(whole, query.optionId, query.addonIds)
+    // A booking being moved is as long as it was booked (its option and add-ons), unless the
+    // caller says otherwise.
+    let optionId = query.optionId
+    let addonIds = query.addonIds
+    if (query.ignoreBookingId && !optionId && !addonIds?.length) {
+      const own = await this.db.query<Row>(
+        `SELECT option_id, addons FROM bookings WHERE organization_id = $1 AND id = $2`,
+        [organizationId, query.ignoreBookingId]
+      )
+      if (own.rows[0]) {
+        optionId = text(own.rows[0].option_id) ?? undefined
+        addonIds = parseJsonList<{ id: string }>(own.rows[0].addons).map((addon) => addon.id)
+      }
+    }
+    const service = this.sized(whole, optionId, addonIds)
     const candidates = providers.filter(
       (provider) =>
         provider.isActive &&
@@ -1337,10 +1439,11 @@ export class BookingService {
       if (start > lastDay) return empty
     }
     const earliest = options.online ? now + settings.leadTimeMinutes * MINUTE : now
+    // A little past midnight too: a visit that starts late may run into the next morning.
     const context = await this.dayContext(
       organizationId,
       start,
-      start + DAY_MS,
+      start + DAY_MS + 6 * 60 * MINUTE,
       query.ignoreBookingId
     )
     const weekday = weekdayOf(query.date)
@@ -1352,10 +1455,11 @@ export class BookingService {
 
     const slots = new Map<number, SlotView>()
     for (const provider of candidates) {
-      for (const period of provider.hours.filter((entry) => entry.weekday === weekday)) {
+      for (const period of this.shifts(provider, weekday)) {
         for (
           let minute = period.startMinute;
-          minute + service.durationMinutes <= period.endMinute;
+          // Starts belong to this day; the ones after midnight are the next day's own.
+          minute < 1440 && minute + service.durationMinutes <= period.endMinute;
           minute += settings.slotIntervalMinutes
         ) {
           const instant = start + minute * MINUTE
@@ -1458,11 +1562,15 @@ export class BookingService {
     await this.releaseUnpaid(organizationId)
     const values: unknown[] = [organizationId]
     const conditions = ["organization_id = $1"]
-    if (filters.from) {
+    const needle = filters.search?.trim().toLowerCase()
+    // Looking for a person looks through every day, not only the days on screen: the customer
+    // who came two months ago is found by their name or number.
+    const dated = !needle
+    if (dated && filters.from) {
       values.push(new Date(dayStart(filters.from)).toISOString())
       conditions.push(`starts_at >= $${values.length}`)
     }
-    if (filters.to) {
+    if (dated && filters.to) {
       values.push(new Date(dayStart(filters.to) + DAY_MS).toISOString())
       conditions.push(`starts_at < $${values.length}`)
     }
@@ -1474,11 +1582,13 @@ export class BookingService {
       values.push(filters.providerId)
       conditions.push(`provider_id = $${values.length}`)
     }
+    // The newest are kept when there are more than the page holds, then shown oldest first.
     const result = await this.db.query<Row>(
-      `SELECT * FROM bookings WHERE ${conditions.join(" AND ")} ORDER BY starts_at ASC LIMIT 2000`,
+      `SELECT * FROM bookings WHERE ${conditions.join(" AND ")}
+        ORDER BY starts_at DESC LIMIT 5000`,
       values
     )
-    const needle = filters.search?.trim().toLowerCase()
+    result.rows.reverse()
     const digits = needle?.replace(/\D/g, "")
     const rows = needle
       ? result.rows.filter(
@@ -1513,14 +1623,25 @@ export class BookingService {
     organizationId: string,
     service: BookingServiceView,
     start: number,
-    input: { providerId?: string | null; partySize: number; force: boolean },
+    input: {
+      providerId?: string | null
+      partySize: number
+      force: boolean
+      // The provider a booking being moved already has: still theirs to keep, even after they
+      // were switched off or the service was taken off them.
+      own?: string | null
+    },
     ignoreBookingId?: string
   ): Promise<BookingProviderView> {
-    const providers = (await this.listProviders(organizationId)).filter(
+    const everyone = await this.listProviders(organizationId)
+    const providers = everyone.filter(
       (provider) => provider.isActive && provider.serviceIds.includes(service.id)
     )
     const asked = input.providerId
-      ? providers.find((provider) => provider.id === input.providerId)
+      ? (providers.find((provider) => provider.id === input.providerId) ??
+        (input.providerId === input.own
+          ? everyone.find((provider) => provider.id === input.providerId)
+          : null))
       : null
     if (input.providerId && !asked) {
       throw BOOKING_ERRORS.invalid(
@@ -1537,13 +1658,25 @@ export class BookingService {
       context.bookings.filter(
         (booking) => booking.providerId === provider.id && dayOf(booking.start) === dayOf(start)
       ).length
+    // A group session that has already started filling is filled first, instead of opening a
+    // second half-empty one beside it.
+    const filling = (provider: BookingProviderView) =>
+      service.capacity > 1 &&
+      context.bookings.some(
+        (booking) =>
+          booking.providerId === provider.id &&
+          booking.serviceId === service.id &&
+          booking.start === start
+      )
+        ? 0
+        : 1
     const free = candidates
       .filter(
         (provider) =>
           this.placesLeft(context, provider, service, start, { withinHours: true }) >=
           input.partySize
       )
-      .sort((a, b) => load(a) - load(b))
+      .sort((a, b) => filling(a) - filling(b) || load(a) - load(b))
     if (free[0]) return free[0]
     // Staff may book over the rules, with the provider they named (or the first, if none).
     if (input.force) return candidates[0]
@@ -1606,7 +1739,8 @@ export class BookingService {
       throw BOOKING_ERRORS.invalid("BOOKING_SERVICE_INACTIVE", "That service is not offered now.")
     }
     const service = this.sized(whole, input.optionId, input.addonIds)
-    const start = new Date(input.startsAt).getTime()
+    // To the whole minute: a start a second off would share no group session and block two slots.
+    const start = Math.floor(new Date(input.startsAt).getTime() / MINUTE) * MINUTE
     const online = context.source === "online"
     const force = !online && input.force
     if (online) {
@@ -1624,105 +1758,136 @@ export class BookingService {
         capacity: service.capacity,
       })
     }
-    const provider = await this.chooseProvider(organizationId, service, start, {
-      providerId: input.providerId,
-      partySize: input.partySize,
-      force,
-    })
+    // A customer books one of the times the page offers, never a time in between: a booking at
+    // 10:30 on an hourly page would take both the 10:00 and the 11:00 away from everyone else.
+    const offered = async () => {
+      if (!online) return
+      const day = await this.availability(
+        organizationId,
+        {
+          serviceId: whole.id,
+          date: dayOf(start),
+          providerId: input.providerId ?? undefined,
+          partySize: input.partySize,
+          optionId: input.optionId ?? undefined,
+          addonIds: input.addonIds ?? undefined,
+        },
+        { online: true }
+      )
+      if (!day.slots.some((slot) => new Date(slot.startsAt).getTime() === start)) {
+        throw BOOKING_ERRORS.conflict("BOOKING_TIME_TAKEN", "That time is no longer available.")
+      }
+    }
+    const choose = () =>
+      this.chooseProvider(organizationId, service, start, {
+        providerId: input.providerId,
+        partySize: input.partySize,
+        force,
+      })
+    // A first look, so a taken time is refused before anything is written -- and the customers
+    // list entry is found or made outside the lock (a failure there must not lose the booking).
+    await offered()
     const phone = clean(input.customerPhone)
     const customerId = await this.customerFor(
       organizationId,
-      provider.workspaceId ?? context.workspaceId,
+      (await choose()).workspaceId ?? context.workspaceId,
       { customerId: input.customerId, name: input.customerName, phone },
       context.userId
     )
-    // The price, worked out the same way the customer was shown it. A package and points belong
-    // to a known customer, so only the staff can use them.
-    const quote = await this.extras.quote(organizationId, {
-      service: whole,
-      partySize: input.partySize,
-      optionId: input.optionId,
-      addonIds: input.addonIds,
-      couponCode: input.couponCode,
-      giftCode: input.giftCode,
-      customerPlanId: online ? null : input.customerPlanId,
-      redeemPoints: online ? null : input.redeemPoints,
-      customerId,
-      customerPhone: phone,
-      day: dayOf(start),
-    })
-    // What a customer booking online has to pay before the booking stands.
-    const due = online ? this.onlineDue(settings, quote.total) : 0
-    const numbered = await this.db.query<Row>(
-      `SELECT COALESCE(MAX(number), 0) AS last FROM bookings WHERE organization_id = $1`,
-      [organizationId]
-    )
-    const id = randomUUID()
-    // What the booking uses up is taken before it is written, so a spent gift card or an empty
-    // package refuses the booking instead of leaving one that was never paid for.
-    await this.extras.take(organizationId, this.usedBy(id, customerId, input.partySize, quote))
-    await this.db.query(
-      `INSERT INTO bookings
-         (id, organization_id, workspace_id, number, service_id, provider_id, customer_id,
-          customer_name, customer_phone, party_size, starts_at, ends_at, price, status, source,
-          notes, customer_notes, public_token, created_by, option_id, option_name, addons,
-          subtotal, discount, coupon_id, coupon_code, gift_card_id, gift_amount, customer_plan_id,
-          loyalty_points, loyalty_discount, payment_status, series_id, payment_due,
-          payment_expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-               $19, $20, $21, $22::jsonb, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33,
-               $34, $35)`,
-      [
-        id,
-        organizationId,
-        provider.workspaceId ?? context.workspaceId,
-        Number(numbered.rows[0]?.last ?? 0) + 1,
-        service.id,
-        provider.id,
+    return this.locked(organizationId, async () => {
+      // The look that counts, with every other booking change of this business waiting.
+      await offered()
+      const provider = await choose()
+      // The price, worked out the same way the customer was shown it. A package and points
+      // belong to a known customer, so only the staff can use them.
+      const quote = await this.extras.quote(organizationId, {
+        service: whole,
+        partySize: input.partySize,
+        optionId: input.optionId,
+        addonIds: input.addonIds,
+        couponCode: input.couponCode,
+        giftCode: input.giftCode,
+        customerPlanId: online ? null : input.customerPlanId,
+        redeemPoints: online ? null : input.redeemPoints,
         customerId,
-        input.customerName,
-        phone,
-        input.partySize,
-        new Date(start).toISOString(),
-        new Date(start + service.durationMinutes * MINUTE).toISOString(),
-        quote.total,
-        (online && !settings.autoConfirm) || due > 0 ? "pending" : "confirmed",
-        context.source,
-        online ? null : clean(input.notes),
-        online ? clean(input.customerNotes ?? input.notes) : null,
-        randomBytes(24).toString("base64url"),
-        context.userId,
-        quote.optionId,
-        quote.optionName,
-        JSON.stringify(quote.addons),
-        quote.subtotal,
-        quote.discount,
-        quote.coupon?.id ?? null,
-        quote.coupon?.code ?? null,
-        quote.gift?.id ?? null,
-        quote.giftAmount,
-        quote.customerPlanId,
-        quote.loyaltyPoints,
-        quote.loyaltyDiscount,
-        // Nothing left to pay (a package, a gift card or points covered it): it is paid.
-        quote.total === 0 && quote.subtotal > 0 ? "paid" : "unpaid",
-        context.seriesId ?? null,
-        due,
-        due > 0
-          ? new Date(this.now().getTime() + PAYMENT_HOLD_MINUTES * MINUTE).toISOString()
-          : null,
-      ]
-    )
-    if (!(online && !settings.autoConfirm) && due === 0) {
-      this.after(this.hooks.confirmed?.(organizationId, id), "confirmation", id)
-    }
-    this.tell({
-      kind: "created",
-      organizationId,
-      bookingId: id,
-      source: online ? "online" : "staff",
+        customerPhone: phone,
+        day: dayOf(start),
+      })
+      // What a customer booking online has to pay before the booking stands.
+      const due = online ? this.onlineDue(settings, quote.total) : 0
+      const numbered = await this.db.query<Row>(
+        `SELECT COALESCE(MAX(number), 0) AS last FROM bookings WHERE organization_id = $1`,
+        [organizationId]
+      )
+      const id = randomUUID()
+      // What the booking uses up is taken with it: a spent gift card or an empty package
+      // refuses the booking, and a booking that fails to save takes nothing.
+      await this.extras.take(organizationId, this.usedBy(id, customerId, input.partySize, quote))
+      await this.db.query(
+        `INSERT INTO bookings
+           (id, organization_id, workspace_id, number, service_id, provider_id, customer_id,
+            customer_name, customer_phone, party_size, starts_at, ends_at, price, status, source,
+            notes, customer_notes, public_token, created_by, option_id, option_name, addons,
+            subtotal, discount, coupon_id, coupon_code, gift_card_id, gift_amount,
+            customer_plan_id, loyalty_points, loyalty_discount, payment_status, series_id,
+            payment_due, payment_expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
+                 $19, $20, $21, $22::jsonb, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33,
+                 $34, $35)`,
+        [
+          id,
+          organizationId,
+          provider.workspaceId ?? context.workspaceId,
+          Number(numbered.rows[0]?.last ?? 0) + 1,
+          service.id,
+          provider.id,
+          customerId,
+          input.customerName,
+          phone,
+          input.partySize,
+          new Date(start).toISOString(),
+          new Date(start + service.durationMinutes * MINUTE).toISOString(),
+          quote.total,
+          (online && !settings.autoConfirm) || due > 0 ? "pending" : "confirmed",
+          context.source,
+          online ? null : clean(input.notes),
+          online ? clean(input.customerNotes ?? input.notes) : null,
+          randomBytes(24).toString("base64url"),
+          context.userId,
+          quote.optionId,
+          quote.optionName,
+          JSON.stringify(quote.addons),
+          quote.subtotal,
+          quote.discount,
+          quote.coupon?.id ?? null,
+          quote.coupon?.code ?? null,
+          quote.gift?.id ?? null,
+          quote.giftAmount,
+          quote.customerPlanId,
+          quote.loyaltyPoints,
+          quote.loyaltyDiscount,
+          // Nothing left to pay (a package, a gift card or points covered it): it is paid.
+          quote.total === 0 && quote.subtotal > 0 ? "paid" : "unpaid",
+          context.seriesId ?? null,
+          due,
+          due > 0
+            ? new Date(this.now().getTime() + PAYMENT_HOLD_MINUTES * MINUTE).toISOString()
+            : null,
+        ]
+      )
+      // Whoever was waiting for a time that day has one now.
+      if (phone) await this.closeWaiting(organizationId, whole.id, dayOf(start), phone)
+      if (!(online && !settings.autoConfirm) && due === 0) {
+        this.after(() => this.hooks.confirmed?.(organizationId, id), "confirmation", id)
+      }
+      this.tell({
+        kind: "created",
+        organizationId,
+        bookingId: id,
+        source: online ? "online" : "staff",
+      })
+      return this.getBooking(organizationId, id)
     })
-    return this.getBooking(organizationId, id)
   }
 
   // A booking that repeats: the same visit every so many weeks, a number of times. Each visit is
@@ -1791,10 +1956,12 @@ export class BookingService {
 
   async listWaitlist(organizationId: string): Promise<WaitlistView[]> {
     const [entries, services, providers] = await Promise.all([
+      // Only the days still to come: a day that has passed is no longer waited for.
       this.db.query<Row>(
-        `SELECT * FROM booking_waitlist WHERE organization_id = $1 AND status = 'waiting'
-          ORDER BY preferred_date ASC, created_at ASC LIMIT 300`,
-        [organizationId]
+        `SELECT w.* FROM booking_waitlist w
+          WHERE w.organization_id = $1 AND w.status = 'waiting' AND w.preferred_date >= $2::date
+          ORDER BY w.preferred_date ASC, w.created_at ASC LIMIT 300`,
+        [organizationId, dayOf(this.now().getTime())]
       ),
       this.listServices(organizationId),
       this.listProviders(organizationId),
@@ -1804,10 +1971,13 @@ export class BookingService {
     // The free times of one service on one day are worked out once, however many wait for it.
     const open = new Map<string, string | null>()
     for (const row of entries.rows) {
+      // A date column arrives as the server's own midnight of that day: read with the server's
+      // own clock it is the day that was written, wherever the server is.
+      const kept = row.preferred_date
       const day =
-        row.preferred_date instanceof Date
-          ? row.preferred_date.toISOString().slice(0, 10)
-          : String(row.preferred_date).slice(0, 10)
+        kept instanceof Date
+          ? `${kept.getFullYear()}-${String(kept.getMonth() + 1).padStart(2, "0")}-${String(kept.getDate()).padStart(2, "0")}`
+          : String(kept).slice(0, 10)
       const service = services.find((entry) => entry.id === row.service_id)
       const providerId = text(row.provider_id)
       const key = `${String(row.service_id)}:${providerId ?? ""}:${day}`
@@ -1856,9 +2026,14 @@ export class BookingService {
     source: "staff" | "online"
   ): Promise<{ id: string }> {
     const service = await this.service(organizationId, input.serviceId)
-    if (source === "online" && service.visibility !== "published") {
+    if (source === "online" && (service.visibility !== "published" || !service.isActive)) {
       throw BOOKING_ERRORS.notFound("Service")
     }
+    if (input.preferredDate < dayOf(this.now().getTime())) {
+      throw BOOKING_ERRORS.invalid("BOOKING_DAY_PASSED", "That day has passed.")
+    }
+    // A provider that is not this business's own is no provider to wait for.
+    if (input.providerId) await this.provider(organizationId, input.providerId)
     const phone = clean(input.customerPhone)
     // Asking twice for the same service and day keeps one place, not two.
     const same = await this.db.query<Row>(
@@ -1889,6 +2064,39 @@ export class BookingService {
     )
     this.tell({ kind: "waitlisted", organizationId, entryId: id, source })
     return { id }
+  }
+
+  // A person waiting for a service on a day who now has a booking for it is off the list.
+  private async closeWaiting(
+    organizationId: string,
+    serviceId: string,
+    day: string,
+    phone: string
+  ) {
+    const key = phone.replace(/\D/g, "").slice(-9)
+    if (!key) return
+    const waiting = await this.db.query<Row>(
+      `SELECT id, customer_phone FROM booking_waitlist
+        WHERE organization_id = $1 AND service_id = $2 AND preferred_date = $3::date
+          AND status = 'waiting'`,
+      [organizationId, serviceId, day]
+    )
+    for (const row of waiting.rows) {
+      if (
+        String(row.customer_phone ?? "")
+          .replace(/\D/g, "")
+          .slice(-9) !== key
+      ) {
+        continue
+      }
+      await this.db.query(`UPDATE booking_waitlist SET status = 'booked' WHERE id = $1`, [row.id])
+      this.tell({
+        kind: "waitlist_closed",
+        organizationId,
+        entryId: String(row.id),
+        status: "booked",
+      })
+    }
   }
 
   // Off the list: given a booking, or taken off.
@@ -1995,43 +2203,57 @@ export class BookingService {
     id: string,
     input: { startsAt: string; providerId?: string | null; force: boolean }
   ): Promise<BookingView> {
-    const row = await this.bookingRow(organizationId, id)
-    if (row.status === "cancelled" || row.status === "completed") {
-      throw BOOKING_ERRORS.conflict(
-        "BOOKING_NOT_OPEN",
-        "A finished or cancelled booking cannot be moved."
+    return this.locked(organizationId, async () => {
+      const row = await this.bookingRow(organizationId, id)
+      if (row.status === "cancelled" || row.status === "completed") {
+        throw BOOKING_ERRORS.conflict(
+          "BOOKING_NOT_OPEN",
+          "A finished or cancelled booking cannot be moved."
+        )
+      }
+      const service = this.sized(
+        await this.service(organizationId, String(row.service_id), true),
+        text(row.option_id),
+        parseJsonList<{ id: string }>(row.addons).map((addon) => addon.id)
       )
-    }
-    const service = this.sized(
-      await this.service(organizationId, String(row.service_id)),
-      text(row.option_id),
-      parseJsonList<{ id: string }>(row.addons).map((addon) => addon.id)
-    )
-    const start = new Date(input.startsAt).getTime()
-    const provider = await this.chooseProvider(
-      organizationId,
-      service,
-      start,
-      {
-        providerId: input.providerId ?? String(row.provider_id),
-        partySize: Number(row.party_size),
-        force: input.force,
-      },
-      id
-    )
-    await this.db.query(
-      `UPDATE bookings SET starts_at = $3, ends_at = $4, provider_id = $5, updated_at = now()
-        WHERE organization_id = $1 AND id = $2`,
-      [
+      const start = Math.floor(new Date(input.startsAt).getTime() / MINUTE) * MINUTE
+      const provider = await this.chooseProvider(
         organizationId,
-        id,
-        new Date(start).toISOString(),
-        new Date(start + service.durationMinutes * MINUTE).toISOString(),
-        provider.id,
-      ]
-    )
-    this.tell({ kind: "rescheduled", organizationId, bookingId: id })
-    return this.getBooking(organizationId, id)
+        service,
+        start,
+        {
+          providerId: input.providerId ?? String(row.provider_id),
+          partySize: Number(row.party_size),
+          force: input.force,
+          own: String(row.provider_id),
+        },
+        id
+      )
+      // A package pays for a visit inside its own dates only.
+      if (row.customer_plan_id && dayOf(start) !== dayOf(ms(row.starts_at))) {
+        await this.extras.planCovers(organizationId, String(row.customer_plan_id), dayOf(start))
+      }
+      const moved = start !== ms(row.starts_at)
+      // A new time is a new visit to be reminded of, and a no-show given a new time is a booking
+      // again.
+      await this.db.query(
+        `UPDATE bookings SET starts_at = $3, ends_at = $4, provider_id = $5, updated_at = now(),
+                reminder_sent_at = CASE WHEN $6::boolean THEN NULL ELSE reminder_sent_at END,
+                reminder_tries = CASE WHEN $6::boolean THEN 0 ELSE reminder_tries END,
+                status = CASE WHEN status = 'no_show' THEN 'confirmed' ELSE status END
+          WHERE organization_id = $1 AND id = $2`,
+        [
+          organizationId,
+          id,
+          new Date(start).toISOString(),
+          new Date(start + service.durationMinutes * MINUTE).toISOString(),
+          provider.id,
+          moved,
+        ]
+      )
+      this.tell({ kind: "rescheduled", organizationId, bookingId: id })
+      return this.getBooking(organizationId, id)
+    })
   }
 
   async setStatus(
@@ -2040,22 +2262,69 @@ export class BookingService {
     status: BookingStatus,
     options: { reason?: string | null; by: "staff" | "customer"; userId?: string | null }
   ): Promise<BookingView> {
+    const changed = await this.locked(organizationId, () =>
+      this.changeStatus(organizationId, id, status, options)
+    )
+    if (changed && status === "completed") {
+      // Once the completion is saved: waited for, so the answer already carries the invoice --
+      // but never allowed to undo the completion if the invoice cannot be issued.
+      await this.hooks
+        .completed?.(organizationId, id, options.userId ?? null)
+        .catch((error: unknown) =>
+          console.error("booking.invoice_failed", { bookingId: id, error })
+        )
+    }
+    return this.getBooking(organizationId, id)
+  }
+
+  // The change itself, read and written under the business's lock: two requests for the same
+  // change find it done by the first, so nothing is given back or taken twice.
+  private async changeStatus(
+    organizationId: string,
+    id: string,
+    status: BookingStatus,
+    options: { reason?: string | null; by: "staff" | "customer"; userId?: string | null }
+  ): Promise<boolean> {
     const row = await this.bookingRow(organizationId, id)
     const current = row.status as BookingStatus
-    if (current === status) return this.getBooking(organizationId, id)
+    if (current === status) return false
+    const start = ms(row.starts_at)
+    // A cancelled booking can only be brought back, not marked as attended or missed.
+    if (current === "cancelled" && status !== "pending" && status !== "confirmed") {
+      throw BOOKING_ERRORS.conflict(
+        "BOOKING_RESTORE_FIRST",
+        "A cancelled booking has to be restored first."
+      )
+    }
+    // A visit is attended or missed on its day, not before it.
+    if (
+      (status === "completed" || status === "no_show") &&
+      dayOf(start) > dayOf(this.now().getTime())
+    ) {
+      throw BOOKING_ERRORS.conflict("BOOKING_NOT_YET", "This booking's day has not come yet.")
+    }
+    // A finished visit with a tax invoice stays finished: the invoice is undone by a return.
+    if (current === "completed" && row.invoice_id) {
+      throw BOOKING_ERRORS.conflict(
+        "BOOKING_INVOICED",
+        "This visit has an invoice. Return the invoice instead."
+      )
+    }
     // Bringing a cancelled booking back must find its time still free.
     if (current === "cancelled") {
       const service = this.sized(
-        await this.service(organizationId, String(row.service_id)),
+        await this.service(organizationId, String(row.service_id), true),
         text(row.option_id),
         parseJsonList<{ id: string }>(row.addons).map((addon) => addon.id)
       )
       const provider = await this.provider(organizationId, String(row.provider_id))
-      const start = ms(row.starts_at)
       const context = await this.dayContext(organizationId, start, start + DAY_MS, id)
       const left = this.placesLeft(context, provider, service, start, { withinHours: false })
       if (left < Number(row.party_size)) {
         throw BOOKING_ERRORS.conflict("BOOKING_TIME_TAKEN", "That time is no longer available.")
+      }
+      if (row.customer_plan_id) {
+        await this.extras.planCovers(organizationId, String(row.customer_plan_id), dayOf(start))
       }
       // ...and takes again what it used: the package visit, the gift card amount, the points.
       await this.extras.take(organizationId, row)
@@ -2081,9 +2350,13 @@ export class BookingService {
       const sold = Number(row.subtotal ?? row.price) - Number(row.discount ?? 0)
       commission = Math.round(sold * (provider?.commissionRate ?? 0)) / 100
     }
+    // A booking brought back is no longer waiting on the clock of its first payment hold. When
+    // it was finished is kept (the review message goes a while after it).
     await this.db.query(
       `UPDATE bookings SET status = $3, cancel_reason = $4, cancelled_by = $5,
-              loyalty_earned = $6, commission_amount = $7, updated_at = now()
+              loyalty_earned = $6, commission_amount = $7, updated_at = now(),
+              payment_expires_at = CASE WHEN $8::boolean THEN NULL ELSE payment_expires_at END,
+              completed_at = CASE WHEN $9::boolean THEN now() ELSE NULL END
         WHERE organization_id = $1 AND id = $2`,
       [
         organizationId,
@@ -2093,10 +2366,12 @@ export class BookingService {
         status === "cancelled" ? options.by : null,
         earned,
         commission,
+        current === "cancelled",
+        status === "completed",
       ]
     )
     if (status === "confirmed") {
-      this.after(this.hooks.confirmed?.(organizationId, id), "confirmation", id)
+      this.after(() => this.hooks.confirmed?.(organizationId, id), "confirmation", id)
     }
     this.tell({
       kind: "status",
@@ -2106,16 +2381,7 @@ export class BookingService {
       to: status,
       by: options.by,
     })
-    if (status === "completed") {
-      // Waited for, so the answer already carries the invoice -- but never allowed to undo the
-      // completion if the invoice cannot be issued.
-      await this.hooks
-        .completed?.(organizationId, id, options.userId ?? null)
-        .catch((error: unknown) =>
-          console.error("booking.invoice_failed", { bookingId: id, error })
-        )
-    }
-    return this.getBooking(organizationId, id)
+    return true
   }
 
   async setPayment(
@@ -2168,10 +2434,87 @@ export class BookingService {
     const hours = new Array<number>(24).fill(0)
     for (const booking of live) hours[Math.floor(minuteOfDay(ms(booking.startsAt)) / 60)] += 1
 
+    // How full the working time was: the minutes booked against the minutes the people who work
+    // were there to be booked (their weekly hours on each day of the period, less their time
+    // off). Worked out for a quarter of a year at most.
+    const from = dayStart(range.from)
+    const to = dayStart(range.to) + DAY_MS
+    const working = new Map<string, number>()
+    if (to - from <= 93 * DAY_MS) {
+      const [everyone, off] = await Promise.all([
+        this.listProviders(organizationId),
+        this.db.query<Row>(
+          `SELECT provider_id, starts_at, ends_at FROM booking_time_off
+            WHERE organization_id = $1 AND starts_at < $3 AND ends_at > $2`,
+          [organizationId, new Date(from).toISOString(), new Date(to).toISOString()]
+        ),
+      ])
+      for (const provider of everyone.filter((entry) => entry.isActive)) {
+        let total = 0
+        for (let day = from; day < to; day += DAY_MS) {
+          for (const period of provider.hours.filter(
+            (entry) => entry.weekday === weekdayOf(dayOf(day))
+          )) {
+            const start = day + period.startMinute * MINUTE
+            const end = day + period.endMinute * MINUTE
+            let away = 0
+            for (const entry of off.rows) {
+              if (entry.provider_id !== null && String(entry.provider_id) !== provider.id) continue
+              away += Math.max(
+                0,
+                Math.min(end, ms(entry.ends_at)) - Math.max(start, ms(entry.starts_at))
+              )
+            }
+            total += Math.max(0, end - start - away) / MINUTE
+          }
+        }
+        working.set(provider.id, total)
+      }
+    }
+    const workingMinutes = [...working.values()].reduce((total, value) => total + value, 0)
+    const bookedMinutes = Math.round(minutes(live))
+    const share = (booked: number, open: number) =>
+      open > 0 ? Math.min(1, Math.round((booked / open) * 1000) / 1000) : null
+
+    // Who came for the first time and who came back: a person is "new" when nothing of theirs
+    // stands before the period.
+    // By their number first (the same person however it was typed), else by their entry.
+    const person = (customerId: unknown, phone: unknown) => {
+      const digits = String(phone ?? "")
+        .replace(/\D/g, "")
+        .slice(-9)
+      if (digits.length >= 8) return `p:${digits}`
+      return customerId ? `c:${String(customerId)}` : null
+    }
+    const people = new Set<string>()
+    for (const booking of live) {
+      const key = person(booking.customerId, booking.customerPhone)
+      if (key) people.add(key)
+    }
+    const earlier = new Set<string>()
+    if (people.size > 0) {
+      const before = await this.db.query<Row>(
+        `SELECT DISTINCT customer_id, customer_phone FROM bookings
+          WHERE organization_id = $1 AND starts_at < $2 AND status <> 'cancelled'`,
+        [organizationId, new Date(from).toISOString()]
+      )
+      for (const row of before.rows) {
+        const key = person(row.customer_id, row.customer_phone)
+        if (key) earlier.add(key)
+      }
+    }
+    const returning = [...people].filter((key) => earlier.has(key)).length
+
     return {
       range,
       totals: {
         bookings: bookings.length,
+        // The working time that was booked (null when nobody's hours are set).
+        bookedMinutes,
+        workingMinutes: Math.round(workingMinutes),
+        occupancy: share(bookedMinutes, workingMinutes),
+        newCustomers: people.size - returning,
+        returningCustomers: returning,
         pending: count("pending"),
         confirmed: count("confirmed"),
         completed: count("completed"),
@@ -2203,6 +2546,7 @@ export class BookingService {
           name: list[0].providerName,
           bookings: list.length,
           bookedMinutes: Math.round(minutes(list)),
+          occupancy: share(minutes(list), working.get(list[0].providerId) ?? 0),
           value: sum(list),
           commission: list.reduce((total, booking) => total + booking.commissionAmount, 0),
         }))
@@ -2361,6 +2705,8 @@ export class BookingService {
       // Nobody named when the customer left the choice open: it is decided on arrival.
       providerName: booking.providerUnchosen ? null : booking.providerName,
       customerName: booking.customerName,
+      // For "book this again" on the customer's account.
+      serviceId: booking.serviceId,
       partySize: booking.partySize,
       startsAt: booking.startsAt,
       endsAt: booking.endsAt,
@@ -2398,10 +2744,101 @@ export class BookingService {
         address: settings.address,
         slug: settings.slug,
         accentColor: settings.accentColor,
+        // Where the business is, for "directions" beside the booking.
+        mapUrl: settings.mapUrl,
       },
       canCancel: open && settings.cancellationAllowed && this.now().getTime() <= deadline,
+      // Moving it to another time follows the same rule as cancelling it.
+      canMove: open && settings.cancellationAllowed && this.now().getTime() <= deadline,
       cancelDeadline: new Date(deadline).toISOString(),
     }
+  }
+
+  // The times a customer can move their own booking to on a day: the page's own free times for
+  // the same service, as long as this booking is (its option and add-ons), with the time it
+  // holds now counted as free.
+  async publicMoveTimes(token: string, date: string) {
+    const row = await this.rowByToken(token)
+    return this.availability(
+      String(row.organization_id),
+      {
+        serviceId: String(row.service_id),
+        date,
+        // The person they chose stays theirs; when they left it open, anyone free will do.
+        providerId: row.provider_unchosen === true ? undefined : String(row.provider_id),
+        partySize: Number(row.party_size),
+        ignoreBookingId: String(row.id),
+        optionId: text(row.option_id) ?? undefined,
+        addonIds: parseJsonList<{ id: string }>(row.addons).map((addon) => addon.id),
+      },
+      { online: true }
+    )
+  }
+
+  // The customer moves their own booking, from its link: only while it can still be cancelled
+  // online, and only to a time the page offers.
+  async publicMove(token: string, startsAt: string) {
+    const row = await this.rowByToken(token)
+    const view = await this.publicView(row)
+    if (!view.canMove) {
+      throw BOOKING_ERRORS.conflict(
+        "BOOKING_MOVE_CLOSED",
+        "This booking can no longer be moved online."
+      )
+    }
+    const start = Math.floor(new Date(startsAt).getTime() / MINUTE) * MINUTE
+    const day = await this.publicMoveTimes(token, dayOf(start))
+    const slot = day.slots.find((entry) => new Date(entry.startsAt).getTime() === start)
+    if (!slot) {
+      throw BOOKING_ERRORS.conflict("BOOKING_TIME_TAKEN", "That time is no longer available.")
+    }
+    await this.rescheduleBooking(String(row.organization_id), String(row.id), {
+      startsAt: new Date(start).toISOString(),
+      // With the choice left open, whoever is free at the new time takes it.
+      providerId: row.provider_unchosen === true ? slot.providerIds[0] : null,
+      force: false,
+    })
+    return this.publicView(await this.rowByToken(token))
+  }
+
+  // Which of the coming days have a free time for a service, so the page can show the days worth
+  // opening and go straight to the first one. Three weeks at a time.
+  async publicOpenDays(
+    slug: string,
+    query: {
+      serviceId: string
+      from?: string
+      providerId?: string
+      partySize?: number
+      optionId?: string
+      addonIds?: string[]
+    }
+  ) {
+    const { organizationId, settings } = await this.organizationBySlug(slug)
+    await this.appIsOn(organizationId)
+    const service = await this.service(organizationId, query.serviceId)
+    if (service.visibility !== "published") throw BOOKING_ERRORS.notFound("Service")
+    const today = dayStart(dayOf(this.now().getTime()))
+    const last = today + settings.advanceDays * DAY_MS
+    const first = Math.max(today, query.from ? dayStart(query.from) : today)
+    const days: Array<{ date: string; times: number; first: string | null }> = []
+    for (let at = first; at <= last && days.length < 21; at += DAY_MS) {
+      const date = dayOf(at)
+      const { slots } = await this.availability(
+        organizationId,
+        {
+          serviceId: query.serviceId,
+          date,
+          providerId: query.providerId,
+          partySize: query.partySize,
+          optionId: query.optionId,
+          addonIds: query.addonIds,
+        },
+        { online: true }
+      )
+      days.push({ date, times: slots.length, first: slots[0]?.time ?? null })
+    }
+    return { days }
   }
 
   async publicCreate(
