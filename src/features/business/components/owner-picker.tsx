@@ -37,7 +37,7 @@ export function OwnerPicker({
     return (
       <AppInput
         autoFocus
-        placeholder="اكتب اسم المندوب ثم اضغط Enter"
+        placeholder="اكتب اسم الموظف ثم اضغط Enter"
         value={typed}
         maxLength={120}
         onChange={(event) => setTyped(event.target.value)}
@@ -59,7 +59,7 @@ export function OwnerPicker({
     <div className={disabled ? "pointer-events-none opacity-60" : undefined}>
       <BizSelect
         value={value ?? NOBODY}
-        ariaLabel="المندوب المسؤول"
+        ariaLabel="الموظف المسؤول"
         onChange={(next) => {
           if (next === NEW) setTyping(true)
           else onChange(next === NOBODY ? null : next)

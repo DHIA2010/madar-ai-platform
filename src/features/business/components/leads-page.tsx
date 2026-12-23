@@ -880,7 +880,7 @@ function AddLeadDialog({
               onChange={set("utmCampaign")}
             />
           </FormField>
-          <FormField label="المندوب المسؤول" hint="اختياري: من يتابع هذا العميل.">
+          <FormField label="الموظف المسؤول" hint="اختياري: من يتابع هذا العميل.">
             <OwnerPicker value={owner} names={ownerNames} onChange={setOwner} />
           </FormField>
         </div>

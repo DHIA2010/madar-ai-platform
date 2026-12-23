@@ -54,6 +54,7 @@ import {
 import { confirmAction } from "./confirm"
 import { ActivityDialog, HistoryList } from "./history"
 import { OwnerPicker } from "./owner-picker"
+import { QuickComment } from "./quick-comment"
 
 // One potential customer's page. In Madar's own CRM the team works here: comments, calls,
 // meetings, tasks, the status, the salesperson and the deals. With another CRM connected the
@@ -467,7 +468,7 @@ export function BusinessLeadPage({ id }: { id: string }) {
               )}
             </div>
             <div>
-              <h3 className="mb-2 text-xs font-bold text-muted-foreground">المندوب المسؤول</h3>
+              <h3 className="mb-2 text-xs font-bold text-muted-foreground">الموظف المسؤول</h3>
               <OwnerPicker
                 value={lead.owner}
                 names={names.data?.items ?? []}
@@ -559,6 +560,13 @@ export function BusinessLeadPage({ id }: { id: string }) {
             title="السجل"
             hint="كل ما حدث مع هذا العميل، الأحدث أولًا: كيف وصل، ومن تواصل معه، وصفقاته وفواتيره."
           >
+            {canWork ? (
+              <QuickComment
+                onSave={async (input) => {
+                  page.setData(await businessService.addLeadActivity(lead.id, input))
+                }}
+              />
+            ) : null}
             <HistoryList
               events={lead.history}
               busy={busy}

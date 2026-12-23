@@ -39,6 +39,7 @@ import {
 } from "./business-ui"
 import { CustomerDialog } from "./customers-page"
 import { ActivityDialog, HistoryList, QuoteStatusPill } from "./history"
+import { QuickComment } from "./quick-comment"
 
 // One customer's page: who it is, the group it belongs to, and everything that happened with it
 // in one history -- how it came, every deal, quotation, invoice and subscription, and every time
@@ -274,6 +275,13 @@ export function BusinessCustomerPage({ id }: { id: string }) {
           title="السجل"
           hint="كل ما حدث مع هذا العميل، الأحدث أولًا: كيف وصل، الصفقات والعروض والفواتير، ومن تواصل معه."
         >
+          {canManage ? (
+            <QuickComment
+              onSave={async (input) => {
+                page.setData(await businessService.addCustomerActivity(customer.id, input))
+              }}
+            />
+          ) : null}
           <HistoryList
             events={customer.history}
             busy={removing !== null}
