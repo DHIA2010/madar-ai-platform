@@ -19,15 +19,18 @@ export interface TableSort<Key extends string> {
 
 export function useTableSort<Key extends string>(initial: TableSort<Key> | null = null) {
   const [sort, setSort] = useState<TableSort<Key> | null>(initial)
+  // False until a heading is pressed: the table is still in the order it opens with.
+  const [touched, setTouched] = useState(false)
   // `first` is the order a column starts in when it was not the sorted one.
   const toggle = useCallback((key: Key, first: SortDirection = "desc") => {
+    setTouched(true)
     setSort((current) =>
       current?.key === key
         ? { key, direction: current.direction === "asc" ? "desc" : "asc" }
         : { key, direction: first }
     )
   }, [])
-  return { sort, toggle }
+  return { sort, toggle, touched }
 }
 
 type SortValue = string | number | null | undefined

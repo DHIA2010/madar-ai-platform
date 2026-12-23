@@ -108,6 +108,12 @@ type ListColumn =
   | "ctr"
   | "results"
   | "cpa"
+// The running ones first, each group keeping the order it came in.
+function runningFirst(rows: CampaignPerformanceRow[]) {
+  const running = (row: CampaignPerformanceRow) => campaignStatusBucket(row.status) === "active"
+  return [...rows.filter(running), ...rows.filter((row) => !running(row))]
+}
+
 function listValue(row: CampaignPerformanceRow, column: ListColumn) {
   if (column === "campaign") return row.name
   if (column === "results") return row.conversions
@@ -362,8 +368,11 @@ export function CampaignListScreen() {
       .filter((row) => statusFilter === "all" || campaignStatusBucket(row.status) === statusFilter)
       .filter((row) => platformFilter === "all" || row.platform === platformFilter)
       .filter((row) => !needle || row.name.toLowerCase().includes(needle))
-    return sortRows(shown, tableSort.sort, listValue)
-  }, [rows, search, statusFilter, platformFilter, tableSort.sort])
+    const sorted = sortRows(shown, tableSort.sort, listValue)
+    // As the page opens (and after every refresh) the running campaigns come first, whatever
+    // they spent; pressing a column's heading then orders the whole list by that column alone.
+    return tableSort.touched ? sorted : runningFirst(sorted)
+  }, [rows, search, statusFilter, platformFilter, tableSort.sort, tableSort.touched])
 
   const columns = [
     { key: "campaign", label: t("metrics.entity.campaign"), align: "text-start" },
@@ -669,7 +678,10 @@ export function CampaignListScreen() {
           </tr>
         ) : null}
         {open && Array.isArray(shown)
-          ? sortRows(shown, tableSort.sort, listValue).map((child) => renderRow(child, depth + 1))
+          ? (tableSort.touched
+              ? sortRows(shown, tableSort.sort, listValue)
+              : runningFirst(sortRows(shown, tableSort.sort, listValue))
+            ).map((child) => renderRow(child, depth + 1))
           : null}
       </Fragment>
     )
