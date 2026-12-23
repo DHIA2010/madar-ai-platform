@@ -95,7 +95,7 @@ export function BusinessTeamPage() {
     <>
       <PageHeader
         title="فريق المبيعات"
-        description="ما استلمه كل مندوب، ما تابعه وما أغلقه، وأين يضيع العملاء في الطريق."
+        description="ما استلمه كل موظف، ما تابعه وما أغلقه، وأين يضيع العملاء في الطريق."
       >
         <RangePicker range={range} onChange={setRange} />
       </PageHeader>
@@ -122,7 +122,7 @@ export function BusinessTeamPage() {
         <Panel>
           <EmptyState
             title="لا عملاء ولا صفقات في هذه الفترة"
-            text="وسّع الفترة، أو استورد العملاء والصفقات من نظامك ومعها عمود «المسؤول» ليظهر أداء كل مندوب."
+            text="وسّع الفترة، أو استورد العملاء والصفقات من نظامك ومعها عمود «المسؤول» ليظهر أداء كل موظف."
           />
         </Panel>
       ) : (
@@ -148,8 +148,8 @@ export function BusinessTeamPage() {
                 </Panel>
               </div>
               <Panel
-                title="تفاصيل كل مندوب"
-                hint="اضغط على أي مندوب لترى قمعه، مصادر عملائه، وما ينتظره الآن."
+                title="تفاصيل كل موظف"
+                hint="اضغط على أي موظف لترى قمعه، مصادر عملائه، وما ينتظره الآن."
                 bodyClassName="px-0 pb-2"
               >
                 <MembersTable data={data} onOpen={setOpened} />
@@ -320,7 +320,7 @@ function wordNote(note: TeamNote) {
     case "unassigned":
       return {
         warn: true,
-        title: "عملاء بلا مندوب",
+        title: "عملاء بلا موظف",
         text: `${count} من العملاء (${part}) لم يُسنَدوا لأحد، فلا أحد مسؤول عن متابعتهم.`,
       }
     case "waiting":
@@ -442,7 +442,7 @@ function MembersTable({ data, onOpen }: { data: TeamReport; onOpen: (key: string
       <table className="w-full">
         <thead>
           <tr className="border-b border-border/70 bg-muted/30">
-            <th className={HEAD}>المندوب</th>
+            <th className={HEAD}>الموظف</th>
             <th className={HEAD}>العملاء</th>
             <th className={HEAD}>تمت متابعتهم</th>
             <th className={HEAD}>بانتظار المتابعة</th>
@@ -598,7 +598,7 @@ function MemberDrawer({
       onOpenChange={(open) => (open ? undefined : onClose())}
       side="right"
       contentClassName="biz-area w-full overflow-y-auto sm:max-w-xl"
-      title={detail ? nameOf(detail.member) : "المندوب"}
+      title={detail ? nameOf(detail.member) : "الموظف"}
       description="أرقامه في الفترة المختارة مقارنة بمتوسط الفريق."
     >
       {failed ? (

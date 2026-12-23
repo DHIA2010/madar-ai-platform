@@ -276,7 +276,7 @@ export function BusinessLeadsPage() {
       {fixedOwner !== undefined ? (
         <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-primary/25 bg-accent/60 px-4 py-2.5 text-sm">
           <span className="font-semibold text-accent-foreground">
-            عملاء المندوب: <span dir="auto">{fixedOwner || "غير مُسنَد"}</span>
+            عملاء الموظف: <span dir="auto">{fixedOwner || "غير مُسنَد"}</span>
           </span>
           <button
             type="button"

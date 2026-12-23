@@ -264,7 +264,7 @@ function StepFields({
       )
     case "assign":
       return (
-        <Field label="المندوب">
+        <Field label="الموظف">
           <OwnerPicker
             value={step.owner || null}
             names={options?.owners ?? []}

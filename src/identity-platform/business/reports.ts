@@ -80,8 +80,8 @@ export const BUSINESS_REPORTS = [
   },
   {
     key: "salespeople",
-    title: "أداء المندوبين",
-    description: "كل مندوب في الفترة: عملاؤه، صفقاته المفتوحة، ما كسبه وما خسره.",
+    title: "أداء الموظفين",
+    description: "كل موظف في الفترة: عملاؤه، صفقاته المفتوحة، ما كسبه وما خسره.",
     ranged: true,
     group: "الفريق",
     category: "biz_team",
@@ -119,7 +119,7 @@ const STATUS_LABEL: Record<string, string> = {
   unqualified: "غير مؤهل",
   converted: "أصبح عميلًا",
 }
-const NOBODY = "بلا مندوب"
+const NOBODY = "بلا موظف"
 
 const money = (value: unknown) => Math.round(Number(value ?? 0) * 100) / 100
 const share = (part: number, whole: number) =>
@@ -519,7 +519,7 @@ export class BusinessReportsService {
         })
         return {
           columns: [
-            col("person", "المندوب", "text"),
+            col("person", "الموظف", "text"),
             col("leads", "عملاء محتملون في الفترة"),
             col("open", "صفقات مفتوحة الآن"),
             col("openAmount", "قيمة المفتوحة", "money"),

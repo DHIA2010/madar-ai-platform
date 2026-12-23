@@ -159,7 +159,7 @@ export function CustomerDialog({
         </div>
         <div className="grid gap-4 border-t border-border/70 pt-5 sm:grid-cols-2">
           <Field label="المسؤول عن العميل" hint="من يتابعه من فريقكم.">
-            <AppInput placeholder="اسم المندوب" value={form.owner} onChange={set("owner")} />
+            <AppInput placeholder="اسم الموظف" value={form.owner} onChange={set("owner")} />
           </Field>
           <Field
             label="العميل الأب"

@@ -143,7 +143,7 @@ export const STEP: Record<AutomationStepType, Mark> = {
     tone: SLATE,
   },
   assign: {
-    label: "إسناد إلى مندوب",
+    label: "إسناد إلى موظف",
     hint: "يصير هو المسؤول عن العميل.",
     icon: <UserCog />,
     tone: SLATE,
@@ -260,7 +260,7 @@ export function stepLine(step: AutomationStep, options: AutomationOptions | null
     case "note":
       return step.text || "اكتب الملاحظة"
     case "assign":
-      return step.owner || "اختر المندوب"
+      return step.owner || "اختر الموظف"
     case "lead_stage":
       return stageName(options?.leadStages, step.stageId) ?? "اختر المرحلة"
     case "deal_stage":
@@ -294,7 +294,7 @@ export function gapsOf(input: Pick<AutomationInput, "trigger" | "steps">) {
     }
     if (step.type === "task" && !step.subject.trim()) gaps.push("اكتب عنوان المهمة.")
     if (step.type === "note" && !step.text.trim()) gaps.push("اكتب نص الملاحظة.")
-    if (step.type === "assign" && !step.owner.trim()) gaps.push("اختر المندوب للإسناد.")
+    if (step.type === "assign" && !step.owner.trim()) gaps.push("اختر الموظف للإسناد.")
     if ((step.type === "lead_stage" || step.type === "deal_stage") && !step.stageId) {
       gaps.push("اختر المرحلة التي يُنقل إليها.")
     }
@@ -322,7 +322,7 @@ export const TEMPLATES: AutomationTemplate[] = [
   {
     key: "welcome",
     title: "ترحيب بالعميل",
-    text: "رسالة ترحيبية تلقائية لكل عميل محتمل جديد، ومهمة اتصال للمندوب.",
+    text: "رسالة ترحيبية تلقائية لكل عميل محتمل جديد، ومهمة اتصال للموظف.",
     icon: <HeartHandshake />,
     tone: GREEN,
     build: () => ({
@@ -407,7 +407,7 @@ export const TEMPLATES: AutomationTemplate[] = [
   {
     key: "idle",
     title: "إيقاظ العملاء المنسيين",
-    text: "عميل محتمل لم يتواصل معه أحد سبعة أيام: مهمة للمندوب ورسالة له.",
+    text: "عميل محتمل لم يتواصل معه أحد سبعة أيام: مهمة للموظف ورسالة له.",
     icon: <Hourglass />,
     tone: AMBER,
     build: () => ({

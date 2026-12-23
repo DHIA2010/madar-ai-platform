@@ -485,7 +485,7 @@ export const REPORT_CATALOG: CatalogDataSource[] = [
           "case l.platform when 'google_ads' then 'إعلانات جوجل' when 'meta_ads' then 'إعلانات ميتا' when 'snapchat_ads' then 'إعلانات سناب شات' when 'tiktok_ads' then 'إعلانات تيك توك' when 'chatgpt_ads' then 'إعلانات ChatGPT' when 'organic' then 'بحث مجاني' when 'social' then 'تواصل اجتماعي' when 'email' then 'بريد إلكتروني' when 'referral' then 'إحالة من موقع' when 'direct' then 'زيارة مباشرة' when 'other' then 'مصدر آخر' else 'غير معروف' end",
       },
       { key: "campaign", label: "الحملة", sqlExpr: "coalesce(l.utm_campaign, 'بلا حملة')" },
-      { key: "owner", label: "المندوب", sqlExpr: "coalesce(l.owner_name, 'بلا مندوب')" },
+      { key: "owner", label: "الموظف", sqlExpr: "coalesce(l.owner_name, 'بلا موظف')" },
     ],
     filterFields: [
       {
@@ -504,8 +504,8 @@ export const REPORT_CATALOG: CatalogDataSource[] = [
       },
       {
         key: "owner",
-        label: "المندوب",
-        sqlExpr: "coalesce(l.owner_name, 'بلا مندوب')",
+        label: "الموظف",
+        sqlExpr: "coalesce(l.owner_name, 'بلا موظف')",
         allowedOperators: ["eq", "neq"],
       },
     ],
@@ -548,7 +548,7 @@ export const REPORT_CATALOG: CatalogDataSource[] = [
         sqlExpr:
           "coalesce(d.stage_label, case d.stage when 'won' then 'مكسوبة' when 'lost' then 'خاسرة' else case coalesce(d.step, 'qualification') when 'proposal' then 'عرض سعر' when 'negotiation' then 'تفاوض' else 'تأهيل' end end)",
       },
-      { key: "owner", label: "المندوب", sqlExpr: "coalesce(d.owner_name, 'بلا مندوب')" },
+      { key: "owner", label: "الموظف", sqlExpr: "coalesce(d.owner_name, 'بلا موظف')" },
       {
         key: "source",
         label: "مصدر العميل",
@@ -567,8 +567,8 @@ export const REPORT_CATALOG: CatalogDataSource[] = [
       },
       {
         key: "owner",
-        label: "المندوب",
-        sqlExpr: "coalesce(d.owner_name, 'بلا مندوب')",
+        label: "الموظف",
+        sqlExpr: "coalesce(d.owner_name, 'بلا موظف')",
         allowedOperators: ["eq", "neq"],
       },
     ],
@@ -608,7 +608,7 @@ export const REPORT_CATALOG: CatalogDataSource[] = [
         sqlExpr:
           "case d.stage when 'open' then 'مفتوحة' when 'won' then 'مكسوبة' when 'lost' then 'خاسرة' else d.stage end",
       },
-      { key: "owner", label: "المندوب", sqlExpr: "coalesce(d.owner_name, 'بلا مندوب')" },
+      { key: "owner", label: "الموظف", sqlExpr: "coalesce(d.owner_name, 'بلا موظف')" },
       {
         key: "source",
         label: "مصدر العميل",
@@ -628,8 +628,8 @@ export const REPORT_CATALOG: CatalogDataSource[] = [
       },
       {
         key: "owner",
-        label: "المندوب",
-        sqlExpr: "coalesce(d.owner_name, 'بلا مندوب')",
+        label: "الموظف",
+        sqlExpr: "coalesce(d.owner_name, 'بلا موظف')",
         allowedOperators: ["eq", "neq"],
       },
     ],

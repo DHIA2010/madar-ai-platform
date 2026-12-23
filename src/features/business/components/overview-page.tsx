@@ -316,7 +316,7 @@ function Dashboard({ data, loading }: { data: BusinessOverview; loading: boolean
       {data.team.members.length > 0 ? (
         <Panel
           title="فريق المبيعات"
-          hint="إيراد كل مندوب من صفقات هذه الفترة، وعملاؤه وتحويله."
+          hint="إيراد كل موظف من صفقات هذه الفترة، وعملاؤه وتحويله."
           action={
             <AppButton variant="ghost" size="sm" asChild>
               <Link href={ROUTES.businessTeam}>
@@ -397,7 +397,7 @@ function TeamSnapshot({ team }: { team: BusinessOverview["team"] }) {
             ? `${formatNumber(team.waiting)} من العملاء الجدد ينتظرون المتابعة منذ يومين أو أكثر. `
             : ""}
           {team.unassignedLeads > 0
-            ? `${formatNumber(team.unassignedLeads)} من العملاء بلا مندوب مسؤول.`
+            ? `${formatNumber(team.unassignedLeads)} من العملاء بلا موظف مسؤول.`
             : ""}
         </p>
       ) : null}

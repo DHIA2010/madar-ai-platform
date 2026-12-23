@@ -67,7 +67,7 @@ export function OwnerPicker({
         options={[
           { value: NOBODY, label: "غير مُسنَد" },
           ...known.map((name) => ({ value: name, label: name })),
-          { value: NEW, label: "+ مندوب جديد" },
+          { value: NEW, label: "+ موظف جديد" },
         ]}
       />
     </div>
