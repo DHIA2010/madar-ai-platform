@@ -57,6 +57,14 @@ import type {
   SubscriptionStatus,
   TeamMemberDetail,
   TeamReport,
+  TicketDetail,
+  TicketInput,
+  TicketList,
+  TicketPatch,
+  TicketPriority,
+  TicketSettings,
+  TicketSource,
+  TicketStatusFilter,
 } from "../types/business.types"
 
 import { createHttpDataClient } from "@/infrastructure/data/api/http-data-client"
@@ -195,6 +203,31 @@ export const businessService = {
     client.post<Record<string, never>, InboxThread>(path("inbox", id, "lead"), {}),
   setInboxAi: (id: string, on: boolean) =>
     client.post<{ on: boolean }, InboxThread>(path("inbox", id, "ai"), { on }),
+  // A person on the team says the conversation is a support matter: its ticket.
+  openInboxTicket: (id: string) =>
+    client.post<Record<string, never>, TicketDetail>(path("inbox", id, "ticket"), {}),
+
+  // التذاكر: customer support, from the chats, the website, the platform or by hand.
+  tickets: (query: {
+    status: TicketStatusFilter
+    source: TicketSource | "all"
+    priority: TicketPriority | "all"
+    owner?: string
+    q?: string
+  }) => client.get<TicketList>(withQuery(path("tickets"), query)),
+  ticket: (id: string) => client.get<TicketDetail>(path("tickets", id)),
+  createTicket: (input: TicketInput) =>
+    client.post<TicketInput, TicketDetail>(path("tickets"), input),
+  patchTicket: (id: string, input: TicketPatch) =>
+    client.patch<TicketPatch, TicketDetail>(path("tickets", id), input),
+  replyTicket: (id: string, text: string) =>
+    client.post<{ text: string }, TicketDetail>(path("tickets", id, "reply"), { text }),
+  noteTicket: (id: string, text: string) =>
+    client.post<{ text: string }, TicketDetail>(path("tickets", id, "notes"), { text }),
+  ticketSettings: () => client.get<TicketSettings>(path("tickets", "settings")),
+  saveTicketSettings: (input: Pick<TicketSettings, "chatAuto" | "acknowledge" | "defaultOwner">) =>
+    client.put<typeof input, TicketSettings>(path("tickets", "settings"), input),
+
   inboxSocial: () => client.get<InboxSocial>(path("inbox", "social")),
   startInboxSocial: () =>
     client.post<Record<string, never>, { url: string }>(path("inbox", "social", "start"), {}),

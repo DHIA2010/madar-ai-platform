@@ -19,6 +19,7 @@ import type {
 import type { ChannelsAggregationService } from "../channels/channels-service"
 import type { PostgresDatabase } from "../infrastructure/postgres/database"
 import type { BusinessLeadInsightsService } from "./lead-insights"
+import type { BusinessTicketsService } from "./tickets"
 import { loadOrganizationEntitlements, planFeatureNotIncluded } from "../subscriptions/entitlements"
 import { riyadhToday, toDateString } from "../invoicing/shared"
 import { normalizeUtmValue } from "../tracking/utm"
@@ -502,6 +503,8 @@ export class BusinessService {
   // The conversations inbox and its AI (business/inbox.ts); set once the server has the
   // company's WhatsApp connection to give it.
   inbox: BusinessInboxService | null = null
+  // The support tickets (business/tickets.ts); set by the server before the inbox.
+  tickets: BusinessTicketsService | null = null
   // The company's Facebook Page and Instagram account, for the inbox (business/social.ts).
   social: BusinessSocialService | null = null
   // The company's automations (business/automation.ts); set by the server with what they send

@@ -4,6 +4,15 @@
 // source with the lead -- and, with data-forms="send", also sends each submitted form's person
 // to Madar. Plain ES5, no dependencies.
 //
+// Sales and support on the same site are told apart by the form itself, never by guessing:
+//   <form data-madar="ticket">   a support form: sent to التذاكر, and never becomes a lead
+//   <form data-madar="lead">     a sales form: a potential customer
+//   <form data-madar="off">      not Madar's (a search box, a sign-in)
+//   a form with no mark          a sales form when the script has data-forms="send"
+// data-source="platform" on the script says the code sits inside the company's own platform
+// (a customer who is signed in); without it, it is the website. The platform can also send a
+// ticket from its own code: MadarBusiness.ticket({ subject, message, name, email, phone }).
+//
 //   <script async src="https://api.madar.my/v1/public/business/capture.js"
 //           data-key="mbk_..." data-forms="send"
 //           data-map="utm_source:LEADCF1,utm_campaign:LEADCF2"></script>
@@ -16,6 +25,8 @@ export const BUSINESS_CAPTURE_JS = String.raw`(function () {
   var key = script.getAttribute("data-key") || "";
   var api = "";
   try { api = new URL(script.src).origin; } catch (e) { return; }
+  var origin = script.getAttribute("data-source") === "platform" ? "platform" : "website";
+  var who = {};
   var STORE = "madar_business_source";
   var MAX_AGE = 90 * 24 * 60 * 60 * 1000;
   var PARAMS = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term",
@@ -105,8 +116,23 @@ export const BUSINESS_CAPTURE_JS = String.raw`(function () {
     }).catch(function () { return null; });
   }
 
+  // A support ticket: from a form marked data-madar="ticket", or from the page's own code.
+  function ticket(fields) {
+    if (!key) return Promise.resolve(null);
+    var body = { ticket_source: origin, page: location.href.slice(0, 300) };
+    var name;
+    for (name in who) body[name] = who[name];
+    for (name in fields) body[name] = fields[name];
+    return fetch(api + "/v1/public/business/tickets/" + encodeURIComponent(key), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      keepalive: true
+    }).then(function (response) { return response.json(); }).catch(function () { return null; });
+  }
+
   // The person in a submitted form, from the fields a contact form usually has.
-  function personOf(form) {
+  function personOf(form, support) {
     var lead = {};
     var fields = form.querySelectorAll("input, textarea, select");
     for (var i = 0; i < fields.length; i += 1) {
@@ -118,11 +144,15 @@ export const BUSINESS_CAPTURE_JS = String.raw`(function () {
       if (!lead.email && (type === "email" || /e-?mail/.test(name))) lead.email = value;
       else if (!lead.phone && (type === "tel" || /phone|mobile|tel|jawwal/.test(name))) lead.phone = value;
       else if (!lead.company && /company|organi[sz]ation|business/.test(name)) lead.company = value;
+      else if (support && !lead.subject && /subject|title|topic/.test(name)) lead.subject = value;
+      else if (support && !lead.order && /order/.test(name)) lead.order = value;
       else if (/first/.test(name)) lead.first_name = value;
       else if (/last/.test(name)) lead.last_name = value;
       else if (!lead.name && /name/.test(name)) lead.name = value;
-      else if (!lead.message && (field.tagName === "TEXTAREA" || /message|note|comment/.test(name))) lead.message = value;
+      else if (!lead.message && (field.tagName === "TEXTAREA" || /message|note|comment|descri|detail|issue|problem/.test(name))) lead.message = String(field.value).slice(0, 5000);
     }
+    // A signed-in customer's support form may ask for the problem alone.
+    if (support) return lead.message || lead.subject ? lead : null;
     return lead.email || lead.phone ? lead : null;
   }
 
@@ -136,20 +166,30 @@ export const BUSINESS_CAPTURE_JS = String.raw`(function () {
       .observe(document.documentElement, { childList: true, subtree: true });
   } catch (e) {}
 
-  if (script.getAttribute("data-forms") === "send") {
-    document.addEventListener("submit", function (event) {
-      var form = event.target;
-      if (!form || !form.querySelectorAll) return;
-      fill(form);
-      var lead = personOf(form);
-      if (lead) send(lead);
-    }, true);
-  }
+  var sendsLeads = script.getAttribute("data-forms") === "send";
+  document.addEventListener("submit", function (event) {
+    var form = event.target;
+    if (!form || !form.querySelectorAll) return;
+    var mark = String(form.getAttribute("data-madar") || "").toLowerCase();
+    if (mark === "off") return;
+    if (mark === "ticket") {
+      var asked = personOf(form, true);
+      if (asked) ticket(asked);
+      return;
+    }
+    if (mark !== "lead" && !sendsLeads) return;
+    fill(form);
+    var lead = personOf(form, false);
+    if (lead) send(lead);
+  }, true);
 
   window.MadarBusiness = {
     source: function () { return source; },
     fill: fill,
-    send: send
+    send: send,
+    // Who is signed in to the company's platform: sent with every ticket from here on.
+    identify: function (person) { who = person || {}; },
+    ticket: ticket
   };
 })();
 `

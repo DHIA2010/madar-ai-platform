@@ -87,6 +87,7 @@ import { BusinessCrmService } from "../../business/crm/service"
 import { HubSpotCrmConnector } from "../../business/crm/hubspot"
 import { BusinessAutomationService, registerBusinessAutomations } from "../../business/automation"
 import { BusinessInboxService, ClaudeReplyWriter } from "../../business/inbox"
+import { BusinessTicketsService, ClaudeTicketReader } from "../../business/tickets"
 import { BusinessSocialService, SOCIAL_STATE_PREFIX } from "../../business/social"
 import { ZohoCrmConnector } from "../../business/crm/zoho"
 import { BusinessMetaLeadsService } from "../../business/meta-leads"
@@ -1884,6 +1885,23 @@ export function createIdentityApiServer(
     )
     registerBusinessLeadInsights(businessService.insights)
   }
+  // The support tickets: from the website and the platform always, and from the chats once the
+  // inbox below is there (every customer message is then read as sales or support first).
+  if (businessService && container.infrastructure.database) {
+    const ticketMail = container.emailGateway
+    businessService.tickets = new BusinessTicketsService(container.infrastructure.database, {
+      reader: container.config.anthropicApiKey
+        ? new ClaudeTicketReader(
+            container.config.anthropicApiKey,
+            process.env.BUSINESS_TICKETS_MODEL ?? container.config.invoiceReaderModel
+          )
+        : null,
+      chat: null,
+      sendEmail: ticketMail.sendBusinessMessageEmail
+        ? (input) => ticketMail.sendBusinessMessageEmail!(input)
+        : null,
+    })
+  }
   // The conversations inbox: the company's own WhatsApp number, answered by people or by AI.
   if (businessService && container.infrastructure.database && whatsAppMerchantConnections) {
     const business = businessService
@@ -1923,7 +1941,9 @@ export function createIdentityApiServer(
           }
         )
       : null
+    const tickets = business.tickets
     business.inbox = new BusinessInboxService(container.infrastructure.database, {
+      tickets,
       social: business.social,
       sendingContext: (organizationId) =>
         whatsAppMerchantConnections.sendingContext(organizationId),
@@ -1935,6 +1955,13 @@ export function createIdentityApiServer(
             process.env.BUSINESS_INBOX_MODEL ?? container.config.invoiceReaderModel
           )
         : null,
+    })
+    const inbox = business.inbox
+    tickets?.setChat({
+      reply: (organizationId, conversationId, text, userId) =>
+        inbox.reply(organizationId, conversationId, text, userId),
+      notice: (organizationId, conversationId, text) =>
+        inbox.notice(organizationId, conversationId, text),
     })
   }
   // The company's automations: what they send goes out through the company's own WhatsApp

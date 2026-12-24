@@ -30,6 +30,7 @@ const PRO_PAGES = [
   ROUTES.businessAutomation,
   ROUTES.businessWhatsApp,
   ROUTES.businessInsights,
+  ROUTES.businessTickets,
 ]
 
 // Wraps every Madar Business page. Only a Madar Business organization sees it; one that has not
@@ -75,7 +76,7 @@ export function BusinessArea({ children }: { children: ReactNode }) {
         </h1>
         <p className="mt-2 max-w-xl text-sm leading-7 text-muted-foreground">
           باقتكم الحالية تشمل إدارة العملاء والصفقات. أداء الحملات الإعلانية، حملات واتساب،
-          المحادثات والأتمتة تأتي مع باقة «الاحترافية» وما فوقها.
+          المحادثات والتذاكر والأتمتة تأتي مع باقة «الاحترافية» وما فوقها.
         </p>
         <AppButton size="lg" className="mt-6" asChild>
           <Link href={ROUTES.businessPlans}>عرض الباقات</Link>

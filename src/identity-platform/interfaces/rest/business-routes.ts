@@ -41,6 +41,14 @@ import {
   inboxSocialChooseSchema,
   inboxSettingsSchema,
 } from "../../business/inbox"
+import {
+  ticketCreateSchema,
+  ticketListSchema,
+  ticketPatchSchema,
+  ticketSettingsSchema,
+  ticketSubmitSchema,
+  ticketTextSchema,
+} from "../../business/tickets"
 import type { BusinessSearchService } from "../../business/search"
 import type { BusinessService } from "../../business/service"
 import type { BusinessSubscriptionsService } from "../../business/subscriptions"
@@ -127,11 +135,33 @@ export async function handlePublicBusinessRoute(input: {
     if (!saved) return send(404, { code: "BUSINESS_KEY_UNKNOWN", message: "Unknown key." })
     return send(saved.created ? 201 : 200, { ok: true, id: saved.id })
   }
+  // A support ticket from the company's website or platform, sent with its website key.
+  const ticket = path.match(/^\/tickets\/(mbk_[0-9a-f]{24})$/)
+  if (method === "POST" && ticket) {
+    if (!service?.tickets) return send(503, unavailable)
+    if (!(await input.limit("business_ticket", 20, 60_000))) {
+      return send(429, { code: "BUSINESS_RATE_LIMITED", message: "Too many requests." })
+    }
+    const saved = await service.tickets.submit(
+      ticket[1],
+      ticketSubmitSchema.parse(await input.readJsonBody())
+    )
+    if (!saved) return send(404, { code: "BUSINESS_KEY_UNKNOWN", message: "Unknown key." })
+    return send(saved.created ? 201 : 200, { ok: true, id: saved.id, number: saved.number })
+  }
   return false
 }
 
 // The parts of Madar Business that are beyond its CRM.
-const PRO_PATHS = ["/campaigns", "/timeline", "/search", "/inbox", "/automations", "/insights"]
+const PRO_PATHS = [
+  "/campaigns",
+  "/timeline",
+  "/search",
+  "/inbox",
+  "/automations",
+  "/insights",
+  "/tickets",
+]
 
 // Every /v1/business/* route. The subscription is checked before this (app-access.ts: it comes
 // with the Ad Campaigns app); here it is the person's own permission -- campaigns:view to read,
@@ -406,6 +436,13 @@ export async function handleBusinessRoute(input: {
     if (file && method === "GET") {
       return send(200, await inbox.mediaOf(org, file[1], file[2]))
     }
+    // A person on the team says this conversation is a support matter.
+    const toTicket = path.match(new RegExp(`^/inbox/${UUID}/ticket$`))
+    if (toTicket && method === "POST") {
+      if (!service.tickets) return send(503, unavailable)
+      requireManage()
+      return send(201, await service.tickets.openForConversation(org, toTicket[1], actor.userId))
+    }
     const chat = path.match(new RegExp(`^/inbox/${UUID}(/reply|/attach|/ai|/lead)?$`))
     if (chat) {
       const [, id, action] = chat
@@ -433,6 +470,59 @@ export async function handleBusinessRoute(input: {
         return send(200, await inbox.setAi(org, id, on))
       }
     }
+  }
+
+  // التذاكر: customer support. What came in by chat, the website, the platform or by hand.
+  if (path === "/tickets" || path.startsWith("/tickets/")) {
+    const tickets = service.tickets
+    if (!tickets) return send(503, unavailable)
+    if (path === "/tickets" && method === "GET") {
+      return send(200, await tickets.list(org, ticketListSchema.parse(query(url))))
+    }
+    if (path === "/tickets" && method === "POST") {
+      requireManage()
+      return send(
+        201,
+        await tickets.create(org, ticketCreateSchema.parse(await body()), actor.userId)
+      )
+    }
+    if (path === "/tickets/settings") {
+      if (method === "GET") {
+        const setup = await service.setup(actor)
+        return send(200, {
+          ...(await tickets.settings(org)),
+          // What the company's website and platform send tickets with.
+          scriptUrl: `${input.publicOrigin}/v1/public/business/capture.js`,
+          ticketUrl: `${input.publicOrigin}/v1/public/business/tickets/${setup.captureKey}`,
+          captureKey: setup.captureKey,
+        })
+      }
+      if (method === "PUT") {
+        requireManage()
+        return send(200, await tickets.saveSettings(org, ticketSettingsSchema.parse(await body())))
+      }
+    }
+    const one = path.match(new RegExp(`^/tickets/${UUID}(/reply|/notes)?$`))
+    if (one) {
+      const [, id, action] = one
+      if (!action && method === "GET") return send(200, await tickets.get(org, id))
+      requireManage()
+      if (!action && method === "PATCH") {
+        return send(
+          200,
+          await tickets.patch(org, id, ticketPatchSchema.parse(await body()), actor.userId)
+        )
+      }
+      if (action === "/reply" && method === "POST") {
+        const { text } = ticketTextSchema.parse(await body())
+        return send(201, await tickets.reply(org, id, text, actor.userId))
+      }
+      if (action === "/notes" && method === "POST") {
+        const { text } = ticketTextSchema.parse(await body())
+        return send(201, await tickets.note(org, id, text, actor.userId))
+      }
+    }
+    return false
   }
 
   // تحليل العملاء المحتملين: every potential customer by priority, and the run that has the

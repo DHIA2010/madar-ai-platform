@@ -2942,4 +2942,115 @@ describe("Madar Business", () => {
     expect((await call("GET", "/v1/invoicing/quotations", one.token)).status).toBe(403)
     expect((await call("GET", "/v1/expenses", one.token)).status).toBe(403)
   })
+
+  it("takes support tickets from the website and the platform, and works them over the API", async () => {
+    const one = await signIn("tickets-one@example.com", "Tickets One")
+    const two = await signIn("tickets-two@example.com", "Tickets Two")
+    const shop = await signIn("tickets-shop@example.com", "Tickets Shop", true, false)
+    const settings = await call<{ ticketUrl: string; captureKey: string; chatAuto: boolean }>(
+      "GET",
+      "/v1/business/tickets/settings",
+      one.token
+    )
+    expect(settings.status).toBe(200)
+    expect(settings.body.chatAuto).toBe(false)
+    expect(settings.body.ticketUrl).toContain(
+      `/v1/public/business/tickets/${settings.body.captureKey}`
+    )
+    const address = `/v1/public/business/tickets/${settings.body.captureKey}`
+
+    // No sign-in: the website sends it with the key alone.
+    const sent = await call<{ ok: boolean; number: number; id: string }>(
+      "POST",
+      address,
+      undefined,
+      {
+        name: "خالد",
+        email: "khaled@example.com",
+        subject: "الطلب لم يصل",
+        message: "طلبي لم يصل منذ أسبوع",
+      }
+    )
+    expect(sent.status).toBe(201)
+    expect(sent.body.number).toBe(1001)
+    const platform = await call<{ number: number }>("POST", address, undefined, {
+      ticket_source: "platform",
+      customer_id: "U-7",
+      message: "لا أستطيع الدخول إلى حسابي",
+    })
+    expect(platform.body.number).toBe(1002)
+    expect((await call("POST", address, undefined, { name: "x" })).status).toBe(400)
+    expect(
+      (
+        await call("POST", "/v1/public/business/tickets/mbk_ffffffffffffffffffffffff", undefined, {
+          message: "مشكلة",
+        })
+      ).status
+    ).toBe(404)
+    // The same site's sales form goes on making potential customers, and no ticket.
+    await call("POST", `/v1/public/business/leads/${settings.body.captureKey}`, undefined, {
+      name: "عميل مبيعات",
+      phone: "0551234567",
+    })
+
+    const list = await call<{
+      sources: Record<string, number>
+      counts: Record<string, number>
+      items: Array<{ id: string; source: string; number: number }>
+    }>("GET", "/v1/business/tickets?status=active", one.token)
+    expect(list.body.sources).toMatchObject({ all: 2, website: 1, platform: 1, chat: 0 })
+    expect(list.body.items.map((ticket) => ticket.source)).toEqual(["platform", "website"])
+    const onlyPlatform = await call<{ items: unknown[] }>(
+      "GET",
+      "/v1/business/tickets?source=platform",
+      one.token
+    )
+    expect(onlyPlatform.body.items).toHaveLength(1)
+
+    const id = sent.body.id
+    const noted = await call<{ timeline: Array<{ kind: string }> }>(
+      "POST",
+      `/v1/business/tickets/${id}/notes`,
+      one.token,
+      { text: "نراجع مع شركة الشحن" }
+    )
+    expect(noted.status).toBe(201)
+    const answered = await call<{ status: string; firstResponseAt: string | null }>(
+      "POST",
+      `/v1/business/tickets/${id}/reply`,
+      one.token,
+      { text: "نعتذر، سيصلكم الطلب غدًا." }
+    )
+    expect(answered.body).toMatchObject({ status: "open" })
+    expect(answered.body.firstResponseAt).not.toBeNull()
+    const solved = await call<{ status: string; owner: string }>(
+      "PATCH",
+      `/v1/business/tickets/${id}`,
+      one.token,
+      { status: "resolved", owner: "نورة" }
+    )
+    expect(solved.body).toMatchObject({ status: "resolved", owner: "نورة" })
+    const made = await call<{ source: string; number: number }>(
+      "POST",
+      "/v1/business/tickets",
+      one.token,
+      { subject: "عميل اتصل بخصوص الفاتورة" }
+    )
+    expect(made.body).toMatchObject({ source: "manual", number: 1003 })
+    const saved = await call<{ chatAuto: boolean; defaultOwner: string }>(
+      "PUT",
+      "/v1/business/tickets/settings",
+      one.token,
+      { chatAuto: true, acknowledge: false, defaultOwner: "فهد" }
+    )
+    expect(saved.body).toMatchObject({ chatAuto: true, acknowledge: false, defaultOwner: "فهد" })
+
+    // Another company sees none of it, and a Madar One shop has no way in.
+    expect((await call("GET", `/v1/business/tickets/${id}`, two.token)).status).toBe(404)
+    expect(
+      (await call<{ items: unknown[] }>("GET", "/v1/business/tickets?status=all", two.token)).body
+        .items
+    ).toHaveLength(0)
+    expect((await call("GET", "/v1/business/tickets", shop.token)).status).toBe(403)
+  })
 })

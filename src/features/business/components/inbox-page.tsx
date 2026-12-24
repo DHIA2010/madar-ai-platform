@@ -501,6 +501,9 @@ function ChannelsDialog({
   )
 }
 
+// A ticket still being worked on.
+const LIVE_TICKET = ["new", "open", "waiting"]
+
 function ConversationRow({
   chat,
   active,
@@ -547,10 +550,20 @@ function ConversationRow({
             </span>
           ) : null}
         </span>
-        {chat.status === "handoff" || chat.channel !== "whatsapp" ? (
+        {chat.status === "handoff" ||
+        chat.channel !== "whatsapp" ||
+        chat.ticket ||
+        chat.intent === "sales" ? (
           <span className="mt-1.5 flex flex-wrap gap-1.5">
             {chat.channel !== "whatsapp" ? (
               <Pill tone="neutral">{channelOf(chat).word}</Pill>
+            ) : null}
+            {chat.ticket ? (
+              <Pill tone={LIVE_TICKET.includes(chat.ticket.status) ? "bad" : "neutral"}>
+                تذكرة #{chat.ticket.number}
+              </Pill>
+            ) : chat.intent === "sales" ? (
+              <Pill tone="good">مبيعات</Pill>
             ) : null}
             {chat.status === "handoff" ? <Pill tone="warn">بانتظار موظف</Pill> : null}
           </span>
@@ -668,6 +681,29 @@ function Thread({
                 }
               >
                 + إضافة كعميل محتمل
+              </button>
+            ) : null}
+            {data.ticket ? (
+              <Link
+                href={ROUTES.businessTicket(data.ticket.id)}
+                className="font-semibold text-primary hover:underline"
+              >
+                التذكرة #{data.ticket.number}
+              </Link>
+            ) : null}
+            {canManage && (!data.ticket || !LIVE_TICKET.includes(data.ticket.status)) ? (
+              <button
+                type="button"
+                disabled={busy}
+                className="font-semibold text-primary hover:underline disabled:opacity-60"
+                onClick={() =>
+                  void act(async () => {
+                    await businessService.openInboxTicket(id)
+                    return businessService.inboxThread(id)
+                  }, "فُتحت تذكرة دعم لهذه المحادثة")
+                }
+              >
+                + فتح تذكرة دعم
               </button>
             ) : null}
           </p>
@@ -890,6 +926,9 @@ export function BusinessInboxPage() {
   // Back from Facebook's sign-in: say what happened, and show the channels.
   useEffect(() => {
     const url = new URL(window.location.href)
+    // A ticket's link to its conversation.
+    const chat = url.searchParams.get("chat")
+    if (chat) window.setTimeout(() => setOpenId(chat), 0)
     const outcome = url.searchParams.get("social")
     if (!outcome) return
     url.searchParams.delete("social")

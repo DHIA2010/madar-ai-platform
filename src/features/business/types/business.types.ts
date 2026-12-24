@@ -295,6 +295,10 @@ export interface InboxConversation {
   aiEnabled: boolean
   unread: number
   lastText: string | null
+  // What the conversation is about, as last read (null: not read).
+  intent?: "sales" | "support" | "other" | null
+  // Its support ticket: the one being worked on, else the latest.
+  ticket?: { id: string; number: number; status: TicketStatus } | null
   lastMessageAt: string
   // Until when the company can still answer freely (null: WhatsApp's 24 hours have passed).
   replyUntil: string | null
@@ -1001,4 +1005,112 @@ export interface LeadInsights {
     categories: Array<{ category: LeadInsightCategory; count: number }>
   }>
   leads: LeadInsightView[]
+}
+
+// ---- التذاكر (the backend's business/tickets.ts) ----
+
+export type TicketSource = "chat" | "website" | "platform" | "manual"
+export type TicketStatus = "new" | "open" | "waiting" | "resolved" | "closed"
+export type TicketStatusFilter = TicketStatus | "all" | "active" | "late"
+export type TicketPriority = "urgent" | "high" | "normal" | "low"
+export type TicketCategory =
+  | "complaint"
+  | "technical"
+  | "billing"
+  | "order"
+  | "account"
+  | "request"
+  | "question"
+  | "other"
+
+export interface Ticket {
+  id: string
+  number: number
+  source: TicketSource
+  // whatsapp | messenger | instagram, for a ticket from a chat.
+  channel: string | null
+  conversationId: string | null
+  leadId: string | null
+  contactName: string | null
+  contactPhone: string | null
+  contactEmail: string | null
+  subject: string
+  summary: string
+  category: TicketCategory
+  priority: TicketPriority
+  status: TicketStatus
+  owner: string | null
+  // ai | rule | customer | agent
+  openedBy: string
+  // The page it was sent from, the customer's number in the company's platform, an order.
+  page: string | null
+  customerRef: string | null
+  orderRef: string | null
+  createdAt: string
+  updatedAt: string
+  dueAt: string | null
+  firstResponseAt: string | null
+  lastCustomerAt: string | null
+  resolvedAt: string | null
+  // Nobody has answered and the first answer's time has passed.
+  late: boolean
+}
+
+export interface TicketEntry {
+  id: string
+  // customer | reply | ai | note | created | status | assign | priority
+  kind: string
+  body: string
+  author: string | null
+  // chat | email | manual
+  via: string | null
+  at: string
+}
+
+export interface TicketDetail extends Ticket {
+  // How an answer written on the ticket reaches the customer.
+  replyWay: "chat" | "email" | "manual"
+  // A chat answer is free for 24 hours after the customer's last message (null: closed).
+  replyUntil: string | null
+  timeline: TicketEntry[]
+}
+
+export interface TicketList {
+  counts: Record<TicketStatusFilter, number>
+  sources: Record<TicketSource | "all", number>
+  firstAnswerMinutes: number | null
+  owners: string[]
+  items: Ticket[]
+}
+
+export interface TicketInput {
+  subject: string
+  details: string
+  contactName: string
+  contactPhone: string
+  contactEmail: string
+  category: TicketCategory
+  priority: TicketPriority
+  owner: string | null
+}
+export type TicketPatch = Partial<{
+  status: TicketStatus
+  priority: TicketPriority
+  category: TicketCategory
+  owner: string | null
+  subject: string
+}>
+
+export interface TicketSettings {
+  // A chat read as support opens a ticket by itself.
+  chatAuto: boolean
+  // The customer is told the ticket's number in the same chat.
+  acknowledge: boolean
+  defaultOwner: string | null
+  // The AI reads the chats (false: plain rules do).
+  aiReads: boolean
+  emailAvailable: boolean
+  scriptUrl: string
+  ticketUrl: string
+  captureKey: string
 }

@@ -17,6 +17,7 @@ import {
   Globe,
   Handshake,
   Kanban,
+  LifeBuoy,
   Sparkles,
   UserRoundCheck,
   Landmark,
@@ -114,6 +115,10 @@ export function BusinessSidebar({ onHoverChange, ...props }: BusinessSidebarProp
         { title: "التحليل التفصيلي", url: ROUTES.businessAnalytics, icon: <ChartNoAxesCombined /> },
         { title: "التقارير", url: ROUTES.businessReports, icon: <FileBarChart /> },
       ],
+    },
+    {
+      label: "خدمة العملاء",
+      items: [{ title: "التذاكر", url: ROUTES.businessTickets, icon: <LifeBuoy /> }],
     },
     {
       label: "المبيعات",

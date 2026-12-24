@@ -253,6 +253,15 @@ export interface InboxDeps {
     profile(context: SocialContext, channel: SocialChannel, id: string): Promise<string | null>
   } | null
   writer: ReplyWriter | null
+  // The support tickets (business/tickets.ts): told of every message from a customer before the
+  // AI answers it, and of every answer a person gives.
+  tickets?: {
+    incoming(organizationId: string, conversationId: string, plain: boolean): Promise<void>
+    answered(organizationId: string, conversationId: string): Promise<void>
+    byConversation(
+      organizationId: string
+    ): Promise<Map<string, { id: string; number: number; status: string }>>
+  } | null
   send?: (auth: GraphAuth, phoneNumberId: string, to: string, body: string) => Promise<string>
   // Reads a file from the address Messenger or Instagram gave with a message.
   fetchFile?: (url: string) => Promise<{ bytes: Buffer; mimeType: string }>
@@ -401,6 +410,10 @@ export class BusinessInboxService {
       aiEnabled: row.ai_enabled === true,
       unread: Number(row.unread ?? 0),
       lastText: row.last_text ? String(row.last_text) : null,
+      // What the conversation is about, as last read: sales | support | other (null: not read).
+      intent: row.intent ? String(row.intent) : null,
+      // Its support ticket: the one being worked on, else the latest (null: none).
+      ticket: null as { id: string; number: number; status: string } | null,
       lastMessageAt: iso(row.last_message_at) as string,
       // Until when the company can still answer freely (null: the window is closed).
       replyUntil:
@@ -421,7 +434,11 @@ export class BusinessInboxService {
        order by last_message_at desc limit 300`,
       [organizationId]
     )
-    const every = found.rows.map((row) => this.view(row))
+    const tickets = await this.ticketsOf(organizationId)
+    const every = found.rows.map((row) => {
+      const entry = this.view(row)
+      return { ...entry, ticket: tickets.get(entry.id) ?? null }
+    })
     const all = channel ? every.filter((entry) => entry.channel === channel) : every
     const count = (name: Channel) => every.filter((entry) => entry.channel === name).length
     return {
@@ -445,6 +462,12 @@ export class BusinessInboxService {
             : true
       ),
     }
+  }
+
+  private async ticketsOf(organizationId: string) {
+    const none = new Map<string, { id: string; number: number; status: string }>()
+    if (!this.deps.tickets) return none
+    return this.deps.tickets.byConversation(organizationId).catch(() => none)
   }
 
   private async conversation(organizationId: string, id: string) {
@@ -474,6 +497,7 @@ export class BusinessInboxService {
     )
     return {
       ...this.view(row),
+      ticket: (await this.ticketsOf(organizationId)).get(id) ?? null,
       messages: messages.rows.reverse().map((message) => ({
         id: String(message.id),
         direction: String(message.direction),
@@ -627,6 +651,7 @@ export class BusinessInboxService {
        where organization_id = $1 and id = $2`,
       [organizationId, id, (caption ?? KIND_WORD[allowed.kind]).slice(0, 300), this.now()]
     )
+    await this.deps.tickets?.answered(organizationId, id).catch(() => undefined)
     return this.thread(organizationId, id)
   }
 
@@ -687,7 +712,27 @@ export class BusinessInboxService {
        where organization_id = $1 and id = $2`,
       [organizationId, id, text.slice(0, 300), this.now()]
     )
+    await this.deps.tickets?.answered(organizationId, id).catch(() => undefined)
     return this.thread(organizationId, id)
+  }
+
+  // A line from the company that no person wrote and the AI did not compose (a ticket's
+  // number). Like any answer, only inside the channel's 24 hours.
+  async notice(organizationId: string, id: string, text: string) {
+    const row = await this.conversation(organizationId, id)
+    const externalId = await this.deliver(organizationId, row, text)
+    await this.push(organizationId, id, {
+      direction: "out",
+      sender: "ai",
+      senderName: "رسالة تلقائية",
+      body: text,
+      externalId,
+    })
+    await this.db.query(
+      `update biz_conversations set last_text = $3, last_message_at = $4
+       where organization_id = $1 and id = $2`,
+      [organizationId, id, text.slice(0, 300), this.now()]
+    )
   }
 
   // The team says this person is a potential customer: saved as one (the one already known by
@@ -972,6 +1017,12 @@ export class BusinessInboxService {
     // The answer is written after Meta has its "received": nothing here waits for the AI.
     const running = this.answering.get(conversationId)
     const next = (running ?? Promise.resolve())
+      // Sales or support: read first, so a support matter has its ticket before the AI speaks.
+      .then(() =>
+        this.deps.tickets
+          ?.incoming(organizationId, conversationId, message.plain)
+          .catch((error: unknown) => console.error("business.inbox_ticket_failed", error))
+      )
       .then(() => this.answer(organizationId, conversationId, message.plain))
       .catch((error: unknown) => console.error("business.inbox_answer_failed", error))
       .finally(() => {
