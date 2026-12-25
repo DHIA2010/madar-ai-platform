@@ -486,6 +486,9 @@ export async function handleBusinessRoute(input: {
         await tickets.create(org, ticketCreateSchema.parse(await body()), actor.userId)
       )
     }
+    if (path === "/tickets/alerts" && method === "GET") {
+      return send(200, await tickets.fresh(org))
+    }
     if (path === "/tickets/settings") {
       if (method === "GET") {
         const setup = await service.setup(actor)

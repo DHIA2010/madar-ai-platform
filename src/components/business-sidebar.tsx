@@ -56,8 +56,13 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar"
-import { type ApplicationCategoryId, getActiveApplications } from "@/features/applications"
+import {
+  type ApplicationCategoryId,
+  getActiveApplications,
+  useEntitlementsState,
+} from "@/features/applications"
 import { usePermissions } from "@/features/authentication"
+import { useTicketAlerts } from "@/features/business/services/ticket-alerts"
 import { useWorkspace } from "@/features/workspace"
 
 import { ScrollArea } from "./ui/scroll-area"
@@ -72,6 +77,11 @@ export function BusinessSidebar({ onHoverChange, ...props }: BusinessSidebarProp
   const { can } = usePermissions()
   const { currentOrganization } = useWorkspace()
   const active = getActiveApplications(currentOrganization?.settings)
+  // The new tickets, watched from every page: the count beside «التذاكر» and a note on arrival.
+  const plan = useEntitlementsState()
+  const newTickets = useTicketAlerts(
+    plan.loaded && plan.entitlements?.businessPro === true && can("campaigns:view")
+  )
 
   // The edition's look rides on <html>, so dialogs and menus drawn outside the page wear it too.
   React.useEffect(() => {
@@ -118,7 +128,14 @@ export function BusinessSidebar({ onHoverChange, ...props }: BusinessSidebarProp
     },
     {
       label: "خدمة العملاء",
-      items: [{ title: "التذاكر", url: ROUTES.businessTickets, icon: <LifeBuoy /> }],
+      items: [
+        {
+          title: "التذاكر",
+          url: ROUTES.businessTickets,
+          icon: <LifeBuoy />,
+          badge: newTickets,
+        },
+      ],
     },
     {
       label: "المبيعات",

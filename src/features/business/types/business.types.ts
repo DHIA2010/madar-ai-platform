@@ -1011,7 +1011,7 @@ export interface LeadInsights {
 
 export type TicketSource = "chat" | "website" | "platform" | "manual"
 export type TicketStatus = "new" | "open" | "waiting" | "resolved" | "closed"
-export type TicketStatusFilter = TicketStatus | "all" | "active" | "late"
+export type TicketStatusFilter = TicketStatus | "all" | "active" | "late" | "done"
 export type TicketPriority = "urgent" | "high" | "normal" | "low"
 export type TicketCategory =
   | "complaint"
@@ -1078,6 +1078,8 @@ export interface TicketDetail extends Ticket {
 export interface TicketList {
   counts: Record<TicketStatusFilter, number>
   sources: Record<TicketSource | "all", number>
+  // Every ticket the company has, whatever is chosen.
+  total: number
   firstAnswerMinutes: number | null
   owners: string[]
   items: Ticket[]
@@ -1101,12 +1103,26 @@ export type TicketPatch = Partial<{
   subject: string
 }>
 
+// A ticket nobody has touched yet (the count beside «التذاكر» and the note when one arrives).
+export interface TicketAlert {
+  id: string
+  number: number
+  subject: string
+  source: TicketSource
+  channel: string | null
+  priority: TicketPriority
+  contactName: string | null
+}
+
 export interface TicketSettings {
   // A chat read as support opens a ticket by itself.
   chatAuto: boolean
   // The customer is told the ticket's number in the same chat.
   acknowledge: boolean
   defaultOwner: string | null
+  // The team hears of a new ticket by email: at these addresses, or everyone when empty.
+  alertTeam: boolean
+  alertEmails: string | null
   // The AI reads the chats (false: plain rules do).
   aiReads: boolean
   emailAvailable: boolean

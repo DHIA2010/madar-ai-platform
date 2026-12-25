@@ -60,6 +60,7 @@ function build(withReader: boolean) {
     sendEmail: async (input) => {
       mails.push(input)
     },
+    appUrl: "https://app.example.sa/",
     now: () => now,
   })
   let wamid = 0
@@ -324,9 +325,10 @@ describe("support tickets from the website and the platform", () => {
 
     // The answer goes by email, and the customer's own answer comes back to the employee.
     const answered = await tickets.reply(org, ticket.id, "تمت إعادة المبلغ.", user)
-    expect(mails).toHaveLength(1)
-    expect(mails[0]).toMatchObject({ to: "khaled@example.com", replyTo: "reem@clinic.test" })
-    expect(mails[0].subject).toContain("#1001")
+    const toCustomer = mails.filter((mail) => mail.to === "khaled@example.com")
+    expect(toCustomer).toHaveLength(1)
+    expect(toCustomer[0]).toMatchObject({ replyTo: "reem@clinic.test" })
+    expect(toCustomer[0].subject).toContain("#1001")
     expect(answered.timeline.at(-1)).toMatchObject({ kind: "reply", via: "email" })
     expect(answered.status).toBe("open")
   })
@@ -351,6 +353,15 @@ describe("support tickets from the website and the platform", () => {
     const list = await tickets.list(org, { status: "active", source: "platform", priority: "all" })
     expect(list.items).toHaveLength(1)
     expect(list.sources).toMatchObject({ all: 1, platform: 1, website: 0, chat: 0 })
+    // The numbers by door count what the chosen status shows: a closed ticket leaves them.
+    await tickets.patch(org, list.items[0].id, { status: "closed" }, user)
+    const after = await tickets.list(org, { status: "active", source: "all", priority: "all" })
+    expect(after.sources).toMatchObject({ all: 0, platform: 0 })
+    expect(after.total).toBe(1)
+    expect(after.counts.done).toBe(1)
+    const ended = await tickets.list(org, { status: "done", source: "all", priority: "all" })
+    expect(ended.items).toHaveLength(1)
+    expect(ended.sources).toMatchObject({ all: 1, platform: 1 })
   })
 
   it("refuses an unknown key and an empty ticket", async () => {
@@ -400,5 +411,81 @@ describe("working a ticket", () => {
     expect(
       (await tickets.list(other, { status: "all", source: "all", priority: "all" })).items
     ).toHaveLength(0)
+  })
+})
+
+describe("telling the team about a new ticket", () => {
+  it("emails the team once per ticket that came in by itself, with the way to it", async () => {
+    await turnOn()
+    await receive("طلبي رقم 5521 لم يصل منذ أسبوع")
+    await tickets.idle()
+    // Nobody wrote addresses down: everyone on the team (here, the owner).
+    expect(mails).toHaveLength(1)
+    expect(mails[0].to).toBe("reem@clinic.test")
+    expect(mails[0].subject).toBe("تذكرة جديدة #1001: الطلب لم يصل")
+    expect(mails[0].text).toContain("من واتساب")
+    expect(mails[0].text).toContain("الأولوية: مرتفعة")
+    expect(mails[0].text).toContain("الموظف المسؤول: نورة")
+    const [ticket] = await all()
+    expect(mails[0].text).toContain(`https://app.example.sa/business/tickets/${ticket.id}/`)
+
+    // A second message on the same ticket tells nobody again.
+    await receive("هل من جديد؟")
+    await tickets.idle()
+    expect(mails).toHaveLength(1)
+    expect((await tickets.fresh(org)).items).toMatchObject([
+      { id: ticket.id, number: 1001, source: "chat", channel: "whatsapp" },
+    ])
+    expect((await tickets.fresh(other)).items).toHaveLength(0)
+  })
+
+  it("writes to the addresses the company chose, and to nobody once switched off", async () => {
+    const saved = await tickets.saveSettings(org, {
+      chatAuto: false,
+      acknowledge: true,
+      defaultOwner: null,
+      alertTeam: true,
+      alertEmails: "Support@Shop.sa، fahd@shop.sa not-an-address support@shop.sa",
+    })
+    expect(saved).toMatchObject({ alertTeam: true, alertEmails: "support@shop.sa, fahd@shop.sa" })
+    await tickets.submit(key, { name: "خالد", email: "khaled@example.com", message: "لم يصل طلبي" })
+    await tickets.idle()
+    expect(mails.map((mail) => mail.to).sort()).toEqual(["fahd@shop.sa", "support@shop.sa"])
+    expect(mails[0].text).toContain("من الموقع")
+
+    // A ticket the team wrote down itself tells nobody.
+    await tickets.create(
+      org,
+      {
+        subject: "اتصال هاتفي",
+        details: "",
+        contactName: "",
+        contactPhone: "",
+        contactEmail: "",
+        category: "other",
+        priority: "normal",
+        owner: null,
+      },
+      user
+    )
+    await tickets.idle()
+    expect(mails).toHaveLength(2)
+    // It leaves the list of untouched tickets once someone takes it up.
+    const fresh = await tickets.fresh(org)
+    expect(fresh.items).toHaveLength(2)
+    await tickets.patch(org, fresh.items[0].id, { status: "open" }, user)
+    expect((await tickets.fresh(org)).items).toHaveLength(1)
+
+    mails = []
+    await tickets.saveSettings(org, {
+      chatAuto: false,
+      acknowledge: true,
+      defaultOwner: null,
+      alertTeam: false,
+      alertEmails: "support@shop.sa",
+    })
+    await tickets.submit(key, { name: "منى", phone: "0551112222", message: "الفاتورة خاطئة" })
+    await tickets.idle()
+    expect(mails).toHaveLength(0)
   })
 })

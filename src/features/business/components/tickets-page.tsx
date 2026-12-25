@@ -11,7 +11,7 @@
 
 import { useEffect, useState } from "react"
 import Link from "next/link"
-import { ChevronDown, CircleAlert, Copy, Plus, Settings2, Sparkles } from "lucide-react"
+import { BellRing, ChevronDown, CircleAlert, Copy, Plus, Settings2, Sparkles } from "lucide-react"
 import { toast } from "sonner"
 
 import { cn } from "@/lib/utils"
@@ -65,14 +65,14 @@ function CodeBlock({ code }: { code: string }) {
     <div className="relative">
       <pre
         dir="ltr"
-        className="overflow-x-auto rounded-xl border border-border/70 bg-muted/50 p-3 pe-11 text-start text-[12px] leading-5 text-foreground"
+        className="overflow-x-auto rounded-xl border border-border/70 bg-muted/50 p-3 pr-11 text-left text-[12px] leading-5 text-foreground"
       >
         {code}
       </pre>
       <button
         type="button"
         aria-label="نسخ"
-        className="absolute end-2 top-2 flex size-7 items-center justify-center rounded-lg border border-border/70 bg-card text-muted-foreground hover:text-foreground"
+        className="absolute right-2 top-2 flex size-7 items-center justify-center rounded-lg border border-border/70 bg-card text-muted-foreground hover:text-foreground"
         onClick={() =>
           void navigator.clipboard
             .writeText(code)
@@ -113,9 +113,15 @@ function SettingsPanel({
 }) {
   const [busy, setBusy] = useState(false)
   const [door, setDoor] = useState<"website" | "platform" | "server">("website")
+  const [emails, setEmails] = useState(settings.alertEmails ?? "")
 
   async function save(
-    patch: Partial<Pick<TicketSettings, "chatAuto" | "acknowledge" | "defaultOwner">>
+    patch: Partial<
+      Pick<
+        TicketSettings,
+        "chatAuto" | "acknowledge" | "defaultOwner" | "alertTeam" | "alertEmails"
+      >
+    >
   ) {
     setBusy(true)
     try {
@@ -123,13 +129,17 @@ function SettingsPanel({
         chatAuto: settings.chatAuto,
         acknowledge: settings.acknowledge,
         defaultOwner: settings.defaultOwner,
+        alertTeam: settings.alertTeam,
+        alertEmails: settings.alertEmails,
         ...patch,
       })
       // The addresses come with the read, not with the save.
       onSaved({ ...settings, ...saved })
       toast.success("تم الحفظ")
+      return saved
     } catch {
       toast.error("تعذّر الحفظ. حاولوا مرة أخرى.")
+      return null
     } finally {
       setBusy(false)
     }
@@ -195,6 +205,63 @@ function SettingsPanel({
               ? "الذكاء الاصطناعي يقرأ المحادثة ويكتب عنوان التذكرة وملخصها ونوعها وأولويتها."
               : "الفرز الآن بكلمات مفتاحية (مشكلة، شكوى، لم يصل…). القراءة بالذكاء الاصطناعي ضمن باقة «المؤسسات»."}
           </p>
+        </div>
+      </Panel>
+
+      <Panel title="تنبيه الفريق" hint="عند وصول تذكرة جديدة من المحادثات أو الموقع أو المنصة.">
+        <div className="space-y-4">
+          <p className="flex items-start gap-2 text-xs leading-5 text-muted-foreground">
+            <BellRing className="mt-0.5 size-3.5 shrink-0 text-primary" />
+            داخل النظام يظهر دائمًا عدد التذاكر الجديدة بجانب «التذاكر» في القائمة، وإشعار على
+            الشاشة لحظة وصول تذكرة.
+          </p>
+          <label className="flex items-start justify-between gap-4">
+            <span className="min-w-0">
+              <span className="block text-[13px] font-bold text-foreground">
+                أرسل بريدًا للفريق عند كل تذكرة جديدة
+              </span>
+              <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">
+                {settings.emailAvailable
+                  ? "فيه رقم التذكرة وعنوانها والعميل ورابط فتحها."
+                  : "البريد غير مُعدّ على هذا الحساب حاليًا."}
+              </span>
+            </span>
+            <AppSwitch
+              checked={settings.alertTeam && settings.emailAvailable}
+              disabled={busy || !canManage || !settings.emailAvailable}
+              onCheckedChange={(on) => void save({ alertTeam: on })}
+              aria-label="أرسل بريدًا للفريق عند كل تذكرة جديدة"
+            />
+          </label>
+          <Field
+            label="من يصله البريد"
+            hint="اتركوه فارغًا ليصل إلى كل أعضاء الفريق، أو اكتبوا عناوين محددة بينها فاصلة."
+          >
+            <div className="flex gap-2">
+              <AppInput
+                dir="ltr"
+                inputMode="email"
+                value={emails}
+                maxLength={1000}
+                placeholder="support@example.com, manager@example.com"
+                disabled={busy || !canManage || !settings.alertTeam || !settings.emailAvailable}
+                onChange={(event) => setEmails(event.target.value)}
+              />
+              <AppButton
+                variant="outline"
+                disabled={
+                  busy || !canManage || emails.trim() === (settings.alertEmails ?? "").trim()
+                }
+                onClick={() =>
+                  void save({ alertEmails: emails.trim() || null }).then((saved) => {
+                    if (saved) setEmails(saved.alertEmails ?? "")
+                  })
+                }
+              >
+                حفظ
+              </AppButton>
+            </div>
+          </Field>
         </div>
       </Panel>
 
@@ -472,10 +539,15 @@ export function BusinessTicketsPage() {
           icon={<Settings2 />}
           onClick={() => setPanel(panel === "settings" ? "none" : "settings")}
         >
-          الإعدادات والربط
-          <ChevronDown
-            className={cn("size-4 transition-transform", panel === "settings" && "rotate-180")}
-          />
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            الإعدادات والربط
+            <ChevronDown
+              className={cn(
+                "size-4 shrink-0 transition-transform",
+                panel === "settings" && "rotate-180"
+              )}
+            />
+          </span>
         </AppButton>
         {canManage ? (
           <AppButton icon={<Plus />} onClick={() => setPanel(panel === "new" ? "none" : "new")}>
@@ -525,7 +597,7 @@ export function BusinessTicketsPage() {
         {tile("new", "جديدة لم تُفتح", "warn")}
         {tile("late", "تأخّر الرد عليها", "bad")}
         {tile("waiting", "بانتظار العميل")}
-        {tile("resolved", "محلولة", "good")}
+        {tile("done", "محلولة ومغلقة", "good")}
         <StatTile
           label="متوسط أول رد"
           value={
@@ -578,6 +650,7 @@ export function BusinessTicketsPage() {
             { value: "late", label: "تأخّر الرد عليها" },
             { value: "resolved", label: "محلولة" },
             { value: "closed", label: "مغلقة" },
+            { value: "done", label: "محلولة ومغلقة" },
             { value: "all", label: "كل الحالات" },
           ]}
         />
@@ -618,10 +691,10 @@ export function BusinessTicketsPage() {
         <Panel>
           <div className="py-10 text-center">
             <p className="text-[15px] font-bold text-foreground">
-              {data.sources.all === 0 ? "لا توجد تذاكر بعد" : "لا توجد تذاكر بهذه الفلاتر"}
+              {data.total === 0 ? "لا توجد تذاكر بعد" : "لا توجد تذاكر بهذه الفلاتر"}
             </p>
             <p className="mx-auto mt-1 max-w-md text-sm leading-6 text-muted-foreground">
-              {data.sources.all === 0
+              {data.total === 0
                 ? "شغّلوا فتح التذاكر من المحادثات، أو اربطوا نموذج الدعم في موقعكم ومنصتكم من «الإعدادات والربط»، أو أضيفوا تذكرة يدويًا."
                 : "غيّروا الحالة أو المصدر لرؤية غيرها."}
             </p>
@@ -632,12 +705,12 @@ export function BusinessTicketsPage() {
           <div className="hidden grid-cols-[4.5rem_minmax(0,1fr)_11rem_8rem_6.5rem_8.5rem_3rem_5.5rem] items-center gap-3 border-b border-border/70 bg-muted/40 px-4 py-2.5 text-[12px] font-bold text-muted-foreground lg:grid">
             <span>الرقم</span>
             <span>التذكرة</span>
-            <span>العميل</span>
-            <span>المصدر</span>
-            <span>الأولوية</span>
-            <span>الحالة</span>
-            <span>المسؤول</span>
-            <span className="text-end">فُتحت</span>
+            <span className="text-center">العميل</span>
+            <span className="text-center">المصدر</span>
+            <span className="text-center">الأولوية</span>
+            <span className="text-center">الحالة</span>
+            <span className="text-center">المسؤول</span>
+            <span className="text-center">فُتحت</span>
           </div>
           <ul>
             {data.items.map((ticket) => (
@@ -671,7 +744,7 @@ export function BusinessTicketsPage() {
                       {ticket.summary ? ` · ${ticket.summary}` : ""}
                     </span>
                   </span>
-                  <span className="min-w-0 text-[12.5px]">
+                  <span className="min-w-0 text-[12.5px] lg:text-center">
                     <span className="block truncate font-semibold text-foreground" dir="auto">
                       {ticket.contactName ?? "عميل بلا اسم"}
                     </span>
@@ -682,19 +755,19 @@ export function BusinessTicketsPage() {
                     ) : null}
                   </span>
                   <span className="flex flex-wrap items-center gap-1.5 lg:contents">
-                    <span>
+                    <span className="lg:flex lg:justify-center">
                       <TicketSourceBadge ticket={ticket} />
                     </span>
-                    <span>
+                    <span className="lg:flex lg:justify-center">
                       <TicketPriorityPill priority={ticket.priority} />
                     </span>
-                    <span>
+                    <span className="lg:flex lg:justify-center">
                       <TicketStatusPill status={ticket.status} />
                     </span>
-                    <span>
+                    <span className="lg:flex lg:justify-center">
                       <OwnerAvatar name={ticket.owner} />
                     </span>
-                    <span className="ms-auto text-xs text-muted-foreground tabular-nums lg:ms-0 lg:text-end">
+                    <span className="ms-auto text-xs text-muted-foreground tabular-nums lg:ms-0 lg:text-center">
                       {since(ticket.createdAt)}
                     </span>
                   </span>

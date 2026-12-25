@@ -57,6 +57,7 @@ import type {
   SubscriptionStatus,
   TeamMemberDetail,
   TeamReport,
+  TicketAlert,
   TicketDetail,
   TicketInput,
   TicketList,
@@ -225,8 +226,13 @@ export const businessService = {
   noteTicket: (id: string, text: string) =>
     client.post<{ text: string }, TicketDetail>(path("tickets", id, "notes"), { text }),
   ticketSettings: () => client.get<TicketSettings>(path("tickets", "settings")),
-  saveTicketSettings: (input: Pick<TicketSettings, "chatAuto" | "acknowledge" | "defaultOwner">) =>
-    client.put<typeof input, TicketSettings>(path("tickets", "settings"), input),
+  saveTicketSettings: (
+    input: Pick<
+      TicketSettings,
+      "chatAuto" | "acknowledge" | "defaultOwner" | "alertTeam" | "alertEmails"
+    >
+  ) => client.put<typeof input, TicketSettings>(path("tickets", "settings"), input),
+  ticketAlerts: () => client.get<{ items: TicketAlert[] }>(path("tickets", "alerts")),
 
   inboxSocial: () => client.get<InboxSocial>(path("inbox", "social")),
   startInboxSocial: () =>

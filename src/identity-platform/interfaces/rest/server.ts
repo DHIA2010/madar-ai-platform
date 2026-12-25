@@ -1900,6 +1900,7 @@ export function createIdentityApiServer(
       sendEmail: ticketMail.sendBusinessMessageEmail
         ? (input) => ticketMail.sendBusinessMessageEmail!(input)
         : null,
+      appUrl: container.config.appUrl,
     })
   }
   // The conversations inbox: the company's own WhatsApp number, answered by people or by AI.

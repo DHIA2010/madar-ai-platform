@@ -55,6 +55,35 @@ const HISTORY = 14
 // How many times a day one conversation is read (a long sales chat is not read without end).
 const READS_A_DAY = 20
 const DAILY_EMAIL = 200
+// The team's alerts about new tickets: emails a day per company, and people per alert.
+const DAILY_ALERT_EMAIL = 200
+const ALERT_PEOPLE = 15
+const SOURCE_WORD: Record<string, string> = {
+  chat: "المحادثات",
+  website: "الموقع",
+  platform: "المنصة",
+  manual: "يدوي",
+}
+const CHANNEL_WORD: Record<string, string> = {
+  whatsapp: "واتساب",
+  messenger: "ماسنجر",
+  instagram: "إنستغرام",
+}
+const PRIORITY_WORD: Record<string, string> = {
+  urgent: "عاجلة",
+  high: "مرتفعة",
+  normal: "عادية",
+  low: "منخفضة",
+}
+// "a@x.sa, b@x.sa" as written by a person: the valid addresses, each once.
+const emailsOf = (value: string | null | undefined) => [
+  ...new Set(
+    (value ?? "")
+      .split(/[\s,;،]+/)
+      .map((entry) => emailKey(entry))
+      .filter((entry): entry is string => entry !== null)
+  ),
+]
 const NOBODY = "__nobody__"
 
 const refuse = (code: string, message: string, status = 409) =>
@@ -68,7 +97,7 @@ type Row = Record<string, unknown>
 
 export const ticketListSchema = z.object({
   status: z
-    .enum(["all", "active", "late", ...TICKET_STATUSES])
+    .enum(["all", "active", "late", "done", ...TICKET_STATUSES])
     .optional()
     .default("active"),
   source: z
@@ -106,6 +135,9 @@ export const ticketSettingsSchema = z.object({
   chatAuto: z.boolean(),
   acknowledge: z.boolean(),
   defaultOwner: z.string().trim().max(120).nullable(),
+  // The team hears of a new ticket by email; to these addresses, or to everyone when empty.
+  alertTeam: z.boolean().default(true),
+  alertEmails: z.string().trim().max(1000).nullable().default(null),
 })
 export const ticketSubmitSchema = z.record(z.string(), z.unknown())
 
@@ -257,6 +289,8 @@ export interface TicketDeps {
         replyTo: string | null
       }) => Promise<void>)
     | null
+  // Where the team opens the app (for the link in a new ticket's alert).
+  appUrl?: string | null
   now?: () => Date
 }
 
@@ -283,6 +317,8 @@ export class BusinessTicketsService {
   private readonly reading = new Set<Promise<void>>()
   // How many times each conversation was read today.
   private readonly reads = new Map<string, { day: string; count: number }>()
+  // How many alert emails each company's team was sent today.
+  private readonly alerted = new Map<string, { day: string; count: number }>()
 
   constructor(
     private readonly db: PostgresDatabase,
@@ -336,8 +372,8 @@ export class BusinessTicketsService {
 
   async settings(organizationId: string) {
     const found = await this.db.query<Row>(
-      `select chat_auto, acknowledge, default_owner from biz_ticket_settings
-       where organization_id = $1`,
+      `select chat_auto, acknowledge, default_owner, alert_team, alert_emails
+       from biz_ticket_settings where organization_id = $1`,
       [organizationId]
     )
     const row = found.rows[0]
@@ -345,29 +381,39 @@ export class BusinessTicketsService {
       chatAuto: row?.chat_auto === true,
       acknowledge: row ? row.acknowledge === true : true,
       defaultOwner: text(row?.default_owner),
+      alertTeam: row ? row.alert_team !== false : true,
+      alertEmails: emailsOf(text(row?.alert_emails)).join(", ") || null,
       // The AI reads the chats (false: plain rules do).
       aiReads: this.deps.reader !== null && (await this.plan(organizationId)).businessAi === true,
       emailAvailable: this.deps.sendEmail !== null,
     }
   }
 
-  async saveSettings(organizationId: string, input: z.infer<typeof ticketSettingsSchema>) {
+  async saveSettings(organizationId: string, input: z.input<typeof ticketSettingsSchema>) {
     const known = await this.db.query(
       `select organization_id from biz_ticket_settings where organization_id = $1`,
       [organizationId]
     )
-    const values = [organizationId, input.chatAuto, input.acknowledge, input.defaultOwner || null]
+    const values = [
+      organizationId,
+      input.chatAuto,
+      input.acknowledge,
+      input.defaultOwner || null,
+      input.alertTeam !== false,
+      emailsOf(input.alertEmails).join(", ") || null,
+    ]
     if (known.rows[0]) {
       await this.db.query(
         `update biz_ticket_settings set chat_auto = $2, acknowledge = $3, default_owner = $4,
-           updated_at = now()
+           alert_team = $5, alert_emails = $6, updated_at = now()
          where organization_id = $1`,
         values
       )
     } else {
       await this.db.query(
-        `insert into biz_ticket_settings (organization_id, chat_auto, acknowledge, default_owner)
-         values ($1, $2, $3, $4)`,
+        `insert into biz_ticket_settings (organization_id, chat_auto, acknowledge, default_owner,
+           alert_team, alert_emails)
+         values ($1, $2, $3, $4, $5, $6)`,
         values
       )
     }
@@ -426,10 +472,9 @@ export class BusinessTicketsService {
     const every = found.rows.map((row) => this.view(row))
     const needle = query.q?.toLowerCase() ?? ""
     const digits = needle.replace(/\D/g, "")
-    // Everything but the status narrows the numbers beside the list as well.
-    const within = every.filter(
+    // The priority, the employee and the search narrow every number on the page.
+    const others = every.filter(
       (ticket) =>
-        (query.source === "all" || ticket.source === query.source) &&
         (query.priority === "all" || ticket.priority === query.priority) &&
         (!query.owner || (query.owner === NOBODY ? !ticket.owner : ticket.owner === query.owner)) &&
         (!needle ||
@@ -442,6 +487,24 @@ export class BusinessTicketsService {
     )
     const active = (ticket: { status: TicketStatus }) =>
       ticket.status === "new" || ticket.status === "open" || ticket.status === "waiting"
+    const done = (ticket: { status: TicketStatus }) =>
+      ticket.status === "resolved" || ticket.status === "closed"
+    const inStatus = (ticket: { status: TicketStatus; late: boolean }) =>
+      query.status === "all"
+        ? true
+        : query.status === "active"
+          ? active(ticket)
+          : query.status === "late"
+            ? ticket.late
+            : query.status === "done"
+              ? done(ticket)
+              : ticket.status === query.status
+    // The numbers by status follow the chosen door; the numbers by door follow the chosen
+    // status. So each number says how many rows its own press would show.
+    const within = others.filter(
+      (ticket) => query.source === "all" || ticket.source === query.source
+    )
+    const shown = others.filter(inStatus)
     const answered = every.filter((ticket) => ticket.firstResponseAt)
     const minutes = answered
       .slice(0, 200)
@@ -461,32 +524,25 @@ export class BusinessTicketsService {
         late: within.filter((ticket) => ticket.late).length,
         resolved: within.filter((ticket) => ticket.status === "resolved").length,
         closed: within.filter((ticket) => ticket.status === "closed").length,
+        done: within.filter(done).length,
       },
-      // How many tickets came in by each door, whatever is chosen.
+      // How many of the tickets in the chosen status came in by each door.
       sources: {
-        all: every.length,
-        chat: every.filter((ticket) => ticket.source === "chat").length,
-        website: every.filter((ticket) => ticket.source === "website").length,
-        platform: every.filter((ticket) => ticket.source === "platform").length,
-        manual: every.filter((ticket) => ticket.source === "manual").length,
+        all: shown.length,
+        chat: shown.filter((ticket) => ticket.source === "chat").length,
+        website: shown.filter((ticket) => ticket.source === "website").length,
+        platform: shown.filter((ticket) => ticket.source === "platform").length,
+        manual: shown.filter((ticket) => ticket.source === "manual").length,
       },
+      // Every ticket the company has, whatever is chosen.
+      total: every.length,
       // The usual wait for a first answer, in minutes (null: nothing answered yet).
       firstAnswerMinutes:
         minutes.length > 0
           ? Math.round(minutes.reduce((sum, value) => sum + value, 0) / minutes.length)
           : null,
       owners: [...new Set(every.map((ticket) => ticket.owner).filter(Boolean))] as string[],
-      items: within
-        .filter((ticket) =>
-          query.status === "all"
-            ? true
-            : query.status === "active"
-              ? active(ticket)
-              : query.status === "late"
-                ? ticket.late
-                : ticket.status === query.status
-        )
-        .slice(0, 500),
+      items: within.filter(inStatus).slice(0, 500),
     }
   }
 
@@ -643,6 +699,108 @@ export class BusinessTicketsService {
         if (attempt >= 3) throw error
       }
     }
+  }
+
+  // ---- Telling the team ----
+
+  // The tickets nobody has touched yet, newest first: the count beside «التذاكر» and the note
+  // that shows when one arrives.
+  async fresh(organizationId: string) {
+    const found = await this.db.query<Row>(
+      `select id, number, subject, source, channel, priority, contact_name, created_at
+       from biz_tickets where organization_id = $1 and status = 'new'
+       order by created_at desc limit 50`,
+      [organizationId]
+    )
+    return {
+      items: found.rows.map((row) => ({
+        id: String(row.id),
+        number: Number(row.number),
+        subject: String(row.subject),
+        source: String(row.source) as TicketSource,
+        channel: text(row.channel),
+        priority: String(row.priority) as TicketPriority,
+        contactName: text(row.contact_name),
+      })),
+    }
+  }
+
+  // Who hears of a new ticket: the addresses the company wrote, or everyone on its team.
+  private async alertPeople(organizationId: string, written: string | null) {
+    const chosen = emailsOf(written)
+    if (chosen.length > 0) return chosen.slice(0, ALERT_PEOPLE)
+    const owner = await this.db.query<{ email: string | null }>(
+      `select u.email from organizations o join users u on u.id = o.owner_user_id
+       where o.id = $1`,
+      [organizationId]
+    )
+    const members = await this.db
+      .query<{ email: string | null }>(
+        `select u.email from memberships m join users u on u.id = m.user_id
+         where m.organization_id = $1 and m.deleted_at is null`,
+        [organizationId]
+      )
+      .catch(() => ({ rows: [] as Array<{ email: string | null }> }))
+    return emailsOf([...owner.rows, ...members.rows].map((row) => row.email ?? "").join(" ")).slice(
+      0,
+      ALERT_PEOPLE
+    )
+  }
+
+  // A ticket just came in by itself (a chat, the website, the platform): the team is told by
+  // email, in the background. Nothing waits for it and a failed email never stops a ticket.
+  private tell(organizationId: string, id: string) {
+    if (!this.deps.sendEmail) return
+    const job = this.alert(organizationId, id)
+      .catch((error: unknown) => console.error("business.ticket_alert_failed", error))
+      .finally(() => this.reading.delete(job))
+    this.reading.add(job)
+  }
+
+  private async alert(organizationId: string, id: string) {
+    const sendEmail = this.deps.sendEmail
+    if (!sendEmail) return
+    const settings = await this.settings(organizationId)
+    if (!settings.alertTeam) return
+    const people = await this.alertPeople(organizationId, settings.alertEmails)
+    const day = this.now().toISOString().slice(0, 10)
+    const counted = this.alerted.get(organizationId)
+    const count = counted?.day === day ? counted.count : 0
+    const room = people.slice(0, Math.max(0, DAILY_ALERT_EMAIL - count))
+    if (room.length === 0) return
+    this.alerted.set(organizationId, { day, count: count + room.length })
+    const row = await this.row(organizationId, id)
+    const company = await this.companyName(organizationId)
+    const door =
+      row.source === "chat"
+        ? (CHANNEL_WORD[String(row.channel ?? "")] ?? SOURCE_WORD.chat)
+        : (SOURCE_WORD[String(row.source)] ?? String(row.source))
+    const person = [row.contact_name, row.contact_phone, row.contact_email]
+      .map((value) => text(value))
+      .filter(Boolean)
+      .join(" · ")
+    const base = (this.deps.appUrl ?? "").replace(/\/$/, "")
+    const lines = [
+      `وصلت تذكرة جديدة رقم #${row.number} من ${door}.`,
+      "",
+      `العنوان: ${row.subject}`,
+      person ? `العميل: ${person}` : null,
+      `الأولوية: ${PRIORITY_WORD[String(row.priority)] ?? row.priority}`,
+      row.owner_name ? `الموظف المسؤول: ${row.owner_name}` : null,
+      row.summary ? `\n${row.summary}` : null,
+      base ? `\nفتح التذكرة: ${base}/business/tickets/${id}/` : null,
+    ].filter((line): line is string => line !== null)
+    await Promise.allSettled(
+      room.map((to) =>
+        sendEmail({
+          to,
+          subject: `تذكرة جديدة #${row.number}: ${row.subject}`,
+          text: lines.join("\n"),
+          fromName: company,
+          replyTo: null,
+        })
+      )
+    )
   }
 
   // The potential customer already known by that mobile or email.
@@ -886,6 +1044,7 @@ export class BusinessTicketsService {
       openedBy,
     })
     await this.event(organizationId, saved.id, "created", "")
+    if (openedBy !== "agent") this.tell(organizationId, saved.id)
     return saved
   }
 
@@ -1120,6 +1279,7 @@ export class BusinessTicketsService {
       meta: Object.keys(meta).length > 0 ? meta : null,
     })
     await this.event(organizationId, saved.id, "customer", message ?? subject, name)
+    this.tell(organizationId, saved.id)
     // The AI's reading comes after the customer has their answer: nothing here waits for it.
     const job = this.refine(organizationId, saved.id, source, name, words, {
       category: !TICKET_CATEGORIES.includes(asked),

@@ -199,6 +199,7 @@ export function NavMain({ items }: { items: NavItem[] }) {
                 {item.icon}
 
                 <span className="flex-1">{item.title}</span>
+                <NavBadge count={item.badge} />
                 {/* RTL: written last so the marker sits at the inline end -- the left edge,
                     where the design puts it. */}
                 {isActive(item.url) ? (
