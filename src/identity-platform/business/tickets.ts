@@ -757,6 +757,23 @@ export class BusinessTicketsService {
     this.reading.add(job)
   }
 
+  // The ticket in a few lines, with the way to it: the body of every email to the team.
+  private describe(row: Row, id: string) {
+    const person = [row.contact_name, row.contact_phone, row.contact_email]
+      .map((value) => text(value))
+      .filter(Boolean)
+      .join(" · ")
+    const base = (this.deps.appUrl ?? "").replace(/\/$/, "")
+    return [
+      `العنوان: ${row.subject}`,
+      person ? `العميل: ${person}` : null,
+      `الأولوية: ${PRIORITY_WORD[String(row.priority)] ?? row.priority}`,
+      row.owner_name ? `الموظف المسؤول: ${row.owner_name}` : null,
+      row.summary ? `\n${row.summary}` : null,
+      base ? `\nفتح التذكرة: ${base}/business/tickets/${id}/` : null,
+    ].filter((line): line is string => line !== null)
+  }
+
   private async alert(organizationId: string, id: string) {
     const sendEmail = this.deps.sendEmail
     if (!sendEmail) return
@@ -775,21 +792,7 @@ export class BusinessTicketsService {
       row.source === "chat"
         ? (CHANNEL_WORD[String(row.channel ?? "")] ?? SOURCE_WORD.chat)
         : (SOURCE_WORD[String(row.source)] ?? String(row.source))
-    const person = [row.contact_name, row.contact_phone, row.contact_email]
-      .map((value) => text(value))
-      .filter(Boolean)
-      .join(" · ")
-    const base = (this.deps.appUrl ?? "").replace(/\/$/, "")
-    const lines = [
-      `وصلت تذكرة جديدة رقم #${row.number} من ${door}.`,
-      "",
-      `العنوان: ${row.subject}`,
-      person ? `العميل: ${person}` : null,
-      `الأولوية: ${PRIORITY_WORD[String(row.priority)] ?? row.priority}`,
-      row.owner_name ? `الموظف المسؤول: ${row.owner_name}` : null,
-      row.summary ? `\n${row.summary}` : null,
-      base ? `\nفتح التذكرة: ${base}/business/tickets/${id}/` : null,
-    ].filter((line): line is string => line !== null)
+    const lines = [`وصلت تذكرة جديدة رقم #${row.number} من ${door}.`, "", ...this.describe(row, id)]
     await Promise.allSettled(
       room.map((to) =>
         sendEmail({
@@ -846,8 +849,20 @@ export class BusinessTicketsService {
     input: z.infer<typeof ticketPatchSchema>,
     userId: string
   ) {
-    const row = await this.row(organizationId, id)
     const author = await this.userOf(userId)
+    await this.change(organizationId, id, input, author.name)
+    return this.get(organizationId, id)
+  }
+
+  // The change itself, whoever made it: a person on the team, or one of the company's rules.
+  private async change(
+    organizationId: string,
+    id: string,
+    input: z.infer<typeof ticketPatchSchema>,
+    by: string | null
+  ) {
+    const row = await this.row(organizationId, id)
+    const author = { name: by }
     const now = this.now()
     if (input.status !== undefined && input.status !== row.status) {
       const done = input.status === "resolved" || input.status === "closed"
@@ -893,7 +908,104 @@ export class BusinessTicketsService {
         [organizationId, id, input.subject, now]
       )
     }
-    return this.get(organizationId, id)
+  }
+
+  // ---- What the company's automations do to a ticket (business/automation.ts) ----
+
+  // The ticket as a rule needs it; null when it is gone.
+  async forRule(organizationId: string, id: string) {
+    const found = await this.db.query<Row>(
+      `select id, number, subject, status, priority, category, source, owner_name, lead_id,
+              contact_name, contact_phone, contact_email, conversation_id
+       from biz_tickets where organization_id = $1 and id = $2`,
+      [organizationId, id]
+    )
+    const row = found.rows[0]
+    if (!row) return null
+    return {
+      id: String(row.id),
+      number: Number(row.number),
+      status: String(row.status) as TicketStatus,
+      owner: text(row.owner_name),
+      leadId: text(row.lead_id),
+      name: text(row.contact_name),
+      phone: text(row.contact_phone),
+      email: text(row.contact_email),
+    }
+  }
+
+  async changeByRule(
+    organizationId: string,
+    id: string,
+    input: { owner?: string; status?: TicketStatus; priority?: TicketPriority },
+    by: string
+  ) {
+    await this.change(organizationId, id, input, by)
+  }
+
+  // A note among the team. It does not count as work on the ticket: its clock is left alone.
+  async noteByRule(organizationId: string, id: string, body: string, by: string) {
+    await this.row(organizationId, id)
+    await this.event(organizationId, id, "note", body, by)
+  }
+
+  // A message to the customer the way the ticket came: in its chat, or by email. It is not a
+  // person's answer, so the first answer's time keeps running.
+  async sayByRule(
+    organizationId: string,
+    id: string,
+    body: string,
+    by: string
+  ): Promise<"chat" | "email" | null> {
+    const row = await this.row(organizationId, id)
+    if (row.conversation_id && this.deps.chat) {
+      await this.deps.chat.notice(organizationId, String(row.conversation_id), body)
+      return "chat"
+    }
+    if (row.contact_email && this.deps.sendEmail) {
+      const company = await this.companyName(organizationId)
+      await this.deps.sendEmail({
+        to: String(row.contact_email),
+        subject: `${company}: بخصوص طلبكم رقم #${row.number}`,
+        text: `${body}\n\n${company}\nرقم التذكرة: #${row.number} · ${row.subject}`,
+        fromName: company,
+        replyTo: null,
+      })
+      await this.event(organizationId, id, "reply", body, by, "email")
+      return "email"
+    }
+    return null
+  }
+
+  // An email about the ticket to people on the team (a late ticket, a pressing one).
+  async alertByRule(
+    organizationId: string,
+    id: string,
+    emails: string,
+    note: string | null,
+    by: string
+  ): Promise<number> {
+    const sendEmail = this.deps.sendEmail
+    if (!sendEmail) return 0
+    const people = emailsOf(emails).slice(0, ALERT_PEOPLE)
+    if (people.length === 0) return 0
+    const row = await this.row(organizationId, id)
+    const company = await this.companyName(organizationId)
+    const lines = [`${by}: التذكرة رقم #${row.number}.`, note ? `\n${note}` : null, ""]
+      .filter((line): line is string => line !== null)
+      .concat(this.describe(row, id))
+    const sent = await Promise.allSettled(
+      people.map((to) =>
+        sendEmail({
+          to,
+          subject: `تنبيه: التذكرة #${row.number}: ${row.subject}`,
+          text: lines.join("\n"),
+          fromName: company,
+          replyTo: null,
+        })
+      )
+    )
+    return sent.filter((entry) => entry.status === "fulfilled").length
   }
 
   // A note the team writes among themselves: the customer never sees it.

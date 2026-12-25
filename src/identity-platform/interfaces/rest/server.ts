@@ -1989,6 +1989,7 @@ export function createIdentityApiServer(
       sendEmail: mail.sendBusinessMessageEmail
         ? (input) => mail.sendBusinessMessageEmail!(input)
         : null,
+      tickets: () => business.tickets,
     })
     registerBusinessAutomations(business.automations)
   }

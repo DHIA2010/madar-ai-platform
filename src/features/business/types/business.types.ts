@@ -826,6 +826,7 @@ export type AutomationCategory =
   | "reminder"
   | "qualify"
   | "renewal"
+  | "support"
   | "other"
 
 export type AutomationTrigger =
@@ -837,6 +838,16 @@ export type AutomationTrigger =
   | { type: "deal_won" }
   | { type: "deal_lost" }
   | { type: "subscription_ending"; days: number }
+  // On support tickets ("all" leaves that side open).
+  | {
+      type: "ticket_created"
+      source: TicketSource | "all"
+      category: TicketCategory | "all"
+      priority: TicketPriority | "all"
+    }
+  | { type: "ticket_status"; status: TicketStatus }
+  | { type: "ticket_late" }
+  | { type: "ticket_waiting"; days: number }
 export type AutomationTriggerType = AutomationTrigger["type"]
 
 export type AutomationStep =
@@ -849,6 +860,10 @@ export type AutomationStep =
   | { id?: string; type: "deal_stage"; stageId: string | null }
   | { id?: string; type: "to_sales" }
   | { id?: string; type: "assign"; owner: string }
+  | { id?: string; type: "tk_status"; status: TicketStatus }
+  | { id?: string; type: "tk_priority"; priority: TicketPriority }
+  | { id?: string; type: "tk_reply"; text: string }
+  | { id?: string; type: "alert"; emails: string; text?: string | null }
 export type AutomationStepType = AutomationStep["type"]
 
 export interface AutomationInput {
@@ -900,6 +915,7 @@ export interface AutomationRun {
   id: string
   name: string | null
   leadId: string | null
+  ticketId: string | null
   status: "active" | "done" | "stopped" | "failed"
   stopReason: "moved" | "replied" | "gone" | "off" | null
   stepIndex: number
@@ -916,6 +932,7 @@ export interface AutomationLogEntry {
   clicks: number
   name: string | null
   leadId: string | null
+  ticketId: string | null
   at: string
 }
 

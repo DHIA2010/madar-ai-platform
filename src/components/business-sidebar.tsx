@@ -29,7 +29,6 @@ import {
   Zap,
   MessagesSquare,
   NotebookPen,
-  ReceiptText,
   Repeat,
   Scale,
   Search,
@@ -135,6 +134,7 @@ export function BusinessSidebar({ onHoverChange, ...props }: BusinessSidebarProp
           icon: <LifeBuoy />,
           badge: newTickets,
         },
+        { title: "المحادثات", url: ROUTES.businessInbox, icon: <MessagesSquare /> },
       ],
     },
     {
@@ -146,17 +146,17 @@ export function BusinessSidebar({ onHoverChange, ...props }: BusinessSidebarProp
         { title: "الصفقات", url: ROUTES.businessDeals, icon: <Handshake /> },
         { title: "العملاء", url: ROUTES.businessCustomers, icon: <Building2 /> },
         { title: "المهام والمواعيد", url: ROUTES.businessAgenda, icon: <CalendarCheck /> },
-        { title: "المحادثات", url: ROUTES.businessInbox, icon: <MessagesSquare /> },
-        { title: "حملات واتساب", url: ROUTES.businessWhatsApp, icon: <MessageCircle /> },
-        { title: "الأتمتة", url: ROUTES.businessAutomation, icon: <Zap /> },
         { title: "فريق المبيعات", url: ROUTES.businessTeam, icon: <UserRoundCheck /> },
-        { title: "الفواتير", url: ROUTES.businessInvoices, icon: <ReceiptText /> },
-        { title: "الاشتراكات", url: ROUTES.businessSubscriptions, icon: <Repeat /> },
       ],
+    },
+    {
+      label: "الأتمتة",
+      items: [{ title: "الأتمتة", url: ROUTES.businessAutomation, icon: <Zap /> }],
     },
     {
       label: "الفوترة والمحاسبة",
       items: [
+        { title: "الاشتراكات", url: ROUTES.businessSubscriptions, icon: <Repeat /> },
         {
           title: "عروض الأسعار",
           url: ROUTES.quotations,
@@ -202,8 +202,11 @@ export function BusinessSidebar({ onHoverChange, ...props }: BusinessSidebarProp
       ],
     },
     {
-      label: "الإعلانات",
-      items: [{ title: "إدارة الحملات", url: ROUTES.campaigns, icon: <Megaphone /> }],
+      label: "الحملات",
+      items: [
+        { title: "إدارة الحملات", url: ROUTES.campaigns, icon: <Megaphone /> },
+        { title: "حملات واتساب", url: ROUTES.businessWhatsApp, icon: <MessageCircle /> },
+      ],
     },
     {
       label: "الموقع",

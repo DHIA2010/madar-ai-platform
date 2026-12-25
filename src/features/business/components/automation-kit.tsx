@@ -6,16 +6,22 @@ import {
   CalendarPlus,
   Clock3,
   Filter,
+  Flag,
   HeartHandshake,
   Hourglass,
   Kanban,
+  LifeBuoy,
+  ListChecks,
   Mail,
   MessageCircle,
+  MessageSquareReply,
   NotebookPen,
   RefreshCcw,
   Repeat,
   Rocket,
+  Siren,
   ThumbsDown,
+  TimerOff,
   Trophy,
   UserCog,
   UserPlus,
@@ -34,10 +40,17 @@ import type {
   AutomationTrigger,
   AutomationTriggerType,
 } from "../types/business.types"
+import {
+  TICKET_CATEGORY_LABEL,
+  TICKET_PRIORITY_LABEL,
+  TICKET_SOURCE_LABEL,
+  TICKET_STATUS_LABEL,
+} from "./tickets-kit"
 
 // The words, marks and ready-made rules of the automations, shared by the page and the builder.
 
 export const NAME_TOKEN = "{الاسم}"
+export const NUMBER_TOKEN = "{رقم_التذكرة}"
 
 export const CATEGORY: Record<AutomationCategory, { label: string; tone: string }> = {
   welcome: { label: "ترحيب", tone: "bg-emerald-500/10 text-emerald-700" },
@@ -45,6 +58,7 @@ export const CATEGORY: Record<AutomationCategory, { label: string; tone: string 
   reminder: { label: "تذكير", tone: "bg-amber-500/10 text-amber-700" },
   qualify: { label: "تأهيل العملاء", tone: "bg-violet-500/10 text-violet-700" },
   renewal: { label: "تجديد الاشتراك", tone: "bg-orange-500/10 text-orange-700" },
+  support: { label: "خدمة العملاء", tone: "bg-teal-500/10 text-teal-700" },
   other: { label: "أخرى", tone: "bg-muted text-muted-foreground" },
 }
 export const CATEGORIES = Object.keys(CATEGORY) as AutomationCategory[]
@@ -58,6 +72,7 @@ const INDIGO = "bg-indigo-500/10 text-indigo-600 ring-indigo-500/20"
 const AMBER = "bg-amber-500/10 text-amber-600 ring-amber-500/20"
 const SLATE = "bg-slate-500/10 text-slate-600 ring-slate-500/20"
 const ROSE = "bg-rose-500/10 text-rose-600 ring-rose-500/20"
+const TEAL = "bg-teal-500/10 text-teal-600 ring-teal-500/20"
 
 export const TRIGGER: Record<AutomationTriggerType, Mark> = {
   lead_created: {
@@ -107,6 +122,30 @@ export const TRIGGER: Record<AutomationTriggerType, Mark> = {
     hint: "قبل موعد تجديد الاشتراك بعدد الأيام الذي تحدده، مع كل تجديد.",
     icon: <Repeat />,
     tone: VIOLET,
+  },
+  ticket_created: {
+    label: "تذكرة جديدة",
+    hint: "كل تذكرة تصل، أو فقط التي من مصدر أو نوع أو أولوية تختارها.",
+    icon: <LifeBuoy />,
+    tone: TEAL,
+  },
+  ticket_status: {
+    label: "تذكرة وصلت إلى حالة",
+    hint: "حين تصير التذكرة في الحالة التي تختارها، مثل «محلولة».",
+    icon: <ListChecks />,
+    tone: TEAL,
+  },
+  ticket_late: {
+    label: "تذكرة تأخّر الرد عليها",
+    hint: "انتهى وقت أول رد ولم يرد عليها أحد من الفريق.",
+    icon: <TimerOff />,
+    tone: TEAL,
+  },
+  ticket_waiting: {
+    label: "تذكرة بانتظار العميل ولم يرد",
+    hint: "بقيت في «بانتظار العميل» عدد الأيام الذي تحدده بلا أي جديد.",
+    icon: <Hourglass />,
+    tone: TEAL,
   },
 }
 export const TRIGGER_TYPES = Object.keys(TRIGGER) as AutomationTriggerType[]
@@ -166,13 +205,46 @@ export const STEP: Record<AutomationStepType, Mark> = {
     icon: <ArrowLeftRight />,
     tone: ROSE,
   },
+  tk_status: {
+    label: "تغيير حالة التذكرة",
+    hint: "مثل «قيد المعالجة» أو «مغلقة».",
+    icon: <ListChecks />,
+    tone: TEAL,
+  },
+  tk_priority: {
+    label: "تغيير أولوية التذكرة",
+    hint: "مثل رفعها إلى «عاجلة».",
+    icon: <Flag />,
+    tone: TEAL,
+  },
+  tk_reply: {
+    label: "رسالة إلى العميل",
+    hint: "في محادثة التذكرة نفسها، أو بالبريد.",
+    icon: <MessageSquareReply />,
+    tone: GREEN,
+  },
+  alert: {
+    label: "تنبيه موظف بالبريد",
+    hint: "بريد فيه التذكرة ورابطها، إلى من تحدده.",
+    icon: <Siren />,
+    tone: AMBER,
+  },
 }
 
+export const ON_TICKET: AutomationTriggerType[] = [
+  "ticket_created",
+  "ticket_status",
+  "ticket_late",
+  "ticket_waiting",
+]
 const ON_LEAD: AutomationTriggerType[] = ["lead_created", "lead_stage", "lead_idle"]
 const ON_OPEN_DEAL: AutomationTriggerType[] = ["deal_created", "deal_stage"]
 
 // The steps a rule may hold, by what starts it (a closed deal has no stage to move to).
 export function stepsFor(trigger: AutomationTriggerType): AutomationStepType[] {
+  if (ON_TICKET.includes(trigger)) {
+    return ["assign", "tk_status", "tk_priority", "tk_reply", "alert", "note", "email", "wait"]
+  }
   const always: AutomationStepType[] = ["whatsapp", "email", "task", "wait", "note", "assign"]
   if (ON_LEAD.includes(trigger)) return [...always, "lead_stage", "to_sales"]
   if (ON_OPEN_DEAL.includes(trigger)) return [...always, "deal_stage"]
@@ -197,6 +269,14 @@ export const newStep = (type: AutomationStepType): AutomationStep => {
       return { id, type, stageId: null }
     case "assign":
       return { id, type, owner: "" }
+    case "tk_status":
+      return { id, type, status: "open" }
+    case "tk_priority":
+      return { id, type, priority: "high" }
+    case "tk_reply":
+      return { id, type, text: "" }
+    case "alert":
+      return { id, type, emails: "", text: null }
     default:
       return { id, type: "to_sales" }
   }
@@ -233,6 +313,20 @@ export function triggerLine(trigger: AutomationTrigger, options: AutomationOptio
       return `عميل محتمل بلا متابعة منذ ${span(trigger.days, "days")}`
     case "subscription_ending":
       return `قبل تجديد الاشتراك بـ ${span(trigger.days, "days")}`
+    case "ticket_created": {
+      const parts = [
+        trigger.source === "all" ? null : `من ${TICKET_SOURCE_LABEL[trigger.source]}`,
+        trigger.category === "all" ? null : `نوعها «${TICKET_CATEGORY_LABEL[trigger.category]}»`,
+        trigger.priority === "all" ? null : `أولويتها «${TICKET_PRIORITY_LABEL[trigger.priority]}»`,
+      ].filter(Boolean)
+      return parts.length > 0 ? `تذكرة جديدة ${parts.join("، ")}` : "وصلت تذكرة جديدة"
+    }
+    case "ticket_status":
+      return `صارت التذكرة «${TICKET_STATUS_LABEL[trigger.status]}»`
+    case "ticket_late":
+      return "تأخّر الرد على التذكرة"
+    case "ticket_waiting":
+      return `التذكرة بانتظار العميل منذ ${span(trigger.days, "days")}`
     case "lead_created":
       return "تم إنشاء عميل محتمل جديد"
     case "deal_created":
@@ -261,6 +355,14 @@ export function stepLine(step: AutomationStep, options: AutomationOptions | null
       return step.text || "اكتب الملاحظة"
     case "assign":
       return step.owner || "اختر الموظف"
+    case "tk_status":
+      return `تصير «${TICKET_STATUS_LABEL[step.status]}»`
+    case "tk_priority":
+      return `تصير «${TICKET_PRIORITY_LABEL[step.priority]}»`
+    case "tk_reply":
+      return step.text || "اكتب الرسالة"
+    case "alert":
+      return step.emails || "اكتب البريد"
     case "lead_stage":
       return stageName(options?.leadStages, step.stageId) ?? "اختر المرحلة"
     case "deal_stage":
@@ -295,6 +397,10 @@ export function gapsOf(input: Pick<AutomationInput, "trigger" | "steps">) {
     if (step.type === "task" && !step.subject.trim()) gaps.push("اكتب عنوان المهمة.")
     if (step.type === "note" && !step.text.trim()) gaps.push("اكتب نص الملاحظة.")
     if (step.type === "assign" && !step.owner.trim()) gaps.push("اختر الموظف للإسناد.")
+    if (step.type === "tk_reply" && !step.text.trim()) gaps.push("اكتب نص الرسالة إلى العميل.")
+    if (step.type === "alert" && !/[^\s@,]+@[^\s@,]+\.[^\s@,]+/.test(step.emails)) {
+      gaps.push("اكتب بريد من يصله التنبيه.")
+    }
     if ((step.type === "lead_stage" || step.type === "deal_stage") && !step.stageId) {
       gaps.push("اختر المرحلة التي يُنقل إليها.")
     }
@@ -470,6 +576,130 @@ export const TEMPLATES: AutomationTemplate[] = [
         { ...newStep("task"), type: "task", subject: `ابدأ الخدمة مع ${NAME_TOKEN}`, dueInDays: 1 },
       ],
       stopWhenMoved: false,
+      stopOnReply: false,
+    }),
+  },
+]
+
+const anyTicket = { source: "all", category: "all", priority: "all" } as const
+
+// Ready-made rules for the support tickets.
+export const TICKET_TEMPLATES: AutomationTemplate[] = [
+  {
+    key: "ticket-route",
+    title: "توزيع التذاكر حسب النوع",
+    text: "تذاكر الفواتير والدفع تُسند تلقائيًا إلى الموظف الذي تختاره.",
+    icon: <UserCog />,
+    tone: TEAL,
+    build: () => ({
+      name: "تذاكر الفواتير إلى المحاسب",
+      category: "support",
+      trigger: { type: "ticket_created", ...anyTicket, category: "billing" },
+      steps: [{ ...newStep("assign"), type: "assign", owner: "" }],
+      stopWhenMoved: false,
+      stopOnReply: false,
+    }),
+  },
+  {
+    key: "ticket-late",
+    title: "تصعيد التذاكر المتأخرة",
+    text: "تذكرة لم يرد عليها أحد في وقتها: ترتفع إلى عاجلة ويصل المدير بريد.",
+    icon: <Siren />,
+    tone: AMBER,
+    build: () => ({
+      name: "تصعيد التذاكر المتأخرة",
+      category: "support",
+      trigger: { type: "ticket_late" },
+      steps: [
+        { ...newStep("tk_priority"), type: "tk_priority", priority: "urgent" },
+        {
+          ...newStep("alert"),
+          type: "alert",
+          emails: "",
+          text: `التذكرة ${NUMBER_TOKEN} تأخّر الرد عليها.`,
+        },
+      ],
+      stopWhenMoved: true,
+      stopOnReply: false,
+    }),
+  },
+  {
+    key: "ticket-urgent",
+    title: "العاجلة إلى المشرف",
+    text: "كل تذكرة عاجلة تُسند إلى المشرف ويصله بريد فورًا.",
+    icon: <Flag />,
+    tone: ROSE,
+    build: () => ({
+      name: "التذاكر العاجلة إلى المشرف",
+      category: "support",
+      trigger: { type: "ticket_created", ...anyTicket, priority: "urgent" },
+      steps: [
+        { ...newStep("assign"), type: "assign", owner: "" },
+        { ...newStep("alert"), type: "alert", emails: "", text: null },
+      ],
+      stopWhenMoved: false,
+      stopOnReply: false,
+    }),
+  },
+  {
+    key: "ticket-nudge",
+    title: "تذكير العميل ثم إغلاق",
+    text: "تذكرة بانتظار العميل منذ يومين: تذكير له، وبعد ثلاثة أيام بلا رد تُغلق.",
+    icon: <Hourglass />,
+    tone: SKY,
+    build: () => ({
+      name: "تذكير العميل ثم إغلاق التذكرة",
+      category: "support",
+      trigger: { type: "ticket_waiting", days: 2 },
+      steps: [
+        {
+          ...newStep("tk_reply"),
+          type: "tk_reply",
+          text: `مرحبًا ${NAME_TOKEN}، ما زلنا بانتظار ردكم على الطلب ${NUMBER_TOKEN} لنكمل معكم.`,
+        },
+        { ...newStep("wait"), type: "wait", amount: 3, unit: "days" },
+        { ...newStep("tk_status"), type: "tk_status", status: "closed" },
+      ],
+      stopWhenMoved: true,
+      stopOnReply: false,
+    }),
+  },
+  {
+    key: "ticket-close",
+    title: "إغلاق المحلولة تلقائيًا",
+    text: "تذكرة بقيت محلولة ثلاثة أيام ولم يعد العميل: تُغلق من نفسها.",
+    icon: <ListChecks />,
+    tone: GREEN,
+    build: () => ({
+      name: "إغلاق التذاكر المحلولة",
+      category: "support",
+      trigger: { type: "ticket_status", status: "resolved" },
+      steps: [
+        { ...newStep("wait"), type: "wait", amount: 3, unit: "days" },
+        { ...newStep("tk_status"), type: "tk_status", status: "closed" },
+      ],
+      stopWhenMoved: true,
+      stopOnReply: false,
+    }),
+  },
+  {
+    key: "ticket-thanks",
+    title: "رسالة بعد الحل",
+    text: "حين تُحل التذكرة تصل العميل رسالة شكر في محادثته أو على بريده.",
+    icon: <HeartHandshake />,
+    tone: GREEN,
+    build: () => ({
+      name: "شكر بعد حل التذكرة",
+      category: "support",
+      trigger: { type: "ticket_status", status: "resolved" },
+      steps: [
+        {
+          ...newStep("tk_reply"),
+          type: "tk_reply",
+          text: `مرحبًا ${NAME_TOKEN}، تم حل طلبكم ${NUMBER_TOKEN}. إن بقي أي شيء فاكتبوا لنا هنا.`,
+        },
+      ],
+      stopWhenMoved: true,
       stopOnReply: false,
     }),
   },

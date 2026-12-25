@@ -5,6 +5,7 @@ import { z } from "zod"
 import { IdentityError } from "../application/errors/IdentityError"
 import type { PostgresDatabase } from "../infrastructure/postgres/database"
 import { toWhatsAppNumber } from "../whatsapp/phone"
+import { TICKET_CATEGORIES, TICKET_PRIORITIES, TICKET_SOURCES, TICKET_STATUSES } from "./tickets"
 
 // Madar Business: automations (migration 237).
 //
@@ -33,6 +34,7 @@ export const AUTOMATION_CATEGORIES = [
   "reminder",
   "qualify",
   "renewal",
+  "support",
   "other",
 ] as const
 export type AutomationCategory = (typeof AUTOMATION_CATEGORIES)[number]
@@ -54,6 +56,19 @@ export const automationTriggerSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("deal_lost") }),
   // A running subscription renews within this many days.
   z.object({ type: z.literal("subscription_ending"), days: z.number().int().min(1).max(90) }),
+  // A support ticket came in; "all" leaves that side open (any door, any kind, any priority).
+  z.object({
+    type: z.literal("ticket_created"),
+    source: z.enum(["all", ...TICKET_SOURCES]).default("all"),
+    category: z.enum(["all", ...TICKET_CATEGORIES]).default("all"),
+    priority: z.enum(["all", ...TICKET_PRIORITIES]).default("all"),
+  }),
+  // A ticket reached this status.
+  z.object({ type: z.literal("ticket_status"), status: z.enum(TICKET_STATUSES) }),
+  // Nobody answered a ticket within its first answer's time.
+  z.object({ type: z.literal("ticket_late") }),
+  // A ticket has waited for the customer this many days.
+  z.object({ type: z.literal("ticket_waiting"), days: z.number().int().min(1).max(90) }),
 ])
 export type AutomationTrigger = z.infer<typeof automationTriggerSchema>
 
@@ -86,6 +101,16 @@ export const automationStepSchema = z.discriminatedUnion("type", [
   z.object({ id: stepId, type: z.literal("deal_stage"), stageId: stageId.nullable() }),
   z.object({ id: stepId, type: z.literal("to_sales") }),
   z.object({ id: stepId, type: z.literal("assign"), owner: z.string().trim().max(120) }),
+  // On a ticket: its status, its priority, a message to its customer, an email to the team.
+  z.object({ id: stepId, type: z.literal("tk_status"), status: z.enum(TICKET_STATUSES) }),
+  z.object({ id: stepId, type: z.literal("tk_priority"), priority: z.enum(TICKET_PRIORITIES) }),
+  z.object({ id: stepId, type: z.literal("tk_reply"), text: z.string().trim().max(2000) }),
+  z.object({
+    id: stepId,
+    type: z.literal("alert"),
+    emails: z.string().trim().max(600),
+    text: z.string().trim().max(1000).nullable().optional(),
+  }),
 ])
 export type AutomationStep = z.infer<typeof automationStepSchema>
 
@@ -101,6 +126,18 @@ export type AutomationInput = z.infer<typeof automationInputSchema>
 export const automationEnabledSchema = z.object({ enabled: z.boolean() })
 
 const NAME_TOKEN = "{الاسم}"
+const NUMBER_TOKEN = "{رقم_التذكرة}"
+const TICKET_TRIGGERS = ["ticket_created", "ticket_status", "ticket_late", "ticket_waiting"]
+// What only a ticket can take, and what a ticket cannot.
+const TICKET_STEPS = ["tk_status", "tk_priority", "tk_reply", "alert"]
+const NOT_ON_TICKET = ["whatsapp", "task", "lead_stage", "to_sales", "deal_stage"]
+const DAILY_TICKET_MESSAGES = 500
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const validEmails = (value: string) =>
+  value
+    .split(/[\s,;،]+/)
+    .map((entry) => entry.trim())
+    .filter((entry) => EMAIL.test(entry))
 const PRESALES = ["new", "contacted", "mql"]
 // Records that arrive in bulk are not "new" to the company: a rule about new records skips them.
 const BULK_ORIGINS = ["import", "sample", "zoho", "hubspot"]
@@ -113,6 +150,20 @@ const DAILY_EMAIL = 200
 const ENROL_BATCH = 300
 const RUN_BATCH = 100
 const STALE_CLAIM_MS = 10 * 60_000
+
+const TICKET_STATUS_WORD: Record<string, string> = {
+  new: "جديدة",
+  open: "قيد المعالجة",
+  waiting: "بانتظار العميل",
+  resolved: "محلولة",
+  closed: "مغلقة",
+}
+const TICKET_PRIORITY_WORD: Record<string, string> = {
+  urgent: "عاجلة",
+  high: "مرتفعة",
+  normal: "عادية",
+  low: "منخفضة",
+}
 
 const iso = (value: unknown) => (value ? new Date(value as string).toISOString() : null)
 const text = (value: unknown) => (value === null || value === undefined ? null : String(value))
@@ -153,7 +204,12 @@ export function automationGaps(trigger: AutomationTrigger, steps: AutomationStep
   if (steps.length > 0 && steps[steps.length - 1].type === "wait") gaps.push("ends_with_wait")
   const onLead = LEAD_TRIGGERS.includes(trigger.type)
   const onOpenDeal = OPEN_DEAL_TRIGGERS.includes(trigger.type)
+  const onTicket = TICKET_TRIGGERS.includes(trigger.type)
   for (const step of steps) {
+    if (TICKET_STEPS.includes(step.type) && !onTicket) gaps.push("ticket_step")
+    if (NOT_ON_TICKET.includes(step.type) && onTicket) gaps.push("not_on_ticket")
+    if (step.type === "tk_reply" && !step.text) gaps.push("reply_text")
+    if (step.type === "alert" && validEmails(step.emails).length === 0) gaps.push("alert_emails")
     if (step.type === "whatsapp" && !step.offerId) gaps.push("whatsapp_offer")
     if (step.type === "email" && (!step.subject || !step.body)) gaps.push("email_text")
     if (step.type === "task" && !step.subject) gaps.push("task_subject")
@@ -164,6 +220,47 @@ export function automationGaps(trigger: AutomationTrigger, steps: AutomationStep
     if (step.type === "deal_stage" && (!step.stageId || !onOpenDeal)) gaps.push("deal_stage")
   }
   return [...new Set(gaps)]
+}
+
+// What a rule does to a support ticket (business/tickets.ts).
+export interface TicketActions {
+  forRule(
+    organizationId: string,
+    id: string
+  ): Promise<{
+    id: string
+    number: number
+    status: string
+    owner: string | null
+    leadId: string | null
+    name: string | null
+    phone: string | null
+    email: string | null
+  } | null>
+  changeByRule(
+    organizationId: string,
+    id: string,
+    input: {
+      owner?: string
+      status?: (typeof TICKET_STATUSES)[number]
+      priority?: (typeof TICKET_PRIORITIES)[number]
+    },
+    by: string
+  ): Promise<void>
+  noteByRule(organizationId: string, id: string, body: string, by: string): Promise<void>
+  sayByRule(
+    organizationId: string,
+    id: string,
+    body: string,
+    by: string
+  ): Promise<"chat" | "email" | null>
+  alertByRule(
+    organizationId: string,
+    id: string,
+    emails: string,
+    note: string | null,
+    by: string
+  ): Promise<number>
 }
 
 interface StageReader {
@@ -202,9 +299,13 @@ export interface AutomationDeps {
         replyTo: string | null
       }) => Promise<void>)
     | null
+  // The support tickets; a getter because that service is made after this one on the server.
+  tickets?: () => TicketActions | null
 }
 
 interface Subject {
+  ticketId: string | null
+  ticketNumber: number | null
   alive: boolean
   // It went on by itself: out of the stages before sales, or out of the open pipeline.
   moved: boolean
@@ -322,6 +423,16 @@ export class BusinessAutomationService {
       [organizationId]
     )
     for (const row of deals.rows) of(row.automation_id).converted += Number(row.count)
+    // A ticket that ended resolved or closed.
+    const tickets = await this.db.query<Row>(
+      `select r.automation_id, count(*) as count
+       from biz_automation_runs r join biz_tickets t on t.id = r.subject_id
+       where r.organization_id = $1 and r.subject_kind = 'ticket'
+         and t.status in ('resolved', 'closed')
+       group by r.automation_id`,
+      [organizationId]
+    )
+    for (const row of tickets.rows) of(row.automation_id).converted += Number(row.count)
     return { of, blank }
   }
 
@@ -355,7 +466,10 @@ export class BusinessAutomationService {
     ])
     // The share counts only rules a record can "go on" from (not renewals, not closed deals).
     const counted = items.filter(
-      (item) => !["deal_won", "deal_lost", "subscription_ending"].includes(item.trigger.type)
+      (item) =>
+        !["deal_won", "deal_lost", "subscription_ending", ...TICKET_TRIGGERS].includes(
+          item.trigger.type
+        )
     )
     const entered = counted.reduce((sum, item) => sum + item.stats.entered, 0)
     const converted = counted.reduce((sum, item) => sum + item.stats.converted, 0)
@@ -384,7 +498,7 @@ export class BusinessAutomationService {
     )
     const log = await this.db.query<Row>(
       `select g.id, g.step_type, g.status, g.detail, g.clicks, g.created_at, r.subject_name,
-              r.lead_id
+              r.lead_id, r.subject_kind, r.subject_id
        from biz_automation_log g join biz_automation_runs r on r.id = g.run_id
        where g.organization_id = $1 and g.automation_id = $2
        order by g.created_at desc limit 40`,
@@ -397,6 +511,7 @@ export class BusinessAutomationService {
         id: String(run.id),
         name: text(run.subject_name),
         leadId: text(run.lead_id),
+        ticketId: run.subject_kind === "ticket" ? String(run.subject_id) : null,
         status: String(run.status),
         stopReason: text(run.stop_reason),
         stepIndex: Number(run.step_index),
@@ -412,6 +527,7 @@ export class BusinessAutomationService {
         clicks: Number(entry.clicks ?? 0),
         name: text(entry.subject_name),
         leadId: text(entry.lead_id),
+        ticketId: entry.subject_kind === "ticket" ? String(entry.subject_id) : null,
         at: iso(entry.created_at) as string,
       })),
     }
@@ -484,7 +600,11 @@ export class BusinessAutomationService {
     const rule = this.view(await this.row(organizationId, id))
     if (enabled) {
       this.requireWhole(rule.trigger, rule.steps)
-      if (!(await this.deps.onMadarCrm(organizationId))) {
+      // The tickets are Madar's own whatever CRM the company keeps its customers in.
+      if (
+        !TICKET_TRIGGERS.includes(rule.trigger.type) &&
+        !(await this.deps.onMadarCrm(organizationId))
+      ) {
         throw invalid("Automations run on Madar's own CRM.", "BUSINESS_AUTOMATION_NEEDS_MADAR_CRM")
       }
     }
@@ -537,9 +657,18 @@ export class BusinessAutomationService {
         this.deps.canSendWhatsApp(organizationId).catch(() => false),
         this.deps.onMadarCrm(organizationId),
       ])
+    // The people the tickets already name are offered too.
+    const ticketOwners = await this.db.query<Row>(
+      `select distinct owner_name from biz_tickets
+       where organization_id = $1 and owner_name is not null
+       union
+       select default_owner as owner_name from biz_ticket_settings
+       where organization_id = $1 and default_owner is not null`,
+      [organizationId]
+    )
     const owners = [
       ...new Set(
-        [...leadOwners.rows, ...dealOwners.rows]
+        [...leadOwners.rows, ...dealOwners.rows, ...ticketOwners.rows]
           .map((row) => String(row.owner_name).trim())
           .filter(Boolean)
       ),
@@ -590,7 +719,10 @@ export class BusinessAutomationService {
       if (!madar.has(organizationId)) {
         madar.set(organizationId, await this.deps.onMadarCrm(organizationId).catch(() => false))
       }
-      if (madar.get(organizationId)) live.push(rule)
+      const onTicket = TICKET_TRIGGERS.includes(
+        parse<AutomationTrigger>(rule.trigger, { type: "lead_created" }).type
+      )
+      if (onTicket || madar.get(organizationId)) live.push(rule)
     }
     for (const rule of live) {
       try {
@@ -643,7 +775,7 @@ export class BusinessAutomationService {
     const from = new Date((rule.read_through ?? activatedAt) as string)
     const now = this.now()
     type Candidate = {
-      kind: "lead" | "deal" | "subscription"
+      kind: "lead" | "deal" | "subscription" | "ticket"
       id: string
       key: string
       leadId: string | null
@@ -652,6 +784,8 @@ export class BusinessAutomationService {
       at: Date | null
     }
     let found: Candidate[] = []
+    // Read (so the reading moves past them) but not taken in.
+    let skipped = new Set<string>()
     const lead = (row: Row, at: unknown): Candidate => ({
       kind: "lead",
       id: String(row.id),
@@ -671,7 +805,67 @@ export class BusinessAutomationService {
       at: at ? new Date(at as string) : null,
     })
 
-    if (trigger.type === "lead_created") {
+    const ticket = (row: Row, at: unknown): Candidate => ({
+      kind: "ticket",
+      id: String(row.id),
+      key: "",
+      leadId: text(row.lead_id),
+      dealId: null,
+      name: text(row.contact_name) ?? `#${row.number}`,
+      at: at ? new Date(at as string) : null,
+    })
+    const TICKET_FIELDS = "id, number, lead_id, contact_name, source, category, priority"
+
+    if (trigger.type === "ticket_created") {
+      const rows = await this.db.query<Row>(
+        `select ${TICKET_FIELDS}, created_at from biz_tickets
+         where organization_id = $1 and created_at >= $2
+         order by created_at, id limit $3`,
+        [organizationId, from, ENROL_BATCH]
+      )
+      // Every row moves the reading on; only the ones the rule asked for enter it.
+      found = rows.rows.map((row) => ticket(row, row.created_at))
+      const wanted = new Set(
+        rows.rows
+          .filter(
+            (row) =>
+              (trigger.source === "all" || row.source === trigger.source) &&
+              (trigger.category === "all" || row.category === trigger.category) &&
+              (trigger.priority === "all" || row.priority === trigger.priority)
+          )
+          .map((row) => String(row.id))
+      )
+      skipped = new Set(found.filter((entry) => !wanted.has(entry.id)).map((entry) => entry.id))
+    } else if (trigger.type === "ticket_status") {
+      const rows = await this.db.query<Row>(
+        `select ${TICKET_FIELDS}, updated_at from biz_tickets
+         where organization_id = $1 and updated_at >= $2 and status = $3
+         order by updated_at, id limit $4`,
+        [organizationId, from, trigger.status, ENROL_BATCH]
+      )
+      found = rows.rows.map((row) => ticket(row, row.updated_at))
+    } else if (trigger.type === "ticket_late") {
+      // Only a first answer's time that ran out after the rule was switched on.
+      const rows = await this.db.query<Row>(
+        `select ${TICKET_FIELDS} from biz_tickets
+         where organization_id = $1 and status in ('new', 'open')
+           and first_response_at is null and due_at is not null
+           and due_at <= $2 and due_at >= $3
+         order by due_at desc limit 500`,
+        [organizationId, now, activatedAt]
+      )
+      found = rows.rows.map((row) => ticket(row, null))
+    } else if (trigger.type === "ticket_waiting") {
+      const span = trigger.days * 24 * 60 * 60_000
+      const rows = await this.db.query<Row>(
+        `select ${TICKET_FIELDS} from biz_tickets
+         where organization_id = $1 and status = 'waiting'
+           and updated_at <= $2 and updated_at >= $3
+         order by updated_at desc limit 500`,
+        [organizationId, new Date(now.getTime() - span), new Date(activatedAt.getTime() - span)]
+      )
+      found = rows.rows.map((row) => ticket(row, null))
+    } else if (trigger.type === "lead_created") {
       const rows = await this.db.query<Row>(
         `select id, full_name, company, created_at from biz_leads
          where organization_id = $1 and created_at >= $2
@@ -794,6 +988,7 @@ export class BusinessAutomationService {
       )
       const known = new Set(inside.rows.map((row) => `${row.subject_id}|${row.entry_key}`))
       for (const entry of found) {
+        if (skipped.has(entry.id)) continue
         if (known.has(`${entry.id}|${entry.key}`)) continue
         known.add(`${entry.id}|${entry.key}`)
         try {
@@ -839,6 +1034,8 @@ export class BusinessAutomationService {
   private async subject(run: Row, trigger: AutomationTrigger): Promise<Subject> {
     const organizationId = String(run.organization_id)
     const gone: Subject = {
+      ticketId: null,
+      ticketNumber: null,
       alive: false,
       moved: false,
       leadId: null,
@@ -862,10 +1059,37 @@ export class BusinessAutomationService {
       )
       return found.rows[0] ?? null
     }
+    if (run.subject_kind === "ticket") {
+      const ticket = await this.deps.tickets?.()?.forRule(organizationId, String(run.subject_id))
+      if (!ticket) return gone
+      const lead = await leadOf(ticket.leadId)
+      const ended = ticket.status === "resolved" || ticket.status === "closed"
+      return {
+        ...gone,
+        ticketId: ticket.id,
+        ticketNumber: ticket.number,
+        alive: true,
+        // It left the place the rule met it in: another status, out of waiting, or ended.
+        moved:
+          trigger.type === "ticket_status"
+            ? ticket.status !== trigger.status
+            : trigger.type === "ticket_waiting"
+              ? ticket.status !== "waiting"
+              : ended,
+        leadId: lead ? String(lead.id) : null,
+        customerId: text(lead?.customer_id),
+        name: ticket.name ?? text(lead?.full_name),
+        phone: ticket.phone ?? text(lead?.phone),
+        email: ticket.email ?? text(lead?.email),
+        owner: ticket.owner,
+        leadStatus: lead ? String(lead.status) : null,
+      }
+    }
     if (run.subject_kind === "lead") {
       const lead = await leadOf(run.subject_id)
       if (!lead) return gone
       return {
+        ...gone,
         alive: true,
         moved: !PRESALES.includes(String(lead.status)),
         leadId: String(lead.id),
@@ -891,6 +1115,7 @@ export class BusinessAutomationService {
       if (!deal) return gone
       const lead = await leadOf(deal.lead_id)
       return {
+        ...gone,
         alive: true,
         moved: OPEN_DEAL_TRIGGERS.includes(trigger.type) && deal.stage !== "open",
         leadId: lead ? String(lead.id) : null,
@@ -914,6 +1139,7 @@ export class BusinessAutomationService {
     if (!subscription) return gone
     const lead = await leadOf(subscription.lead_id)
     return {
+      ...gone,
       alive: true,
       moved: subscription.status === "cancelled",
       leadId: lead ? String(lead.id) : null,
@@ -1029,7 +1255,7 @@ export class BusinessAutomationService {
     return done
   }
 
-  private async sentToday(organizationId: string, type: "whatsapp" | "email") {
+  private async sentToday(organizationId: string, type: "whatsapp" | "email" | "tk_reply") {
     const found = await this.db.query<Row>(
       `select count(*) as count from biz_automation_log
        where organization_id = $1 and step_type = $2 and status = 'done' and created_at >= $3`,
@@ -1079,8 +1305,52 @@ export class BusinessAutomationService {
     subject: Subject
   ): Promise<Outcome> {
     const ruleName = String(rule.name)
-    const named = (value: string) => value.split(NAME_TOKEN).join(firstName(subject.name))
+    const named = (value: string) =>
+      value
+        .split(NAME_TOKEN)
+        .join(firstName(subject.name))
+        .split(NUMBER_TOKEN)
+        .join(subject.ticketNumber ? `#${subject.ticketNumber}` : "")
+    const by = `أتمتة: ${ruleName}`
+    const tickets = this.deps.tickets?.() ?? null
+    const ticketId = subject.ticketId
     switch (step.type) {
+      case "tk_status": {
+        if (!tickets || !ticketId) return { status: "skipped", detail: "لا توجد تذكرة" }
+        await tickets.changeByRule(organizationId, ticketId, { status: step.status }, by)
+        return { status: "done", detail: `تغيّرت حالة التذكرة: ${TICKET_STATUS_WORD[step.status]}` }
+      }
+      case "tk_priority": {
+        if (!tickets || !ticketId) return { status: "skipped", detail: "لا توجد تذكرة" }
+        await tickets.changeByRule(organizationId, ticketId, { priority: step.priority }, by)
+        return {
+          status: "done",
+          detail: `تغيّرت أولوية التذكرة: ${TICKET_PRIORITY_WORD[step.priority]}`,
+        }
+      }
+      case "tk_reply": {
+        if (!tickets || !ticketId) return { status: "skipped", detail: "لا توجد تذكرة" }
+        if ((await this.sentToday(organizationId, "tk_reply")) >= DAILY_TICKET_MESSAGES) {
+          return { status: "failed", detail: "بلغت الأتمتة حد رسائل التذاكر اليومي" }
+        }
+        const way = await tickets.sayByRule(organizationId, ticketId, named(step.text), by)
+        return way
+          ? { status: "done", detail: way === "chat" ? "رسالة في المحادثة" : "رسالة بالبريد" }
+          : { status: "skipped", detail: "لا توجد محادثة ولا بريد للعميل" }
+      }
+      case "alert": {
+        if (!tickets || !ticketId) return { status: "skipped", detail: "لا توجد تذكرة" }
+        const sent = await tickets.alertByRule(
+          organizationId,
+          ticketId,
+          validEmails(step.emails).join(", "),
+          step.text ? named(step.text) : null,
+          by
+        )
+        return sent > 0
+          ? { status: "done", detail: `بريد تنبيه إلى ${sent}` }
+          : { status: "skipped", detail: "تعذّر إرسال بريد التنبيه" }
+      }
       case "whatsapp": {
         if (!step.offerId) return { status: "skipped", detail: "لم يُختر عرض واتساب" }
         const phone = subject.phone ? toWhatsAppNumber(subject.phone) : null
@@ -1153,6 +1423,10 @@ export class BusinessAutomationService {
           : { status: "skipped", detail: "لا يوجد سجل تُضاف إليه المهمة" }
       }
       case "note": {
+        if (tickets && ticketId) {
+          await tickets.noteByRule(organizationId, ticketId, named(step.text), by)
+          return { status: "done", detail: "ملاحظة داخلية على التذكرة" }
+        }
         const added = await this.history(
           organizationId,
           subject,
@@ -1191,6 +1465,10 @@ export class BusinessAutomationService {
       }
       case "assign": {
         if (!step.owner) return { status: "skipped", detail: "لم يُحدد مسؤول" }
+        if (tickets && ticketId) {
+          await tickets.changeByRule(organizationId, ticketId, { owner: step.owner }, by)
+          return { status: "done", detail: `أُسندت التذكرة إلى ${step.owner}` }
+        }
         if (subject.leadId) {
           await this.db.query(
             `update biz_leads set owner_name = $3 where organization_id = $1 and id = $2`,

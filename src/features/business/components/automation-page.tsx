@@ -39,8 +39,10 @@ import {
   CATEGORY,
   FlowPreview,
   gapsOf,
+  ON_TICKET,
   STEP,
   TEMPLATES,
+  TICKET_TEMPLATES,
   TRIGGER,
   triggerLine,
 } from "./automation-kit"
@@ -72,7 +74,7 @@ const moment = (value: string) =>
   }).format(new Date(value))
 
 const STOP_REASON: Record<string, string> = {
-  moved: "تحرّك العميل من نفسه",
+  moved: "تحرّك من نفسه",
   replied: "ردّ العميل على واتساب",
   gone: "حُذف السجل",
   off: "حُذفت الأتمتة",
@@ -83,7 +85,11 @@ function results(rule: Automation) {
   const parts = [`${formatNumber(stats.entered)} دخلوا`]
   if (stats.messages > 0) parts.push(`${formatNumber(stats.messages)} رسالة`)
   if (stats.tasks > 0) parts.push(`${formatNumber(stats.tasks)} مهمة`)
-  if (stats.converted > 0) parts.push(`${formatNumber(stats.converted)} تحويل`)
+  if (stats.converted > 0) {
+    parts.push(
+      `${formatNumber(stats.converted)} ${ON_TICKET.includes(rule.trigger.type) ? "انتهت" : "تحويل"}`
+    )
+  }
   return parts
 }
 
@@ -105,9 +111,13 @@ function RunRow({ run, steps }: { run: AutomationRun; steps: number }) {
   return (
     <li className="flex items-center justify-between gap-3 py-2.5">
       <div className="min-w-0">
-        {run.leadId ? (
+        {run.ticketId || run.leadId ? (
           <Link
-            href={ROUTES.businessLead(run.leadId)}
+            href={
+              run.ticketId
+                ? ROUTES.businessTicket(run.ticketId)
+                : ROUTES.businessLead(run.leadId as string)
+            }
             className="block truncate text-[13px] font-bold text-foreground hover:text-primary"
             dir="auto"
           >
@@ -329,6 +339,7 @@ export function BusinessAutomationPage() {
   const [selected, setSelected] = useState<string | null>(null)
   const [version, setVersion] = useState(0)
   const [showAllTemplates, setShowAllTemplates] = useState(false)
+  const [templateSet, setTemplateSet] = useState<"sales" | "tickets">("sales")
   const router = useRouter()
   // The builder is a page of its own: a new rule (blank, from a ready-made one, or as a copy),
   // or one being changed. Coming back from it, the rule that was saved is the one shown.
@@ -375,8 +386,8 @@ export function BusinessAutomationPage() {
       await refresh()
     } catch {
       toast.error(
-        on && list.data && !list.data.madarCrm
-          ? "الأتمتة تعمل مع نظام مدار لإدارة العملاء."
+        on && list.data && !list.data.madarCrm && !ON_TICKET.includes(rule.trigger.type)
+          ? "أتمتة المبيعات تعمل مع نظام مدار لإدارة العملاء."
           : "تعذّر الحفظ. حاول مرة أخرى."
       )
     }
@@ -411,7 +422,8 @@ export function BusinessAutomationPage() {
       (status === "all" || (status === "on") === item.enabled) &&
       (!term || item.name.toLowerCase().includes(term))
   )
-  const templates = showAllTemplates ? TEMPLATES : TEMPLATES.slice(0, 4)
+  const pool = templateSet === "tickets" ? TICKET_TEMPLATES : TEMPLATES
+  const templates = showAllTemplates ? pool : pool.slice(0, 4)
 
   return (
     <>
@@ -428,8 +440,8 @@ export function BusinessAutomationPage() {
 
       {list.data && !list.data.madarCrm ? (
         <p className="rounded-2xl border border-amber-500/30 bg-amber-500/[0.06] px-4 py-3 text-sm leading-7 text-amber-800 dark:text-amber-200">
-          الأتمتة تعمل حين تكون بيانات عملائك في نظام مدار لإدارة العملاء. أنت الآن على نظام خارجي،
-          فتستطيع تجهيز القواعد لكنها لا تُفعَّل.{" "}
+          أتمتة المبيعات تعمل حين تكون بيانات عملائك في نظام مدار لإدارة العملاء. أنت الآن على نظام
+          خارجي، فتستطيع تجهيز قواعد المبيعات لكنها لا تُفعَّل. أتمتة التذاكر تعمل كما هي.{" "}
           <Link href={ROUTES.businessConnect} className="font-bold underline">
             إعدادات الربط
           </Link>
@@ -498,10 +510,33 @@ export function BusinessAutomationPage() {
                 onClick={() => setShowAllTemplates((now) => !now)}
                 className="shrink-0 text-xs font-bold text-primary hover:underline"
               >
-                {showAllTemplates ? "عرض أقل" : `عرض الكل (${TEMPLATES.length})`}
+                {showAllTemplates ? "عرض أقل" : `عرض الكل (${pool.length})`}
               </button>
             }
           >
+            <div className="mb-3 flex flex-wrap gap-2">
+              {(
+                [
+                  ["sales", "المبيعات"],
+                  ["tickets", "التذاكر وخدمة العملاء"],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={templateSet === key}
+                  onClick={() => setTemplateSet(key)}
+                  className={cn(
+                    "rounded-full border px-3 py-1 text-xs font-bold transition-colors",
+                    templateSet === key
+                      ? "border-foreground bg-foreground text-background"
+                      : "border-border/70 bg-card text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
               {templates.map((template) => (
                 <div

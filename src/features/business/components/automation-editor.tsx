@@ -31,10 +31,13 @@ import {
   gapsOf,
   NAME_TOKEN,
   newStep,
+  NUMBER_TOKEN,
+  ON_TICKET,
   STEP,
   stepLine,
   stepsFor,
   TEMPLATES,
+  TICKET_TEMPLATES,
   TRIGGER,
   TRIGGER_TYPES,
   triggerLine,
@@ -42,6 +45,13 @@ import {
 } from "./automation-kit"
 import { BizSelect, Field } from "./biz-dialog"
 import { OwnerPicker } from "./owner-picker"
+import {
+  selectOptions,
+  TICKET_CATEGORY_LABEL,
+  TICKET_PRIORITY_LABEL,
+  TICKET_SOURCE_LABEL,
+  TICKET_STATUS_LABEL,
+} from "./tickets-kit"
 
 // The builder, on a page of its own: what starts the rule on top, its steps under it in order.
 // Each box opens in place to be filled; a plus between two boxes adds a step there. Beside the
@@ -91,6 +101,12 @@ function triggerOf(type: AutomationTriggerType, options: AutomationOptions | nul
     case "lead_idle":
     case "subscription_ending":
       return { type, days: 7 } as AutomationTrigger
+    case "ticket_created":
+      return { type, source: "all", category: "all", priority: "all" } as AutomationTrigger
+    case "ticket_status":
+      return { type, status: "resolved" } as AutomationTrigger
+    case "ticket_waiting":
+      return { type, days: 2 } as AutomationTrigger
     default:
       return { type } as AutomationTrigger
   }
@@ -272,6 +288,71 @@ function StepFields({
           />
         </Field>
       )
+    case "tk_status":
+      return (
+        <Field label="تصير حالة التذكرة">
+          <BizSelect
+            value={step.status}
+            ariaLabel="الحالة"
+            onChange={(status) => onChange({ ...step, status })}
+            options={selectOptions(TICKET_STATUS_LABEL)}
+          />
+        </Field>
+      )
+    case "tk_priority":
+      return (
+        <Field label="تصير أولوية التذكرة">
+          <BizSelect
+            value={step.priority}
+            ariaLabel="الأولوية"
+            onChange={(priority) => onChange({ ...step, priority })}
+            options={selectOptions(TICKET_PRIORITY_LABEL)}
+          />
+        </Field>
+      )
+    case "tk_reply":
+      return (
+        <div className="space-y-3">
+          <Field
+            label="نص الرسالة"
+            hint={`اكتب ${NAME_TOKEN} لاسم العميل، و${NUMBER_TOKEN} لرقم التذكرة.`}
+          >
+            <AppTextarea
+              rows={4}
+              value={step.text}
+              maxLength={2000}
+              onChange={(event) => onChange({ ...step, text: event.target.value })}
+            />
+          </Field>
+          <p className="text-xs leading-6 text-muted-foreground">
+            تصل العميل في محادثة التذكرة نفسها، أو على بريده إن جاءت التذكرة من الموقع أو المنصة.
+            واتساب يسمح بها خلال 24 ساعة من آخر رسالة للعميل فقط.
+          </p>
+        </div>
+      )
+    case "alert":
+      return (
+        <div className="space-y-3">
+          <Field label="من يصله التنبيه" hint="بريد واحد أو أكثر، بينها فاصلة.">
+            <AppInput
+              dir="ltr"
+              className="text-right"
+              inputMode="email"
+              value={step.emails}
+              maxLength={600}
+              placeholder="manager@company.com"
+              onChange={(event) => onChange({ ...step, emails: event.target.value })}
+            />
+          </Field>
+          <Field label="ملاحظة في البريد" hint="اختياري. يصل معها عنوان التذكرة والعميل ورابطها.">
+            <AppInput
+              value={step.text ?? ""}
+              maxLength={1000}
+              onChange={(event) => onChange({ ...step, text: event.target.value || null })}
+            />
+          </Field>
+        </div>
+      )
     case "lead_stage":
       return (
         <Field label="ينتقل إلى">
@@ -441,6 +522,7 @@ function AutomationEditor({
 
   const trigger = draft.trigger
   const onLead = ["lead_created", "lead_stage", "lead_idle"].includes(trigger.type)
+  const onTicket = ON_TICKET.includes(trigger.type)
 
   const actions = (
     <>
@@ -522,10 +604,14 @@ function AutomationEditor({
                 onCheckedChange={(stopWhenMoved) => set({ stopWhenMoved })}
               />
               <span className="text-xs leading-6 text-muted-foreground">
-                <b className="block text-foreground">إذا تحرّك العميل من نفسه</b>
-                {onLead
-                  ? "نُقل إلى المبيعات أو استُبعد: لا داعي لبقية الخطوات."
-                  : "أُغلقت الصفقة أو أُلغي الاشتراك: لا داعي لبقية الخطوات."}
+                <b className="block text-foreground">
+                  {onTicket ? "إذا تغيّر حال التذكرة" : "إذا تحرّك العميل من نفسه"}
+                </b>
+                {onTicket
+                  ? "حُلّت أو أُغلقت، أو خرجت من الحالة التي بدأت عندها: لا داعي لبقية الخطوات."
+                  : onLead
+                    ? "نُقل إلى المبيعات أو استُبعد: لا داعي لبقية الخطوات."
+                    : "أُغلقت الصفقة أو أُلغي الاشتراك: لا داعي لبقية الخطوات."}
               </span>
             </label>
             <label className="flex items-start gap-3">
@@ -553,7 +639,8 @@ function AutomationEditor({
             </div>
           ) : (
             <p className="rounded-2xl bg-emerald-500/[0.07] px-3.5 py-3 text-xs leading-6 text-emerald-800 dark:text-emerald-200">
-              جاهزة للتفعيل. تعمل على ما يحدث بعد تفعيلها فقط، وكل عميل يمرّ بها مرة واحدة.
+              جاهزة للتفعيل. تعمل على ما يحدث بعد تفعيلها فقط،{" "}
+              {onTicket ? "وكل تذكرة تمرّ بها مرة واحدة." : "وكل عميل يمرّ بها مرة واحدة."}
             </p>
           )}
         </div>
@@ -596,10 +683,19 @@ function AutomationEditor({
                     <BizSelect<AutomationTriggerType>
                       value={trigger.type}
                       ariaLabel="البداية"
-                      onChange={(type) => set({ trigger: triggerOf(type, options) })}
+                      onChange={(type) =>
+                        set({
+                          trigger: triggerOf(type, options),
+                          // A rule about tickets files itself under customer support.
+                          category:
+                            ON_TICKET.includes(type) && draft.category === "other"
+                              ? "support"
+                              : draft.category,
+                        })
+                      }
                       options={TRIGGER_TYPES.map((type) => ({
                         value: type,
-                        label: TRIGGER[type].label,
+                        label: `${ON_TICKET.includes(type) ? "التذاكر" : "المبيعات"}: ${TRIGGER[type].label}`,
                       }))}
                     />
                   </Field>
@@ -618,6 +714,68 @@ function AutomationEditor({
                         value={trigger.stageId}
                         stages={options?.pipelineStages ?? []}
                         onChange={(stageId) => set({ trigger: { ...trigger, stageId } })}
+                      />
+                    </Field>
+                  ) : null}
+                  {trigger.type === "ticket_created" ? (
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <Field label="المصدر">
+                        <BizSelect
+                          value={trigger.source}
+                          ariaLabel="المصدر"
+                          onChange={(source) => set({ trigger: { ...trigger, source } })}
+                          options={[
+                            { value: "all", label: "كل المصادر" },
+                            ...selectOptions(TICKET_SOURCE_LABEL),
+                          ]}
+                        />
+                      </Field>
+                      <Field label="نوع المشكلة">
+                        <BizSelect
+                          value={trigger.category}
+                          ariaLabel="نوع المشكلة"
+                          onChange={(category) => set({ trigger: { ...trigger, category } })}
+                          options={[
+                            { value: "all", label: "كل الأنواع" },
+                            ...selectOptions(TICKET_CATEGORY_LABEL),
+                          ]}
+                        />
+                      </Field>
+                      <Field label="الأولوية">
+                        <BizSelect
+                          value={trigger.priority}
+                          ariaLabel="الأولوية"
+                          onChange={(priority) => set({ trigger: { ...trigger, priority } })}
+                          options={[
+                            { value: "all", label: "كل الأولويات" },
+                            ...selectOptions(TICKET_PRIORITY_LABEL),
+                          ]}
+                        />
+                      </Field>
+                    </div>
+                  ) : null}
+                  {trigger.type === "ticket_status" ? (
+                    <Field label="الحالة">
+                      <BizSelect
+                        value={trigger.status}
+                        ariaLabel="الحالة"
+                        onChange={(status) => set({ trigger: { ...trigger, status } })}
+                        options={selectOptions(TICKET_STATUS_LABEL)}
+                      />
+                    </Field>
+                  ) : null}
+                  {trigger.type === "ticket_waiting" ? (
+                    <Field label="بعد كم يومًا بلا رد من العميل؟">
+                      <AppInput
+                        type="number"
+                        min={1}
+                        max={90}
+                        value={trigger.days}
+                        onChange={(event) =>
+                          set({
+                            trigger: { ...trigger, days: numberOf(event.target.value, 1, 90) },
+                          })
+                        }
                       />
                     </Field>
                   ) : null}
@@ -821,7 +979,7 @@ export function BusinessAutomationEditorPage({ id }: { id?: string }) {
         )
         return
       }
-      const made = TEMPLATES.find((entry) => entry.key === template)
+      const made = [...TEMPLATES, ...TICKET_TEMPLATES].find((entry) => entry.key === template)
       setStart(made ? made.build(options.data) : BLANK)
     }, 0)
     return () => clearTimeout(timer)

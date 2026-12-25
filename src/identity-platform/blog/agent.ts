@@ -467,7 +467,9 @@ ${input.occasions || "- لا توجد مناسبات قريبة معروفة"}`
 
     const response = await this.client.beta.messages.parse({
       model: this.model,
-      max_tokens: 4000,
+      // The plan is short, but the model's thinking counts in this as well. At 4,000 the answer
+      // was cut off once the lists in the prompt grew, and a cut answer cannot be read at all.
+      max_tokens: 12000,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
       output_config: { effort: "medium", format: betaZodOutputFormat(planSchema) },
@@ -522,7 +524,9 @@ ${input.existingTitles
 
     const response = await this.client.beta.messages.parse({
       model: this.model,
-      max_tokens: 16000,
+      // The model's own thinking counts in this too: room enough that a long article is never
+      // cut off in the middle (a cut answer cannot be read at all).
+      max_tokens: 20000,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
       output_config: { effort: "medium", format: betaZodOutputFormat(articleSchema) },
