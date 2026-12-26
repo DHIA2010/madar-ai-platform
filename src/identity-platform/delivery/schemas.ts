@@ -64,6 +64,8 @@ export const publicDeliveryOrderSchema = z.object({
   address: optionalText(400),
   note: optionalText(400),
   payWith: z.enum(["cash", "card"]).default("cash"),
+  // The secret of the customer's account in this browser, when it has one.
+  accountToken: z.string().trim().max(80).nullable().optional(),
   items: z
     .array(
       z.object({
@@ -83,4 +85,27 @@ export const deliveryStatusSchema = z.object({
 
 export const deliveryPaySchema = z.object({
   paymentMethodCode: z.string().trim().max(60).nullable().optional(),
+})
+
+const accountToken = z.string().trim().min(20).max(80)
+const mobile = z
+  .string()
+  .trim()
+  .min(9)
+  .max(20)
+  .regex(/^[+0-9٠-٩ ]+$/)
+
+export const publicAccountPatchSchema = z.object({
+  accountToken,
+  name: z.string().trim().min(2).max(120).optional(),
+  address: optionalText(400),
+  latitude: z.coerce.number().min(-90).max(90).nullable().optional(),
+  longitude: z.coerce.number().min(-180).max(180).nullable().optional(),
+})
+
+export const publicSignInStartSchema = z.object({ phone: mobile })
+export const publicSignInFinishSchema = z.object({
+  phone: mobile,
+  code: z.string().trim().min(4).max(8),
+  accountToken: accountToken.nullable().optional(),
 })

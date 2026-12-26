@@ -244,6 +244,8 @@ export default function InvoicesPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
   const [workspaceFilter, setWorkspaceFilter] = useState<string>("all")
   const [paymentMethodFilter, setPaymentMethodFilter] = useState<string>("all")
+  // Where it was sold: online (the shop's ordering page) or offline (the till).
+  const [channelFilter, setChannelFilter] = useState<"all" | "online" | "offline">("all")
   const [dateRange, setDateRange] = useState<DateRange | undefined>()
   const [search, setSearch] = useState("")
 
@@ -254,10 +256,11 @@ export default function InvoicesPage() {
       workspaceId: workspaceFilter === "all" ? undefined : workspaceFilter,
       status: statusFilter === "all" ? undefined : statusFilter,
       paymentMethodCode: paymentMethodFilter === "all" ? undefined : paymentMethodFilter,
+      channel: channelFilter === "all" ? undefined : channelFilter,
       from: dateRange?.from ? format(dateRange.from, "yyyy-MM-dd") : undefined,
       to: dateRange?.to ? format(dateRange.to, "yyyy-MM-dd") : undefined,
     }),
-    [workspaceFilter, statusFilter, paymentMethodFilter, dateRange]
+    [workspaceFilter, statusFilter, paymentMethodFilter, channelFilter, dateRange]
   )
 
   // Each load is numbered, and only the latest one's answer is shown: a slower, older answer
@@ -573,6 +576,24 @@ export default function InvoicesPage() {
                 ariaLabel={t("page.filters.paymentMethodAriaLabel")}
                 triggerClassName={FILTER_TRIGGER_CLASS}
               />
+
+              <AppSearchableSelect
+                value={channelFilter}
+                onChange={(value) => setChannelFilter(value as "all" | "online" | "offline")}
+                options={[
+                  {
+                    value: "all",
+                    label: locale === "ar" ? "أونلاين وأوفلاين" : "Online and offline",
+                  },
+                  { value: "online", label: locale === "ar" ? "أونلاين" : "Online" },
+                  {
+                    value: "offline",
+                    label: locale === "ar" ? "أوفلاين (الكاشير)" : "Offline (till)",
+                  },
+                ]}
+                ariaLabel={locale === "ar" ? "قناة البيع" : "Sales channel"}
+                triggerClassName={FILTER_TRIGGER_CLASS}
+              />
             </div>
           </div>
 
@@ -670,6 +691,22 @@ export default function InvoicesPage() {
                             )}
                           >
                             {invoice.invoiceNumber}
+                            <span
+                              className={cn(
+                                "mt-1 block w-fit rounded-full px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap",
+                                invoice.channel === "online"
+                                  ? "bg-[#ecfdf3] text-[#067647]"
+                                  : "bg-[#f2f4f7] text-[#475467]"
+                              )}
+                            >
+                              {invoice.channel === "online"
+                                ? locale === "ar"
+                                  ? "أونلاين"
+                                  : "Online"
+                                : locale === "ar"
+                                  ? "أوفلاين"
+                                  : "Offline"}
+                            </span>
                           </td>
                           <td className={cn("px-3 py-3.5 text-[12px]", HEADING)}>
                             {formatDateTime(invoice.createdAt, locale)}

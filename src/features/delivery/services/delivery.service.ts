@@ -7,6 +7,8 @@ import type {
   DeliverySettingsPatch,
   DeliveryStatus,
   OwnShopProduct,
+  PublicAccount,
+  PublicAccountPatch,
   PublicShop,
   PublicShopOrder,
   PublicShopOrderInput,
@@ -86,6 +88,28 @@ export const deliveryService = {
   publicSend: (slug: string, input: PublicShopOrderInput) =>
     client.post<PublicShopOrderInput, PublicShopOrder>(publicPath("pages", slug, "orders"), input),
   publicOrder: (token: string) => client.get<PublicShopOrder>(publicPath("orders", token)),
+  // The customer's own account on the shop's page.
+  publicAccount: (slug: string, accountToken: string) =>
+    client.get<PublicAccount>(
+      `${publicPath("pages", slug, "account")}?a=${encodeURIComponent(accountToken)}`
+    ),
+  publicUpdateAccount: (slug: string, patch: PublicAccountPatch) =>
+    client.put<PublicAccountPatch, PublicAccount>(publicPath("pages", slug, "account"), patch),
+  publicSignInOffered: async (slug: string) =>
+    (await client.get<{ offered: boolean }>(publicPath("pages", slug, "sign-in"))).offered,
+  publicSignInStart: (slug: string, phone: string) =>
+    client.post<{ phone: string }, { sent: true; expiresInMinutes: number }>(
+      publicPath("pages", slug, "sign-in", "start"),
+      { phone }
+    ),
+  publicSignInFinish: (
+    slug: string,
+    input: { phone: string; code: string; accountToken: string | null }
+  ) =>
+    client.post<typeof input, { accountToken: string }>(
+      publicPath("pages", slug, "sign-in", "finish"),
+      input
+    ),
   publicCancel: (token: string) =>
     client.post<Empty, PublicShopOrder>(publicPath("orders", token, "cancel"), {}),
 }

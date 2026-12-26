@@ -13,6 +13,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { createIdentityPlatform } from "../bootstrap/create-identity-platform"
 import { PostgresDatabase } from "../infrastructure/postgres/database"
 import { runIdentityMigrations } from "../infrastructure/postgres/migration-runner"
+import { DeliveryAccounts } from "../delivery/accounts"
+import { DeliveryService } from "../delivery/service"
 import { createIdentityApiServer } from "../interfaces/rest/server"
 
 let database: PostgresDatabase
@@ -476,5 +478,160 @@ describe("online orders (the delivery add-on)", () => {
     // Nothing is held back by orders that ended.
     const page = await call("GET", "/v1/public/shop/pages/baqala")
     expect(page.body.products[0].available).toBe(10)
+  })
+  it("keeps the customer's account in their browser: their details and their orders", async () => {
+    const { actor } = await openShop()
+    const milk = await seedProduct(actor.organizationId, actor.workspaceId)
+    const send = (patch = {}) =>
+      call(
+        "POST",
+        "/v1/public/shop/pages/baqala/orders",
+        undefined,
+        order([{ productId: milk, quantity: 1 }], patch)
+      )
+    const first = await send()
+    expect(first.body.accountToken).toMatch(/^[0-9a-f]{48}$/)
+    const token = first.body.accountToken
+    // The next order from the same browser goes under the same account.
+    const second = await send({ accountToken: token, address: "حي الياسمين، شارع 3" })
+    expect(second.body.accountToken).toBe(token)
+    // Another phone, with nothing kept: an account of its own, even for the same mobile.
+    const other = await send()
+    expect(other.body.accountToken).not.toBe(token)
+
+    const mine = await call("GET", `/v1/public/shop/pages/baqala/account?a=${token}`)
+    expect(mine.status).toBe(200)
+    expect(mine.body.profile).toMatchObject({
+      name: "سارة الحربي",
+      phone: "0551230001",
+      verified: false,
+      address: "حي الياسمين، شارع 3",
+      latitude: 24.7136,
+    })
+    expect(mine.body.orders.map((entry: { number: number }) => entry.number)).toEqual([1002, 1001])
+    expect(mine.body.orders[0]).toMatchObject({ status: "new", type: "delivery", total: 21.5 })
+    expect(mine.body.orders[0].items[0]).toMatchObject({ productId: milk, quantity: 1 })
+    expect(mine.body.orders[0].token).toBe(second.body.token)
+
+    const changed = await call("PUT", "/v1/public/shop/pages/baqala/account", undefined, {
+      accountToken: token,
+      name: "سارة",
+      address: "حي النرجس، فيلا 9",
+      latitude: 24.8,
+      longitude: 46.6,
+    })
+    expect(changed.body.profile).toMatchObject({
+      name: "سارة",
+      address: "حي النرجس، فيلا 9",
+      latitude: 24.8,
+    })
+    // A secret nobody has opens nothing.
+    expect(
+      (await call("GET", `/v1/public/shop/pages/baqala/account?a=${"0".repeat(48)}`)).status
+    ).toBe(404)
+    // No code can be sent here (WhatsApp is not set up): the page says so.
+    expect((await call("GET", "/v1/public/shop/pages/baqala/sign-in")).body).toEqual({
+      offered: false,
+    })
+    expect(
+      (
+        await call("POST", "/v1/public/shop/pages/baqala/sign-in/start", undefined, {
+          phone: "0551230001",
+        })
+      ).status
+    ).toBe(409)
+  })
+
+  it("proves a mobile with a code, then lists every order made for it", async () => {
+    const { actor } = await openShop()
+    const milk = await seedProduct(actor.organizationId, actor.workspaceId)
+    const first = await call(
+      "POST",
+      "/v1/public/shop/pages/baqala/orders",
+      undefined,
+      order([{ productId: milk, quantity: 1 }])
+    )
+    // The same services the server builds, with a stand-in for WhatsApp.
+    const shops = new DeliveryService(database)
+    const accounts = new DeliveryAccounts(database, shops)
+    const sent: Array<{ to: string; code: string }> = []
+    accounts.codeSender = {
+      ready: async () => true,
+      send: async (_organizationId, to, code) => {
+        sent.push({ to, code })
+      },
+    }
+    // A number the shop never saw gets the same answer, and no message.
+    await accounts.startSignIn("baqala", "0550000000")
+    expect(sent).toHaveLength(0)
+    const started = await accounts.startSignIn("baqala", "0551230001")
+    expect(started).toEqual({ sent: true, expiresInMinutes: 10 })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(sent).toEqual([{ to: "966551230001", code: expect.stringMatching(/^\d{6}$/) }])
+    // A second one straight away is refused.
+    await expect(accounts.startSignIn("baqala", "0551230001")).rejects.toMatchObject({
+      code: "DELIVERY_CODE_WAIT",
+    })
+    await expect(
+      accounts.finishSignIn("baqala", { phone: "0551230001", code: "000000" })
+    ).rejects.toMatchObject({ code: "DELIVERY_CODE_WRONG" })
+    // On a new device (no account kept): a proved account for the number.
+    const proved = await accounts.finishSignIn("baqala", {
+      phone: "0551230001",
+      code: sent[0].code,
+    })
+    expect(proved.accountToken).not.toBe(first.body.accountToken)
+    const mine = await accounts.account("baqala", proved.accountToken)
+    expect(mine.profile).toMatchObject({ verified: true, name: "سارة الحربي" })
+    // It lists the order made from the other phone, because the number is proved.
+    expect(mine.orders.map((entry) => entry.number)).toEqual([1001])
+    // The code works once.
+    await expect(
+      accounts.finishSignIn("baqala", { phone: "0551230001", code: sent[0].code })
+    ).rejects.toMatchObject({ code: "DELIVERY_CODE_WRONG" })
+  })
+
+  it("marks the invoice of an online order, and the invoices list tells the two apart", async () => {
+    const { token, actor } = await openShop()
+    const milk = await seedProduct(actor.organizationId, actor.workspaceId)
+    await call(
+      "POST",
+      "/v1/public/shop/pages/baqala/orders",
+      undefined,
+      order([{ productId: milk, quantity: 1 }], { type: "pickup" })
+    )
+    const id = (await call("GET", "/v1/delivery/live", token)).body.orders[0].id
+    const paid = await call("POST", `/v1/delivery/orders/${id}/pay`, token, {
+      paymentMethodCode: "cash",
+    })
+    // A sale at the till.
+    const till = await call("POST", "/v1/pos/invoices", token, {
+      workspaceId: actor.workspaceId,
+      customerName: null,
+      customerPhone: null,
+      payments: [{ paymentMethodCode: "cash", amount: 11.5 }],
+      discountAmount: 0,
+      notes: null,
+      items: [
+        {
+          productId: milk,
+          productName: "حليب طازج",
+          unitPrice: 11.5,
+          quantity: 1,
+          discountAmount: 0,
+        },
+      ],
+    })
+    expect(till.status).toBe(201)
+    const all = await call("GET", "/v1/pos/invoices", token)
+    expect(all.body.items).toHaveLength(2)
+    const online = await call("GET", "/v1/pos/invoices?channel=online", token)
+    expect(online.body.items.map((entry: { id: string }) => entry.id)).toEqual([
+      paid.body.invoiceId,
+    ])
+    expect(online.body.items[0].channel).toBe("online")
+    const offline = await call("GET", "/v1/pos/invoices?channel=offline", token)
+    expect(offline.body.items.map((entry: { id: string }) => entry.id)).toEqual([till.body.id])
+    expect(offline.body.items[0].channel).toBe("offline")
   })
 })

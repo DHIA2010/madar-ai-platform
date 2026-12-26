@@ -164,11 +164,14 @@ export interface PublicShopOrderInput {
   address: string | null
   note: string | null
   payWith: "cash" | "card"
+  accountToken?: string | null
   items: Array<{ productId: string; quantity: number }>
 }
 
 export interface PublicShopOrder {
   token: string
+  // Handed back with a new order: the secret of the customer's account in this browser.
+  accountToken?: string | null
   shop: {
     name: string
     phone: string | null
@@ -192,4 +195,37 @@ export interface PublicShopOrder {
     createdAt: string
     items: DeliveryLine[]
   }
+}
+
+// The customer's own account on a shop's page: who they are there, where their orders go, and
+// their orders, newest first.
+export interface PublicAccountOrder {
+  token: string
+  number: number
+  type: DeliveryOrderType
+  status: DeliveryStatus
+  branchId: string
+  total: number
+  createdAt: string
+  items: DeliveryLine[]
+}
+export interface PublicAccount {
+  profile: {
+    name: string
+    phone: string
+    // The mobile was proved with a code: every order made for it is listed, from any device.
+    verified: boolean
+    address: string | null
+    latitude: number | null
+    longitude: number | null
+  }
+  orders: PublicAccountOrder[]
+  signInOffered: boolean
+}
+export interface PublicAccountPatch {
+  accountToken: string
+  name: string
+  address: string | null
+  latitude: number | null
+  longitude: number | null
 }

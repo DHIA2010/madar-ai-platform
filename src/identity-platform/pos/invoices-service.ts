@@ -389,6 +389,8 @@ export interface InvoiceView {
   orderNumber: number | null
   // Set when this invoice is the new side of a cashier exchange (paid partly by exchange credit).
   exchangeId: string | null
+  // Where it was sold: from the shop's online ordering page, or at the till.
+  channel?: "online" | "offline"
   status: InvoiceStatus
   customerName: string | null
   customerPhone: string | null
@@ -452,6 +454,8 @@ export interface InvoiceListFilter {
   from: string | null
   to: string | null
   search: string | null
+  // online: sold from the shop's ordering page. offline: the till and everything else.
+  channel?: "online" | "offline" | null
 }
 
 // One line of a return event -- always references the ORIGINAL pos_invoice_items row it is
@@ -627,6 +631,7 @@ function mapInvoice(
     orderNumber:
       row.order_number === null || row.order_number === undefined ? null : Number(row.order_number),
     exchangeId: row.exchange_id ? String(row.exchange_id) : null,
+    channel: row.sales_channel === "online" ? "online" : "offline",
     status: row.status as InvoiceStatus,
     customerName: row.customer_name,
     customerPhone: row.customer_phone,
@@ -764,7 +769,7 @@ const INVOICE_SELECT = `
          total_amount, notes, notes_lines, created_at, qr_code, seller_name, seller_vat_number,
          seller_address, customer_vat_number, zatca_signed_xml, zatca_status, zatca_reported_at,
          zatca_last_error, zatca_last_error_ar, sales_person_user_id, sales_person_name,
-         exchange_id
+         exchange_id, sales_channel
     FROM pos_invoices
 `
 
@@ -837,6 +842,10 @@ export class PosInvoicesService {
       conditions.push(
         `(invoice_number ILIKE ${term} OR customer_name ILIKE ${term} OR customer_phone ILIKE ${term})`
       )
+    }
+    if (filter.channel === "online" || filter.channel === "offline") {
+      params.push(filter.channel)
+      conditions.push(`sales_channel = $${params.length}`)
     }
 
     const result = await this.database.query<InvoiceRow>(
@@ -938,6 +947,10 @@ export class PosInvoicesService {
     if (filter.to) {
       params.push(filter.to)
       conditions.push(`created_at <= $${params.length}`)
+    }
+    if (filter.channel === "online" || filter.channel === "offline") {
+      params.push(filter.channel)
+      conditions.push(`sales_channel = $${params.length}`)
     }
 
     const result = await this.database.query<{

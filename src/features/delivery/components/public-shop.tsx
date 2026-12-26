@@ -16,10 +16,13 @@ import {
   Minus,
   Phone,
   Plus,
+  RotateCcw,
   Search,
+  ShieldCheck,
   ShoppingBasket,
   Store,
   Trash2,
+  UserRound,
   X,
 } from "lucide-react"
 
@@ -29,6 +32,8 @@ import { deliveryService } from "../services/delivery.service"
 import type {
   DeliveryOrderType,
   DeliveryStatus,
+  PublicAccount,
+  PublicAccountOrder,
   PublicShop,
   PublicShopOrder,
   ShopProduct,
@@ -50,6 +55,10 @@ const REFUSALS: Record<string, string> = {
   DELIVERY_MIN_ORDER: "قيمة الطلب أقل من الحد الأدنى.",
   DELIVERY_RATE_LIMITED: "طلبات كثيرة في وقت قصير. حاولوا بعد دقائق.",
   DELIVERY_ORDER_UNDERWAY: "بدأ المتجر تجهيز الطلب، ولا يمكن إلغاؤه من هنا. تواصلوا مع المتجر.",
+  DELIVERY_PHONE_INVALID: "رقم الجوال غير صحيح.",
+  DELIVERY_SIGN_IN_UNAVAILABLE: "الدخول برقم الجوال غير متاح الآن.",
+  DELIVERY_CODE_WAIT: "أرسلنا رمزًا قبل قليل. انتظروا دقيقة ثم اطلبوا رمزًا آخر.",
+  DELIVERY_CODE_WRONG: "الرمز غير صحيح أو انتهت مدته.",
   VALIDATION_ERROR: "راجعوا الاسم ورقم الجوال.",
 }
 const refusal = (error: unknown) => {
@@ -75,6 +84,7 @@ const STEPS: Record<DeliveryOrderType, Array<{ status: DeliveryStatus; label: st
 
 const cartKey = (slug: string) => `madar-shop-cart:${slug}`
 const orderKey = (slug: string) => `madar-shop-order:${slug}`
+const accountKey = (slug: string) => `madar-shop-account:${slug}`
 const WHO_KEY = "madar-shop-customer"
 const remembered = <T,>(key: string, fallback: T): T => {
   try {
@@ -162,7 +172,20 @@ function Stepper({
 
 // ---- the order, followed by the customer ----
 
-function OrderView({ token, onNew }: { token: string; onNew: () => void }) {
+// What is ordered again: the lines of an earlier order.
+type AgainLine = { productId: string | null; name: string; quantity: number }
+
+function OrderView({
+  token,
+  onNew,
+  onAgain,
+  onAccount,
+}: {
+  token: string
+  onNew: () => void
+  onAgain: (lines: AgainLine[]) => void
+  onAccount: () => void
+}) {
   const [view, setView] = useState<PublicShopOrder | null>(null)
   const [gone, setGone] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -357,15 +380,475 @@ function OrderView({ token, onNew }: { token: string; onNew: () => void }) {
             إلغاء الطلب
           </button>
         ) : null}
+        {ended || order.status === "completed" ? (
+          <button
+            type="button"
+            onClick={() => onAgain(order.items)}
+            className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-[15px] font-bold text-white"
+          >
+            <RotateCcw className="size-4" />
+            إعادة الطلب نفسه
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={onNew}
-          className="h-12 rounded-2xl bg-[var(--accent)] text-[15px] font-bold text-white"
+          className={cn(
+            "h-12 rounded-2xl text-[15px] font-bold",
+            ended || order.status === "completed"
+              ? "bg-white text-slate-800 ring-1 ring-slate-200"
+              : "bg-[var(--accent)] text-white"
+          )}
         >
           {ended || order.status === "completed" ? "طلب جديد" : "العودة للمتجر"}
         </button>
+        <button
+          type="button"
+          onClick={onAccount}
+          className="flex h-12 items-center justify-center gap-2 rounded-2xl text-[14px] font-bold text-slate-700"
+        >
+          <UserRound className="size-4" />
+          حسابي وطلباتي
+        </button>
       </div>
       <p className="mt-6 text-center text-[11.5px] text-slate-400">هذه الصفحة تتحدّث تلقائيًا.</p>
+    </div>
+  )
+}
+
+// ---- the customer's account ----
+
+const STATUS_WORD: Record<DeliveryStatus, { label: string; tone: string }> = {
+  new: { label: "وصل للمتجر", tone: "bg-sky-50 text-sky-700" },
+  preparing: { label: "يُجهَّز", tone: "bg-amber-50 text-amber-700" },
+  ready: { label: "جاهز", tone: "bg-emerald-50 text-emerald-700" },
+  out: { label: "في الطريق", tone: "bg-violet-50 text-violet-700" },
+  completed: { label: "مكتمل", tone: "bg-slate-100 text-slate-600" },
+  rejected: { label: "اعتذر المتجر", tone: "bg-rose-50 text-rose-700" },
+  cancelled: { label: "ملغي", tone: "bg-slate-100 text-slate-500" },
+}
+const dayOf = (value: string) =>
+  new Intl.DateTimeFormat("ar-SA-u-nu-latn-ca-gregory", {
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(value))
+
+// Signing in with a code sent to the mobile on WhatsApp: proves the number, so the orders made
+// for it show on this phone too.
+function SignIn({
+  slug,
+  accountToken,
+  startWith,
+  onToken,
+}: {
+  slug: string
+  accountToken: string | null
+  startWith: string
+  onToken: (token: string) => void
+}) {
+  const [phone, setPhone] = useState(startWith)
+  const [code, setCode] = useState("")
+  const [sent, setSent] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function start() {
+    setError(null)
+    setBusy(true)
+    try {
+      await deliveryService.publicSignInStart(slug, phone.trim())
+      setSent(true)
+    } catch (failure) {
+      setError(refusal(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function finish() {
+    setError(null)
+    setBusy(true)
+    try {
+      const done = await deliveryService.publicSignInFinish(slug, {
+        phone: phone.trim(),
+        code: code.trim(),
+        accountToken,
+      })
+      onToken(done.accountToken)
+    } catch (failure) {
+      setError(refusal(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="space-y-3">
+      <input
+        className={FIELD}
+        dir="ltr"
+        inputMode="tel"
+        value={phone}
+        maxLength={20}
+        disabled={sent}
+        placeholder="05xxxxxxxx"
+        aria-label="رقم الجوال"
+        onChange={(event) => setPhone(event.target.value)}
+      />
+      {sent ? (
+        <>
+          <p className="text-[13px] leading-6 text-slate-600">
+            إن كان لهذا الرقم طلب سابق هنا فستصله الآن رسالة واتساب فيها رمز من 6 أرقام.
+          </p>
+          <input
+            className={cn(FIELD, "text-center tracking-[0.4em]")}
+            dir="ltr"
+            inputMode="numeric"
+            value={code}
+            maxLength={6}
+            placeholder="······"
+            aria-label="رمز التحقق"
+            onChange={(event) => setCode(event.target.value)}
+          />
+        </>
+      ) : null}
+      {error ? <p className="text-[13px] text-rose-600">{error}</p> : null}
+      <button
+        type="button"
+        disabled={
+          busy || (sent ? code.trim().length < 4 : phone.replace(/[^0-9٠-٩]/g, "").length < 9)
+        }
+        onClick={() => void (sent ? finish() : start())}
+        className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-[15px] font-bold text-white disabled:opacity-50"
+      >
+        {busy ? <Loader2 className="size-4 animate-spin" /> : null}
+        {sent ? "تأكيد الرمز" : "أرسلوا لي رمزًا على واتساب"}
+      </button>
+      {sent ? (
+        <button
+          type="button"
+          onClick={() => {
+            setSent(false)
+            setCode("")
+            setError(null)
+          }}
+          className="w-full text-center text-[13px] font-semibold text-slate-500"
+        >
+          تغيير الرقم
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
+function AccountView({
+  slug,
+  accountToken,
+  onToken,
+  onBack,
+  onOpen,
+  onAgain,
+  onProfile,
+}: {
+  slug: string
+  accountToken: string | null
+  onToken: (token: string) => void
+  onBack: () => void
+  onOpen: (orderToken: string) => void
+  onAgain: (order: PublicAccountOrder) => void
+  // The saved details changed: the next order starts from them.
+  onProfile: (profile: PublicAccount["profile"]) => void
+}) {
+  const [account, setAccount] = useState<PublicAccount | null>(null)
+  const [state, setState] = useState<"loading" | "none" | "ready">("loading")
+  const [offered, setOffered] = useState(false)
+  const [name, setName] = useState("")
+  const [address, setAddress] = useState("")
+  const [point, setPoint] = useState<{ latitude: number; longitude: number } | null>(null)
+  const [locating, setLocating] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [note, setNote] = useState<string | null>(null)
+  const [proving, setProving] = useState(false)
+  const told = useRef(onProfile)
+  useEffect(() => {
+    told.current = onProfile
+  })
+
+  const take = useCallback((next: PublicAccount) => {
+    setAccount(next)
+    setName(next.profile.name)
+    setAddress(next.profile.address ?? "")
+    setPoint(
+      next.profile.latitude !== null && next.profile.longitude !== null
+        ? { latitude: next.profile.latitude, longitude: next.profile.longitude }
+        : null
+    )
+    setState("ready")
+    told.current(next.profile)
+  }, [])
+
+  useEffect(() => {
+    let stale = false
+    const timer = window.setTimeout(() => {
+      if (!accountToken) {
+        setState("none")
+        void deliveryService
+          .publicSignInOffered(slug)
+          .then((value) => {
+            if (!stale) setOffered(value)
+          })
+          .catch(() => undefined)
+        return
+      }
+      deliveryService
+        .publicAccount(slug, accountToken)
+        .then((next) => {
+          if (!stale) take(next)
+        })
+        .catch(() => {
+          if (!stale) setState("none")
+        })
+    }, 0)
+    return () => {
+      stale = true
+      window.clearTimeout(timer)
+    }
+  }, [slug, accountToken, take])
+
+  function locate() {
+    if (!("geolocation" in navigator)) return setNote("المتصفح لا يسمح بتحديد الموقع.")
+    setLocating(true)
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        setPoint({
+          latitude: Math.round(position.coords.latitude * 1e6) / 1e6,
+          longitude: Math.round(position.coords.longitude * 1e6) / 1e6,
+        })
+        setLocating(false)
+      },
+      () => {
+        setLocating(false)
+        setNote("لم نتمكن من تحديد موقعكم. اسمحوا للمتصفح بالوصول للموقع.")
+      },
+      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 60_000 }
+    )
+  }
+
+  async function save() {
+    if (!accountToken) return
+    if (name.trim().length < 2) return setNote("اكتبوا الاسم.")
+    setSaving(true)
+    setNote(null)
+    try {
+      take(
+        await deliveryService.publicUpdateAccount(slug, {
+          accountToken,
+          name: name.trim(),
+          address: address.trim() || null,
+          latitude: point?.latitude ?? null,
+          longitude: point?.longitude ?? null,
+        })
+      )
+      setNote("حُفظت بياناتكم.")
+    } catch (failure) {
+      setNote(refusal(failure))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="min-h-dvh bg-slate-50 pb-12">
+      <header className="sticky top-0 z-10 flex items-center gap-2 border-b border-slate-100 bg-white px-4 py-3">
+        <button
+          type="button"
+          aria-label="رجوع للمتجر"
+          onClick={onBack}
+          className="flex size-10 items-center justify-center rounded-full bg-slate-100 text-slate-700"
+        >
+          <ChevronRight className="size-5" />
+        </button>
+        <h1 className="text-[18px] font-extrabold text-slate-900">حسابي وطلباتي</h1>
+      </header>
+      <div className="mx-auto max-w-md space-y-4 px-4 pt-4">
+        {state === "loading" ? (
+          <div className="flex justify-center py-24 text-slate-400">
+            <Loader2 className="size-6 animate-spin" />
+          </div>
+        ) : state === "none" || !account ? (
+          <section className="space-y-3 rounded-3xl bg-white p-5 shadow-sm ring-1 ring-slate-100">
+            <h2 className="text-[16px] font-extrabold text-slate-900">
+              لا يوجد حساب على هذا الجهاز بعد
+            </h2>
+            <p className="text-[13.5px] leading-6 text-slate-600">
+              يُنشأ حسابكم تلقائيًا مع أول طلب من هذا الجهاز، وتُحفظ فيه بياناتكم وطلباتكم.
+            </p>
+            {offered ? (
+              <>
+                <p className="pt-1 text-[13.5px] font-bold text-slate-900">
+                  طلبتم من قبل برقم جوالكم؟ ادخلوا به لتروا طلباتكم.
+                </p>
+                <SignIn slug={slug} accountToken={null} startWith="" onToken={onToken} />
+              </>
+            ) : null}
+          </section>
+        ) : (
+          <>
+            <section className="space-y-3 rounded-3xl bg-white p-5 shadow-sm ring-1 ring-slate-100">
+              <h2 className="text-[15px] font-extrabold text-slate-900">بياناتي</h2>
+              <input
+                className={FIELD}
+                value={name}
+                maxLength={120}
+                placeholder="الاسم"
+                aria-label="الاسم"
+                onChange={(event) => setName(event.target.value)}
+              />
+              <div className="flex items-center justify-between gap-2 rounded-2xl bg-slate-50 px-4 py-3">
+                <span className="text-[15px] font-bold tabular-nums text-slate-900" dir="ltr">
+                  {account.profile.phone}
+                </span>
+                {account.profile.verified ? (
+                  <span className="flex items-center gap-1 text-[12.5px] font-bold text-emerald-700">
+                    <ShieldCheck className="size-4" />
+                    رقم موثّق
+                  </span>
+                ) : (
+                  <span className="text-[12px] text-slate-500">رقم الجوال في آخر طلب</span>
+                )}
+              </div>
+              <textarea
+                className={cn(FIELD, "h-24 resize-none py-3 leading-6")}
+                value={address}
+                maxLength={400}
+                placeholder="عنوان التوصيل: الحي، الشارع، رقم المنزل أو الشقة"
+                aria-label="عنوان التوصيل"
+                onChange={(event) => setAddress(event.target.value)}
+              />
+              {point ? (
+                <iframe
+                  title="موقع التوصيل المحفوظ"
+                  className="h-40 w-full rounded-2xl border-0"
+                  loading="lazy"
+                  src={`https://www.openstreetmap.org/export/embed.html?bbox=${point.longitude - 0.004}%2C${point.latitude - 0.003}%2C${point.longitude + 0.004}%2C${point.latitude + 0.003}&layer=mapnik&marker=${point.latitude}%2C${point.longitude}`}
+                />
+              ) : null}
+              <button
+                type="button"
+                onClick={locate}
+                disabled={locating}
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl text-[14px] font-bold text-[var(--accent)] ring-1 ring-[var(--accent)]/40 disabled:opacity-60"
+              >
+                {locating ? (
+                  <Loader2 className="size-4 animate-spin" />
+                ) : (
+                  <LocateFixed className="size-4" />
+                )}
+                {point ? "تحديث موقع التوصيل إلى مكاني الآن" : "حفظ مكاني الآن موقعًا للتوصيل"}
+              </button>
+              {note ? <p className="text-[13px] text-slate-600">{note}</p> : null}
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void save()}
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-[15px] font-bold text-white disabled:opacity-60"
+              >
+                {saving ? <Loader2 className="size-4 animate-spin" /> : null}
+                حفظ بياناتي
+              </button>
+            </section>
+
+            {!account.profile.verified && account.signInOffered ? (
+              <section className="space-y-3 rounded-3xl bg-white p-5 shadow-sm ring-1 ring-slate-100">
+                <h2 className="text-[15px] font-extrabold text-slate-900">طلباتي على كل أجهزتي</h2>
+                <p className="text-[13px] leading-6 text-slate-600">
+                  وثّقوا رقم جوالكم برمز على واتساب لتظهر كل طلباتكم بهذا الرقم، من أي جهاز.
+                </p>
+                {proving ? (
+                  <SignIn
+                    slug={slug}
+                    accountToken={accountToken}
+                    startWith={account.profile.phone}
+                    onToken={onToken}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setProving(true)}
+                    className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl text-[14px] font-bold text-slate-800 ring-1 ring-slate-200"
+                  >
+                    <ShieldCheck className="size-4" />
+                    توثيق رقم الجوال
+                  </button>
+                )}
+              </section>
+            ) : null}
+
+            <section className="rounded-3xl bg-white p-5 shadow-sm ring-1 ring-slate-100">
+              <h2 className="text-[15px] font-extrabold text-slate-900">
+                طلباتي ({account.orders.length})
+              </h2>
+              {account.orders.length === 0 ? (
+                <p className="py-6 text-center text-[13.5px] text-slate-500">لا توجد طلبات بعد.</p>
+              ) : (
+                <ul className="mt-2 divide-y divide-slate-100">
+                  {account.orders.map((order) => (
+                    <li key={order.token} className="py-3.5">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-[15px] font-extrabold text-slate-900">
+                            طلب رقم {order.number}
+                          </p>
+                          <p className="text-[12.5px] text-slate-500">
+                            {dayOf(order.createdAt)} ·{" "}
+                            {order.type === "delivery" ? "توصيل" : "استلام"}
+                          </p>
+                        </div>
+                        <span
+                          className={cn(
+                            "shrink-0 rounded-full px-2.5 py-1 text-[12px] font-bold",
+                            STATUS_WORD[order.status].tone
+                          )}
+                        >
+                          {STATUS_WORD[order.status].label}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 line-clamp-2 text-[13px] leading-6 text-slate-600">
+                        {order.items
+                          .map((line) => `${amount(line.quantity)} × ${line.name}`)
+                          .join("، ")}
+                      </p>
+                      <div className="mt-2.5 flex items-center justify-between gap-2">
+                        <span className="text-[15px] font-extrabold tabular-nums text-slate-900">
+                          {money(order.total)}
+                        </span>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onOpen(order.token)}
+                            className="h-10 rounded-2xl px-4 text-[13.5px] font-bold text-slate-700 ring-1 ring-slate-200"
+                          >
+                            التفاصيل
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onAgain(order)}
+                            className="flex h-10 items-center gap-1.5 rounded-2xl bg-[var(--accent)] px-4 text-[13.5px] font-bold text-white"
+                          >
+                            <RotateCcw className="size-4" />
+                            إعادة الطلب
+                          </button>
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </>
+        )}
+      </div>
     </div>
   )
 }
@@ -379,8 +862,16 @@ export function PublicShopView({ slug }: { slug: string }) {
   const [search, setSearch] = useState("")
   const [category, setCategory] = useState<string | null>(null)
   const [cart, setCart] = useState<Record<string, number>>({})
-  const [screen, setScreen] = useState<"shop" | "cart">("shop")
+  const [screen, setScreen] = useState<"shop" | "cart" | "account">("shop")
   const [token, setToken] = useState<string | null>(null)
+  // The secret of the customer's account on this page, kept in this browser.
+  const [accountToken, setAccountToken] = useState<string | null>(null)
+  // An earlier order asked for again, when not all of it can be had now.
+  const [again, setAgain] = useState<{
+    cart: Record<string, number>
+    short: Array<{ name: string; wanted: number; can: number }>
+  } | null>(null)
+  const [checking, setChecking] = useState(false)
 
   const [type, setType] = useState<DeliveryOrderType>("delivery")
   const [name, setName] = useState("")
@@ -432,6 +923,24 @@ export function PublicShopView({ slug }: { slug: string }) {
       setAddress(who.address ?? "")
       const asked = new URLSearchParams(window.location.search).get("o")
       setToken(asked ?? remembered<string | null>(orderKey(slug), null))
+      const mine = remembered<string | null>(accountKey(slug), null)
+      setAccountToken(mine)
+      // The account's saved details fill what this phone did not keep.
+      if (mine) {
+        void deliveryService
+          .publicAccount(slug, mine)
+          .then(({ profile }) => {
+            setName((now) => now || profile.name)
+            setPhone((now) => now || profile.phone)
+            setAddress((now) => now || (profile.address ?? ""))
+            if (profile.latitude !== null && profile.longitude !== null) {
+              setPoint(
+                (now) => now ?? { latitude: profile.latitude!, longitude: profile.longitude! }
+              )
+            }
+          })
+          .catch(() => undefined)
+      }
       void load(null)
       if (!counted.current) {
         counted.current = true
@@ -520,19 +1029,148 @@ export function PublicShopView({ slug }: { slug: string }) {
   const { shop } = data
   const accent = { "--accent": shop.accentColor } as React.CSSProperties
 
+  const leaveOrder = (to: "shop" | "cart" | "account") => {
+    setToken(null)
+    remember(orderKey(slug), null)
+    window.history.replaceState(null, "", window.location.pathname)
+    setScreen(to)
+    window.scrollTo({ top: 0 })
+  }
+
+  // An earlier order, asked for again in one press. The shelves are read afresh: what can be
+  // had in full goes to the cart and the cart opens; when something is short or gone, the
+  // customer is shown it first and chooses to go on without it or to leave it.
+  async function orderAgain(wanted: AgainLine[], branch?: string | null) {
+    if (checking) return
+    setChecking(true)
+    try {
+      const target =
+        branch && data?.branches.some((entry) => entry.id === branch) ? branch : branchId
+      const fresh = await load(target)
+      if (!fresh) return
+      const next: Record<string, number> = {}
+      const short: Array<{ name: string; wanted: number; can: number }> = []
+      for (const line of wanted) {
+        const product = line.productId
+          ? fresh.products.find((entry) => entry.id === line.productId)
+          : undefined
+        const step = product?.weighted ? 0.25 : 1
+        const left = !product ? 0 : product.available === null ? line.quantity : product.available
+        const can = Math.max(0, Math.floor(Math.min(line.quantity, left) / step + 1e-9) * step)
+        if (product && can > 0) next[product.id] = (next[product.id] ?? 0) + can
+        if (can < line.quantity) short.push({ name: line.name, wanted: line.quantity, can })
+      }
+      if (short.length === 0) {
+        setCart(next)
+        setError(null)
+        leaveOrder("cart")
+        return
+      }
+      setAgain({ cart: next, short })
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  const againDialog = again ? (
+    <div className="fixed inset-0 z-40 flex items-end justify-center bg-slate-900/50 p-4 sm:items-center">
+      <div
+        role="dialog"
+        aria-label="منتجات غير متوفرة"
+        className="w-full max-w-md rounded-3xl bg-white p-5 shadow-xl"
+      >
+        <h2 className="text-[17px] font-extrabold text-slate-900">بعض المنتجات غير متوفرة الآن</h2>
+        <ul className="mt-3 space-y-2">
+          {again.short.map((line) => (
+            <li
+              key={line.name}
+              className="flex items-baseline justify-between gap-3 rounded-2xl bg-rose-50 px-4 py-2.5 text-[14px]"
+            >
+              <span className="min-w-0 font-bold text-slate-900">{line.name}</span>
+              <span className="shrink-0 text-[12.5px] font-semibold text-rose-700">
+                {line.can > 0
+                  ? `المتوفر ${amount(line.can)} من ${amount(line.wanted)}`
+                  : "غير متوفر الآن"}
+              </span>
+            </li>
+          ))}
+        </ul>
+        <p className="mt-3 text-[13px] leading-6 text-slate-600">
+          {Object.keys(again.cart).length > 0
+            ? "يمكنكم إكمال الطلب بالمتوفر فقط، أو إلغاء إعادة الطلب."
+            : "لا يتوفر الآن أي منتج من هذا الطلب."}
+        </p>
+        <div className="mt-4 grid gap-2">
+          {Object.keys(again.cart).length > 0 ? (
+            <button
+              type="button"
+              onClick={() => {
+                setCart(again.cart)
+                setAgain(null)
+                setError(null)
+                leaveOrder("cart")
+              }}
+              className="h-12 rounded-2xl bg-[var(--accent)] text-[15px] font-bold text-white"
+            >
+              إكمال الطلب بدون غير المتوفر
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => setAgain(null)}
+            className="h-12 rounded-2xl text-[15px] font-bold text-slate-700 ring-1 ring-slate-200"
+          >
+            إلغاء إعادة الطلب
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null
+
   if (token) {
     return (
       <div dir="rtl" style={accent} className="min-h-dvh bg-slate-50">
         <OrderView
           token={token}
           onNew={() => {
-            setToken(null)
-            remember(orderKey(slug), null)
-            window.history.replaceState(null, "", window.location.pathname)
-            setScreen("shop")
+            leaveOrder("shop")
             void load(branchId)
           }}
+          onAgain={(wanted) => void orderAgain(wanted)}
+          onAccount={() => leaveOrder("account")}
         />
+        {againDialog}
+      </div>
+    )
+  }
+
+  if (screen === "account") {
+    return (
+      <div dir="rtl" style={accent}>
+        <AccountView
+          slug={slug}
+          accountToken={accountToken}
+          onToken={(next) => {
+            remember(accountKey(slug), next)
+            setAccountToken(next)
+          }}
+          onBack={() => setScreen("shop")}
+          onOpen={(orderToken) => {
+            window.history.replaceState(null, "", `${window.location.pathname}?o=${orderToken}`)
+            window.scrollTo({ top: 0 })
+            setToken(orderToken)
+          }}
+          onAgain={(order) => void orderAgain(order.items, order.branchId)}
+          onProfile={(profile) => {
+            setName(profile.name)
+            setPhone((now) => now || profile.phone)
+            setAddress(profile.address ?? "")
+            if (profile.latitude !== null && profile.longitude !== null) {
+              setPoint({ latitude: profile.latitude, longitude: profile.longitude })
+            }
+          }}
+        />
+        {againDialog}
       </div>
     )
   }
@@ -576,8 +1214,13 @@ export function PublicShopView({ slug }: { slug: string }) {
         address: type === "delivery" ? address.trim() || null : null,
         note: note.trim() || null,
         payWith,
+        accountToken,
         items: lines.map((line) => ({ productId: line.product.id, quantity: line.quantity })),
       })
+      if (made.accountToken) {
+        remember(accountKey(slug), made.accountToken)
+        setAccountToken(made.accountToken)
+      }
       remember(WHO_KEY, { name: name.trim(), phone: phone.trim(), address: address.trim() })
       remember(orderKey(slug), made.token)
       remember(cartKey(slug), {})
@@ -826,12 +1469,23 @@ export function PublicShopView({ slug }: { slug: string }) {
               <Store className="size-7" />
             </span>
           )}
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <h1 className="truncate text-[20px] font-extrabold text-slate-900">{shop.name}</h1>
             {shop.tagline ? (
               <p className="truncate text-[13px] text-slate-500">{shop.tagline}</p>
             ) : null}
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              setScreen("account")
+              window.scrollTo({ top: 0 })
+            }}
+            className="flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-slate-100 px-3.5 text-[13px] font-bold text-slate-800"
+          >
+            <UserRound className="size-4" />
+            حسابي
+          </button>
         </div>
         <div className="mx-auto mt-3 flex max-w-5xl flex-wrap gap-1.5 text-[12px] font-semibold">
           {shop.deliveryEnabled ? (

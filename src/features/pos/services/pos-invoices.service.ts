@@ -118,6 +118,8 @@ export interface Invoice {
   salesPersonName: string | null
   // Set when this invoice is the new side of a cashier exchange.
   exchangeId?: string | null
+  // Where it was sold: from the shop's online ordering page, or at the till.
+  channel?: "online" | "offline"
   // ZATCA Phase 2 (Integration Phase) -- set only once the organization has an onboarded
   // production device (Settings -> الفوترة الإلكترونية); every sale before that stays
   // zatcaSigned: false and shows only the Phase 1 QR above. A signed sale is reported to ZATCA
@@ -157,6 +159,8 @@ export interface InvoiceListFilter {
   from?: string
   to?: string
   search?: string
+  // online: sold from the shop's ordering page. offline: the till and everything else.
+  channel?: "online" | "offline"
 }
 
 // One line of a real return event -- always references the ORIGINAL invoice line it is
@@ -342,6 +346,7 @@ function buildQuery(filter: InvoiceListFilter): string {
   if (filter.from) params.set("from", filter.from)
   if (filter.to) params.set("to", filter.to)
   if (filter.search) params.set("search", filter.search)
+  if (filter.channel) params.set("channel", filter.channel)
   const query = params.toString()
   return query ? `?${query}` : ""
 }

@@ -251,6 +251,22 @@ const shown = (entry: ShopProductView & { hidden: boolean; taxRate: number; row:
   hidden: entry.hidden,
 })
 
+// What the orders need of the customers' accounts.
+export interface DeliveryAccountsPort {
+  // The account behind a browser's secret, or a new one; kept up to date with what was typed.
+  ensure(
+    organizationId: string,
+    token: string | null,
+    person: {
+      name: string
+      phone: string
+      address: string | null
+      latitude: number | null
+      longitude: number | null
+    }
+  ): Promise<{ id: string; token: string }>
+}
+
 export class DeliveryService {
   constructor(
     private readonly db: PostgresDatabase,
@@ -260,6 +276,30 @@ export class DeliveryService {
     private readonly isEnabled: (organizationId: string) => Promise<boolean> = async () => true,
     private readonly now: () => Date = () => new Date()
   ) {}
+
+  // The customers' own accounts on the shop's page (delivery/accounts.ts), set where the server
+  // is put together.
+  accounts: DeliveryAccountsPort | null = null
+
+  // The shop behind a published page's link.
+  async shopOf(slug: string): Promise<string> {
+    return (await this.bySlug(slug)).organizationId
+  }
+
+  // Orders as their customer reads them (the account's list).
+  async customerViews(organizationId: string, rows: Row[]) {
+    const orders = await this.ordersFrom(organizationId, rows)
+    return orders.map((order, index) => ({
+      token: String(rows[index].token),
+      number: order.number,
+      type: order.type,
+      status: order.status,
+      branchId: order.branchId,
+      total: order.total,
+      createdAt: order.createdAt,
+      items: order.items,
+    }))
+  }
 
   // ---------------------------------------------------------------- settings
 
@@ -772,6 +812,27 @@ export class DeliveryService {
         customerId,
       ])
     }
+    // The order goes under the customer's account on this page: the one this browser has, or a
+    // new one whose secret the browser is handed. Never worth losing an order for.
+    let accountToken: string | null = null
+    if (this.accounts) {
+      try {
+        const account = await this.accounts.ensure(organizationId, input.accountToken ?? null, {
+          name: input.customerName,
+          phone,
+          address: input.type === "delivery" ? input.address : null,
+          latitude: input.type === "delivery" ? (input.latitude ?? null) : null,
+          longitude: input.type === "delivery" ? (input.longitude ?? null) : null,
+        })
+        accountToken = account.token
+        await this.db.query(`UPDATE delivery_orders SET account_id = $2 WHERE id = $1`, [
+          id,
+          account.id,
+        ])
+      } catch (error) {
+        console.error("delivery.account_link_failed", { organizationId, error })
+      }
+    }
     await notify(this.db, {
       organizationId,
       workspaceId: branch.id,
@@ -781,7 +842,7 @@ export class DeliveryService {
       link: "/delivery",
       dedupeKey: `delivery_order_new:${id}`,
     })
-    return this.publicOrderView(token)
+    return { ...(await this.publicOrderView(token)), accountToken }
   }
 
   // The customer who ordered, in the shop's own customers: the one already there with this
@@ -1093,6 +1154,11 @@ export class DeliveryService {
       `UPDATE delivery_orders SET invoice_id = $2, invoice_number = $3, updated_at = now()
         WHERE id = $1`,
       [id, invoice.id, invoice.invoiceNumber]
+    )
+    // The invoices list tells an online sale from one at the till.
+    await this.db.query(
+      `UPDATE pos_invoices SET sales_channel = 'online' WHERE organization_id = $1 AND id = $2`,
+      [organizationId, invoice.id]
     )
   }
 

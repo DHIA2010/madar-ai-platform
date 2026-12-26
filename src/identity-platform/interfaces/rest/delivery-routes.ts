@@ -5,8 +5,12 @@ import {
   deliveryPaySchema,
   deliverySettingsSchema,
   deliveryStatusSchema,
+  publicAccountPatchSchema,
   publicDeliveryOrderSchema,
+  publicSignInFinishSchema,
+  publicSignInStartSchema,
 } from "../../delivery/schemas"
+import type { DeliveryAccounts } from "../../delivery/accounts"
 import type { DeliveryService } from "../../delivery/service"
 
 type Send = (status: number, body: unknown) => void
@@ -150,6 +154,7 @@ export async function handlePublicDeliveryRoute(input: {
   method: string
   url: URL
   service: DeliveryService | null
+  accounts: DeliveryAccounts | null
   send: Send
   readJsonBody: () => Promise<unknown>
   limit: (bucket: string, max: number, windowMs: number) => Promise<boolean>
@@ -183,6 +188,44 @@ export async function handlePublicDeliveryRoute(input: {
       return send(
         201,
         await service.publicOrder(slug, publicDeliveryOrderSchema.parse(await input.readJsonBody()))
+      )
+    }
+  }
+  // The customer's own account on the shop's page: who they are, where their orders go, their
+  // orders, and signing in on another device with a code sent to their mobile.
+  const account = path.match(/^\/pages\/([^/]+)\/(account|sign-in|sign-in\/start|sign-in\/finish)$/)
+  if (account) {
+    const accounts = input.accounts
+    if (!accounts) return send(503, unavailable)
+    const slug = decodeURIComponent(account[1])
+    if (account[2] === "account") {
+      if (method === "GET") {
+        return send(200, await accounts.account(slug, url.searchParams.get("a") ?? ""))
+      }
+      if (method === "PUT") {
+        const { accountToken, ...patch } = publicAccountPatchSchema.parse(
+          await input.readJsonBody()
+        )
+        return send(200, await accounts.update(slug, accountToken, patch))
+      }
+    }
+    if (account[2] === "sign-in" && method === "GET") {
+      return send(200, { offered: await accounts.offered(slug) })
+    }
+    if (account[2] === "sign-in/start" && method === "POST") {
+      // A code costs a message: one address asks for few.
+      if (!(await input.limit("shop_code", 8, 10 * 60_000))) return limited()
+      const { phone } = publicSignInStartSchema.parse(await input.readJsonBody())
+      return send(200, await accounts.startSignIn(slug, phone))
+    }
+    if (account[2] === "sign-in/finish" && method === "POST") {
+      if (!(await input.limit("shop_code_try", 30, 10 * 60_000))) return limited()
+      return send(
+        200,
+        await accounts.finishSignIn(
+          slug,
+          publicSignInFinishSchema.parse(await input.readJsonBody())
+        )
       )
     }
   }

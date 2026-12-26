@@ -422,6 +422,8 @@ export function CustomersOverview() {
   const [status, setStatus] = useState<CustomerStatus | "all">("all")
   const [segment, setSegment] = useState<CustomerSegment | "all">("all")
   const [platform, setPlatform] = useState<CustomerPlatform | "all">("all")
+  // online: came from the shop's ordering page. offline: everyone else.
+  const [channel, setChannel] = useState<"all" | "online" | "offline">("all")
   const [page, setPage] = useState(1)
   const [isAddOpen, setIsAddOpen] = useState(false)
   const [isImportOpen, setIsImportOpen] = useState(false)
@@ -517,8 +519,10 @@ export function CustomersOverview() {
       const matchesStatus = status === "all" || record.status === status
       const matchesSegment = segment === "all" || record.segment === segment
       const matchesPlatform = platform === "all" || record.platform === platform
+      const online = record.source === "delivery"
+      const matchesChannel = channel === "all" || (channel === "online" ? online : !online)
 
-      return matchesSearch && matchesStatus && matchesSegment && matchesPlatform
+      return matchesSearch && matchesStatus && matchesSegment && matchesPlatform && matchesChannel
     })
 
     // Fixed sort (newest last-purchase first) -- the mockup has no column-sort affordance, unlike
@@ -526,16 +530,21 @@ export function CustomersOverview() {
     return [...filtered].sort((a, b) =>
       (b.lastPurchaseAt ?? "").localeCompare(a.lastPurchaseAt ?? "")
     )
-  }, [platform, records, search, segment, status])
+  }, [channel, platform, records, search, segment, status])
 
   const hasActiveFilters =
-    search !== "" || status !== "all" || segment !== "all" || platform !== "all"
+    search !== "" ||
+    status !== "all" ||
+    segment !== "all" ||
+    platform !== "all" ||
+    channel !== "all"
 
   const resetFilters = () => {
     setSearch("")
     setStatus("all")
     setSegment("all")
     setPlatform("all")
+    setChannel("all")
     setPage(1)
   }
 
@@ -726,6 +735,22 @@ export function CustomersOverview() {
                   value: key,
                   label: platformLabel[key],
                 })),
+              ]}
+            />
+            <FilterSelect
+              label={locale === "ar" ? "قناة العميل" : "Channel"}
+              value={channel}
+              onChange={(value) => {
+                setChannel(value)
+                setPage(1)
+              }}
+              options={[
+                {
+                  value: "all",
+                  label: locale === "ar" ? "أونلاين وأوفلاين" : "Online and offline",
+                },
+                { value: "online", label: locale === "ar" ? "أونلاين" : "Online" },
+                { value: "offline", label: locale === "ar" ? "أوفلاين" : "Offline" },
               ]}
             />
           </div>
@@ -962,6 +987,11 @@ function CustomerRow({
       </td>
       <td className={cn("px-4 py-3 text-[12px]", MUTED)}>
         {getPlatformLabel(t)[record.platform]}
+        {record.source === "delivery" ? (
+          <span className="mt-1 block w-fit rounded-full bg-[#ecfdf3] px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-[#067647]">
+            {locale === "ar" ? "أونلاين" : "Online"}
+          </span>
+        ) : null}
         {record.source === "menu" ? (
           <span className="mt-1 block w-fit rounded-full bg-[#fff7ed] px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-[#c2410c]">
             {t("platform.fromMenu")}

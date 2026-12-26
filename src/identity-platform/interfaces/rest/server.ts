@@ -59,6 +59,7 @@ import { handleLaundryRoute } from "./laundry-routes"
 import { handleRepairRoute } from "./repair-routes"
 import { handleDeliveryRoute, handlePublicDeliveryRoute } from "./delivery-routes"
 import { DeliveryService } from "../../delivery/service"
+import { DeliveryAccounts } from "../../delivery/accounts"
 import { handleWhatsAppCampaignRoute } from "./whatsapp-campaign-routes"
 import { handlePluginRoute } from "./plugin-routes"
 import { PluginsService } from "../../plugins/service"
@@ -2681,6 +2682,27 @@ export function createIdentityApiServer(
       )
     : null
 
+  // The customer's own account on a shop's page: their details, their orders, and signing in
+  // on another device with a WhatsApp code (the booking page's own code sender).
+  const deliveryAccounts =
+    deliveryService && container.infrastructure.database
+      ? new DeliveryAccounts(container.infrastructure.database, deliveryService)
+      : null
+  if (deliveryService && deliveryAccounts) deliveryService.accounts = deliveryAccounts
+  if (
+    deliveryAccounts &&
+    container.infrastructure.database &&
+    whatsAppPlatformService &&
+    whatsAppTemplatesService
+  ) {
+    deliveryAccounts.codeSender = new BookingCodeSender(
+      container.infrastructure.database,
+      whatsAppPlatformService,
+      whatsAppTemplatesService,
+      whatsAppMerchantConnections
+    )
+  }
+
   // The Device repair plugin (repair/): tickets through their stages, the price the customer
   // approves, spare parts from stock, the invoice at pickup, and the customer messages.
   const repairService =
@@ -3699,6 +3721,7 @@ export function createIdentityApiServer(
           method,
           url,
           service: deliveryService,
+          accounts: deliveryAccounts,
           send,
           readJsonBody: () => readJsonBody(request),
           limit: async (bucket, max, windowMs) => {
@@ -7518,6 +7541,7 @@ export function createIdentityApiServer(
             paymentMethodCode: url.searchParams.get("paymentMethodCode"),
             from: url.searchParams.get("from"),
             to: url.searchParams.get("to"),
+            channel: url.searchParams.get("channel") as "online" | "offline" | null,
           })
         )
       }
@@ -7540,6 +7564,7 @@ export function createIdentityApiServer(
               from: url.searchParams.get("from"),
               to: url.searchParams.get("to"),
               search: url.searchParams.get("search"),
+              channel: url.searchParams.get("channel") as "online" | "offline" | null,
             }),
           })
         }
