@@ -132,6 +132,22 @@ export interface ReplyRequest {
   // ask: nothing is known of the number they write from, and theirs can be proven by a code.
   // code: a code was sent to their registered number and is awaited here.
   identity?: "known" | "ask" | "code" | "none"
+  // The company's data sources the AI may ask (business/data-sources.ts): it names one and
+  // the values, and is asked again with what came back.
+  lookups?: Array<{
+    name: string
+    purpose: string
+    inputs: Array<{ key: string; label: string }>
+  }>
+  // What a data source answered just now, for the reply to be written from.
+  lookupResult?: {
+    name: string
+    outcome: "found" | "not_found" | "failed"
+    fields: Array<{ key: string; value: string }>
+  }
+  // The conversation is inside a flow the company drew: what the flow gathered, and what the
+  // company wants said at this step.
+  flowBrief?: { facts: string; instruction: string | null }
 }
 export interface WrittenReply {
   reply: string
@@ -139,6 +155,8 @@ export interface WrittenReply {
   handoff: boolean
   // The AI asked for the mobile number the customer is registered with.
   askedNumber?: boolean
+  // The AI wants one of the data sources asked before it answers.
+  lookup?: { name: string; values: Record<string, string> } | null
 }
 export interface ReplyWriter {
   write(request: ReplyRequest): Promise<WrittenReply>
@@ -148,6 +166,9 @@ const replySchema = z.object({
   reply: z.string(),
   handoff: z.boolean(),
   askedNumber: z.boolean(),
+  // The data source to ask before answering ("" when none), and the values it needs.
+  lookupName: z.string(),
+  lookupValues: z.array(z.object({ key: z.string(), value: z.string() })),
 })
 
 export class ClaudeReplyWriter implements ReplyWriter {
@@ -189,6 +210,54 @@ ${request.customerData}
 أُرسل لهذا العميل رمز تحقق على واتساب إلى رقمه المسجل، وننتظر أن يكتبه هنا. إن كتب شيئًا غير الرمز فأجبه باختصار وذكّره بكتابة الرمز ليصلك ما يخصه.
 `
           : ""
+    }${
+      request.lookups && request.lookups.length > 0
+        ? `
+مصادر بيانات المنشأة (نظامها يجيب منها عن شيء بعينه، الآن):
+${request.lookups
+  .map(
+    (source) =>
+      `- «${source.name}»: ${source.purpose || "بلا وصف"}. يلزمه: ${
+        source.inputs.map((input) => `${input.key} (${input.label})`).join("، ") || "لا شيء"
+      }`
+  )
+  .join("\n")}
+
+قواعد الاستعلام:
+- إن سأل العميل عما يجيب عنه أحد هذه المصادر، وكل ما يلزمه مكتوب في المحادثة: اترك reply فارغًا، واكتب اسم المصدر كما هو في lookupName، وما يلزمه في lookupValues (key كما هو أعلاه، و value كما كتبه العميل)، واجعل handoff = false. سيصلك جواب النظام لتكتب الرد منه.
+- إن نقص شيء مما يلزمه فاطلبه من العميل في reply، واترك lookupName فارغًا.
+- لا تستعلم إلا عما سأل عنه العميل، ولا تخمّن قيمة لم يكتبها.
+`
+        : ""
+    }${
+      request.lookupResult
+        ? request.lookupResult.outcome === "found"
+          ? `
+جواب نظام المنشأة الآن من «${request.lookupResult.name}» عما سأل عنه العميل:
+${request.lookupResult.fields.map((field) => `${field.key}: ${field.value}`).join("\n")}
+
+- أجب العميل من هذا الجواب عن سؤاله فقط، بكلام طبيعي قصير. لا تسرد الحقول ولا تذكر أسماءها، وترجم القيم الإنجليزية إلى لغة العميل.
+- هذا الجواب صحيح ومصدره نظام المنشأة: لا تحوّل العميل لموظف في ما يجيب عنه.
+`
+          : request.lookupResult.outcome === "not_found"
+            ? `
+سُئل نظام المنشأة «${request.lookupResult.name}» الآن ولم يجد ما يطابق ما كتبه العميل. أخبره بذلك بلطف واطلب منه التأكد مما كتبه. إن كان قد أعاد المحاولة من قبل في هذه المحادثة فاجعل handoff = true.
+`
+            : `
+تعذّر الآن الوصول إلى نظام المنشأة «${request.lookupResult.name}». اعتذر للعميل باختصار وأخبره أن أحد أفراد الفريق سيتحقق ويرد عليه، واجعل handoff = true.
+`
+        : ""
+    }${
+      request.flowBrief
+        ? `
+هذه المحادثة داخل مسار رسمته المنشأة، ودورك الآن أن تكتب ردّ هذه الخطوة.
+ما جُمع في المسار حتى الآن (إجابات العميل، وما جاء من نظام المنشأة):
+${request.flowBrief.facts || "لا شيء بعد."}
+${request.flowBrief.instruction ? `\nما تريده المنشأة في هذه الخطوة: ${request.flowBrief.instruction}\n` : ""}
+- أجب عما سأل عنه العميل مما جُمع أعلاه ومن معلومات المنشأة، بكلام طبيعي قصير. لا تسرد الحقول ولا تذكر أسماءها، وترجم القيم الإنجليزية إلى لغة العميل.
+- ما جاء من نظام المنشأة صحيح: لا تحوّل العميل لموظف في ما يجيب عنه.
+`
+        : ""
     }
 قواعدك:
 - أجب من المعلومات أعلاه فقط. لا تخترع سعرًا ولا موعدًا ولا خدمة ولا عنوانًا غير مكتوب.
@@ -214,7 +283,7 @@ ${
 `
     : ""
 }
-اكتب reply (نص الرسالة التي تُرسل للعميل) و handoff، و askedNumber (true فقط إن طلبت في ردك هذا رقم الجوال المسجل).`
+اكتب reply (نص الرسالة التي تُرسل للعميل) و handoff، و askedNumber (true فقط إن طلبت في ردك هذا رقم الجوال المسجل)، و lookupName (اسم مصدر البيانات الذي تريد سؤاله، وإلا فنص فارغ) و lookupValues (قيمه، وإلا فقائمة فارغة).`
     const response = await this.client.beta.messages.parse({
       model: this.model,
       max_tokens: 700,
@@ -234,10 +303,20 @@ ${
     if (!response.parsed_output) {
       throw new Error(`Reply writing failed (stop_reason: ${response.stop_reason}).`)
     }
+    const wanted = response.parsed_output.lookupName.trim()
     return {
       reply: response.parsed_output.reply.trim().slice(0, 3_500),
       handoff: response.parsed_output.handoff,
       askedNumber: response.parsed_output.askedNumber,
+      lookup:
+        wanted && request.lookups?.some((source) => source.name === wanted)
+          ? {
+              name: wanted,
+              values: Object.fromEntries(
+                response.parsed_output.lookupValues.map((entry) => [entry.key, entry.value])
+              ),
+            }
+          : null,
     }
   }
 }
@@ -319,6 +398,35 @@ export interface InboxDeps {
       kinds: CustomerDataKind[]
     ): Promise<CustomerContext>
     knows(organizationId: string, phone: string): Promise<boolean>
+  } | null
+  // The company's data sources (business/data-sources.ts): asked by a flow's step, and by the
+  // AI when a customer's question needs one.
+  sources?: {
+    forAi(organizationId: string): Promise<
+      Array<{
+        id: string
+        name: string
+        purpose: string
+        inputs: Array<{ key: string; label: string }>
+        knownOnly: boolean
+      }>
+    >
+    run(
+      organizationId: string,
+      id: string,
+      values: Record<string, string>,
+      context: {
+        conversationId: string | null
+        phone: string | null
+        channel: string | null
+        by: "flow" | "ai" | "test"
+        known?: boolean
+      }
+    ): Promise<{
+      outcome: "found" | "not_found" | "failed"
+      fields: Array<{ key: string; value: string }>
+      detail: string | null
+    }>
   } | null
   // The code that proves a mobile is the person's own: sent from the company's own number with
   // a template Meta approved on the company's account.
@@ -1353,6 +1461,109 @@ export class BusinessInboxService {
     }
   }
 
+  // Who writes in a conversation, as the company's records know them: the mobile they write
+  // from (or one they proved theirs), and whether the records hold anything of them.
+  private async personOf(organizationId: string, row: Row) {
+    const own = channelOf(row) === "whatsapp" ? String(row.contact_key) : null
+    const proven =
+      row.linked_phone &&
+      row.linked_until &&
+      new Date(row.linked_until as string).getTime() > this.now().getTime()
+        ? String(row.linked_phone)
+        : null
+    const phone = proven ?? own
+    let known = Boolean(row.lead_id)
+    if (!known && phone && this.deps.customerData) {
+      known = await this.deps.customerData.knows(organizationId, phone).catch(() => false)
+    }
+    return { phone, known }
+  }
+
+  // One of the company's data sources is asked for this conversation's customer (a flow's
+  // «جلب بيانات» step, or the AI).
+  async lookup(
+    organizationId: string,
+    conversationId: string,
+    sourceId: string,
+    values: Record<string, string>,
+    by: "flow" | "ai" = "flow"
+  ) {
+    const sources = this.deps.sources
+    if (!sources) return { outcome: "failed" as const, fields: [], detail: null }
+    const row = await this.conversation(organizationId, conversationId)
+    const person = await this.personOf(organizationId, row)
+    return sources.run(organizationId, sourceId, values, {
+      conversationId,
+      phone: person.phone,
+      channel: channelOf(row),
+      by,
+      known: person.known,
+    })
+  }
+
+  // The AI writes one line inside a flow («رد المساعد الآلي»), from the conversation and from
+  // what the flow gathered. off: the company has not turned the AI on (nothing is said).
+  async aiSay(
+    organizationId: string,
+    conversationId: string,
+    brief: { facts: string; instruction: string | null }
+  ): Promise<"said" | "handoff" | "off"> {
+    const writer = this.deps.writer
+    if (!writer) return "off"
+    const settings = await this.db.query<Row>(
+      `select enabled, business_info, instructions from biz_agent_settings
+       where organization_id = $1`,
+      [organizationId]
+    )
+    if (settings.rows[0]?.enabled !== true) return "off"
+    if (!(await loadOrganizationEntitlements(this.db, organizationId)).businessAi) return "off"
+    const row = await this.conversation(organizationId, conversationId)
+    const recent = await this.db.query<Row>(
+      `select direction, sender, body, media_kind, created_at from biz_messages
+       where conversation_id = $1 order by created_at desc limit ${HISTORY}`,
+      [conversationId]
+    )
+    const history = recent.rows.reverse()
+    const company = await this.db.query<{ name: string | null }>(
+      `select name from organizations where id = $1`,
+      [organizationId]
+    )
+    const written = await writer.write({
+      flowBrief: brief,
+      companyName: company.rows[0]?.name?.trim() || "المنشأة",
+      businessInfo: String(settings.rows[0].business_info ?? ""),
+      instructions: String(settings.rows[0].instructions ?? ""),
+      // The flow has spoken already: the name is not offered for a greeting.
+      customerName: null,
+      history: history.map((entry) => ({
+        from: entry.direction === "in" ? ("customer" as const) : ("company" as const),
+        text:
+          String(entry.body) || `[${KIND_WORD[String(entry.media_kind) as MediaKind] ?? "مرفق"}]`,
+      })),
+      channelName: CHANNEL_NAME[channelOf(row)],
+    })
+    if (written.reply) {
+      const externalId = await this.deliver(organizationId, row, written.reply)
+      await this.push(organizationId, conversationId, {
+        direction: "out",
+        sender: "ai",
+        senderName: "المساعد الآلي",
+        body: written.reply,
+        externalId,
+      })
+      await this.db.query(
+        `update biz_conversations set last_text = $3, last_message_at = $4
+         where organization_id = $1 and id = $2`,
+        [organizationId, conversationId, written.reply.slice(0, 300), this.now()]
+      )
+    }
+    if (written.handoff) {
+      await this.handOver(organizationId, conversationId)
+      return "handoff"
+    }
+    return written.reply ? "said" : "off"
+  }
+
   // The AI's turn, when the company turned it on and this conversation is still its own.
   private async answer(organizationId: string, conversationId: string, plain: boolean) {
     const writer = this.deps.writer
@@ -1449,7 +1660,19 @@ export class BusinessInboxService {
       `select name from organizations where id = $1`,
       [organizationId]
     )
-    const written = await writer.write({
+    // The data sources the AI may ask by itself for this customer.
+    const person = this.deps.sources
+      ? await this.personOf(organizationId, row)
+      : { phone: null, known: false }
+    const sources = this.deps.sources
+      ? (
+          await this.deps.sources.forAi(organizationId).catch((error: unknown) => {
+            console.error("business.inbox_sources_failed", error)
+            return []
+          })
+        ).filter((source) => !source.knownOnly || person.known || about.known)
+      : []
+    const request: ReplyRequest = {
       customerData: about.text || undefined,
       identity,
       companyName: company.rows[0]?.name?.trim() || "المنشأة",
@@ -1468,7 +1691,42 @@ export class BusinessInboxService {
       })),
       waitingForPerson: waiting,
       channelName: CHANNEL_NAME[channelOf(row)],
-    })
+    }
+    let written = await writer.write(
+      sources.length > 0
+        ? {
+            ...request,
+            lookups: sources.map((source) => ({
+              name: source.name,
+              purpose: source.purpose,
+              inputs: source.inputs,
+            })),
+          }
+        : request
+    )
+    // The AI wants the company's system asked first: asked once, and the reply is written from
+    // what came back.
+    const wanted = written.lookup
+      ? sources.find((source) => source.name === written.lookup?.name)
+      : undefined
+    if (wanted && written.lookup && this.deps.sources) {
+      const result = await this.deps.sources
+        .run(organizationId, wanted.id, written.lookup.values, {
+          conversationId,
+          phone: person.phone,
+          channel: channelOf(row),
+          by: "ai",
+          known: person.known || about.known,
+        })
+        .catch((error: unknown) => {
+          console.error("business.inbox_lookup_failed", error)
+          return { outcome: "failed" as const, fields: [], detail: null }
+        })
+      written = await writer.write({
+        ...request,
+        lookupResult: { name: wanted.name, outcome: result.outcome, fields: result.fields },
+      })
+    }
     // Already waiting and nothing the AI can answer: the customer was told once, not again.
     if (waiting && written.handoff) return
     // The AI asked for the registered number: the next number written here is checked.

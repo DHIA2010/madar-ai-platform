@@ -21,6 +21,7 @@ import type { PostgresDatabase } from "../infrastructure/postgres/database"
 import type { BusinessLeadInsightsService } from "./lead-insights"
 import type { BusinessBillingService } from "./billing"
 import type { BusinessChatFlowsService } from "./chat-flows"
+import type { BusinessDataSourcesService } from "./data-sources"
 import type { BusinessCustomerDataService } from "./customer-data"
 import type { BusinessTicketsService } from "./tickets"
 import { loadOrganizationEntitlements, planFeatureNotIncluded } from "../subscriptions/entitlements"
@@ -525,6 +526,7 @@ export class BusinessService {
   billing: BusinessBillingService | null = null
   // The conversation flows (business/chat-flows.ts); set by the server before the inbox.
   chatFlows: BusinessChatFlowsService | null = null
+  dataSources: BusinessDataSourcesService | null = null
   // The company's Facebook Page and Instagram account, for the inbox (business/social.ts).
   social: BusinessSocialService | null = null
   // The company's automations (business/automation.ts); set by the server with what they send

@@ -90,6 +90,7 @@ import { BusinessInboxService, ClaudeReplyWriter } from "../../business/inbox"
 import { BusinessCustomerDataService } from "../../business/customer-data"
 import { BusinessBillingService } from "../../business/billing"
 import { BusinessChatFlowsService } from "../../business/chat-flows"
+import { BusinessDataSourcesService } from "../../business/data-sources"
 import { invoiceInputSchema, noteInputSchema } from "../../invoicing/schemas"
 import { BusinessTicketsService, ClaudeTicketReader } from "../../business/tickets"
 import { BusinessSocialService, SOCIAL_STATE_PREFIX } from "../../business/social"
@@ -2078,9 +2079,14 @@ export function createIdentityApiServer(
         : undefined,
     })
     business.chatFlows = flows
+    // The company's own system, asked about one thing (an order, a booking...) by a flow's
+    // step or by the AI.
+    const sources = new BusinessDataSourcesService(container.infrastructure.database)
+    business.dataSources = sources
     business.inbox = new BusinessInboxService(container.infrastructure.database, {
       tickets,
       flows,
+      sources,
       social: business.social,
       sendingContext: (organizationId) =>
         whatsAppMerchantConnections.sendingContext(organizationId),
@@ -2129,6 +2135,10 @@ export function createIdentityApiServer(
         inbox.choices(organizationId, conversationId, text, options),
       handOver: (organizationId, conversationId) => inbox.handOver(organizationId, conversationId),
       addLead: (organizationId, conversationId) => inbox.addLead(organizationId, conversationId),
+      aiSay: (organizationId, conversationId, brief) =>
+        inbox.aiSay(organizationId, conversationId, brief),
+      lookup: (organizationId, conversationId, sourceId, values) =>
+        inbox.lookup(organizationId, conversationId, sourceId, values, "flow"),
     })
     tickets?.setChat({
       reply: (organizationId, conversationId, text, userId) =>

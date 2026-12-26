@@ -872,6 +872,17 @@ export type ChatFlowStep =
   | { id: string; type: "ask"; text: string; saveAs: string }
   | { id: string; type: "ticket"; subject?: string | null; owner?: string | null }
   | { id: string; type: "lead" }
+  // Asks one of the company's data sources; what it answers is kept under each value's name.
+  | {
+      id: string
+      type: "lookup"
+      sourceId: string
+      // What each value the source needs is filled from ("{رقم الطلب}").
+      inputs: Record<string, string>
+      notFound?: string | null
+    }
+  // The AI writes the reply here, from the conversation and what the flow gathered.
+  | { id: string; type: "ai"; instruction?: string | null }
   | { id: string; type: "jump"; goto: string }
   | { id: string; type: "handoff"; text?: string | null }
 export type ChatFlowStepType = ChatFlowStep["type"]
@@ -895,6 +906,38 @@ export interface ChatFlow extends ChatFlowInput {
     // How often each answer was chosen, by what the question is kept as.
     answers: Record<string, Record<string, number>>
   }
+}
+
+// ---- مصادر البيانات: the company's own system, asked by flows and the AI (the backend's
+// business/data-sources.ts) ----
+
+export interface DataSourceInput {
+  name: string
+  purpose: string
+  method: "GET" | "POST"
+  url: string
+  // Left out: the saved secret stays.
+  secret?: string
+  inputs: Array<{ key: string; label: string }>
+  aiEnabled: boolean
+  knownOnly: boolean
+  enabled: boolean
+}
+
+export interface DataSource extends Omit<DataSourceInput, "secret"> {
+  id: string
+  hasSecret: boolean
+  // The names of what it answered the last time it found something.
+  fields: string[]
+  lastOutcome: "found" | "not_found" | "failed" | null
+  lastDetail: string | null
+  lastAt: string | null
+}
+
+export interface DataSourceResult {
+  outcome: "found" | "not_found" | "failed"
+  fields: Array<{ key: string; value: string }>
+  detail: string | null
 }
 
 // ---- المدفوعات: the payments of subscriptions (the backend's business/billing.ts) ----

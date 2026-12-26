@@ -145,7 +145,7 @@ const problem = flowInputSchema.parse({
       options: [{ label: "تأخّر" }, { label: "ناقص" }, { label: "أريد موظفًا", goto: "person" }],
     },
     { id: "ticket", type: "ticket", owner: "نورة" },
-    { id: "thanks", type: "message", text: "سجّلنا طلبكم وسيتابعه الفريق." },
+    { id: "thanks", type: "message", text: "سجّلنا طلبكم برقم {رقم_التذكرة} وسيتابعه الفريق." },
     { id: "stop", type: "jump", goto: "end" },
     { id: "person", type: "handoff", text: "سيتواصل معكم أحد أفراد الفريق." },
   ],
@@ -205,7 +205,8 @@ describe("conversation flows", () => {
 
     // The button's words come back as the customer's message.
     await receive("تأخّر")
-    expect(sent[3].body).toBe("سجّلنا طلبكم وسيتابعه الفريق.")
+    // The message after the ticket step carries the ticket's number.
+    expect(sent[3].body).toBe("سجّلنا طلبكم برقم #1001 وسيتابعه الفريق.")
     expect(asked).toHaveLength(0)
     const after = await chat()
     expect(after.flow).toMatchObject({

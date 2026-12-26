@@ -31,6 +31,9 @@ import type {
   CrmStageChoices,
   CrmStatus,
   CustomerInput,
+  DataSource,
+  DataSourceInput,
+  DataSourceResult,
   DealsSummary,
   DealStage,
   DealStep,
@@ -258,6 +261,18 @@ export const businessService = {
   setChatFlowEnabled: (id: string, enabled: boolean) =>
     client.put<{ enabled: boolean }, ChatFlow>(path("chat-flows", id, "enabled"), { enabled }),
   deleteChatFlow: (id: string) => client.delete<{ deleted: boolean }>(path("chat-flows", id)),
+  // مصادر البيانات: the company's own system, asked by flows and by the AI.
+  dataSources: () => client.get<{ items: DataSource[] }>(path("data-sources")),
+  createDataSource: (input: DataSourceInput) =>
+    client.post<DataSourceInput, DataSource>(path("data-sources"), input),
+  updateDataSource: (id: string, input: DataSourceInput) =>
+    client.put<DataSourceInput, DataSource>(path("data-sources", id), input),
+  deleteDataSource: (id: string) => client.delete<{ deleted: boolean }>(path("data-sources", id)),
+  testDataSource: (id: string, values: Record<string, string>) =>
+    client.post<{ values: Record<string, string> }, DataSourceResult>(
+      path("data-sources", id, "test"),
+      { values }
+    ),
   startInboxFlow: (id: string, flowId: string) =>
     client.post<{ flowId: string }, InboxThread>(path("inbox", id, "flow"), { flowId }),
   stopInboxFlow: (id: string) => client.delete<InboxThread>(path("inbox", id, "flow")),

@@ -11,7 +11,9 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
+  Bot,
   CornerDownLeft,
+  DatabaseZap,
   HandHelping,
   LifeBuoy,
   ListChecks,
@@ -40,10 +42,12 @@ import type {
   ChatFlowInput,
   ChatFlowStep,
   ChatFlowStepType,
+  DataSource,
 } from "../types/business.types"
 import { BizSelect, Field } from "./biz-dialog"
 import { formatNumber, PageHeader, Panel, Pill, SkeletonBlock } from "./business-ui"
 import { confirmAction } from "./confirm"
+import { DataSourcesPanel } from "./data-sources-panel"
 import { OwnerPicker } from "./owner-picker"
 
 const STEP: Record<ChatFlowStepType, { label: string; hint: string; icon: ReactNode }> = {
@@ -68,6 +72,16 @@ const STEP: Record<ChatFlowStepType, { label: string; hint: string; icon: ReactN
     hint: "يُضاف صاحب المحادثة إلى العملاء المحتملين.",
     icon: <UserPlus />,
   },
+  lookup: {
+    label: "جلب بيانات",
+    hint: "من نظامكم: حالة طلب، حجز، رصيد... ثم تُستعمل في الرد.",
+    icon: <DatabaseZap />,
+  },
+  ai: {
+    label: "رد المساعد الآلي",
+    hint: "يكتب الرد بنفسه من المحادثة ومما جمعه المسار.",
+    icon: <Bot />,
+  },
   jump: {
     label: "انتقال",
     hint: "إلى خطوة أخرى، أو إنهاء المسار.",
@@ -85,6 +99,8 @@ const START: Record<ChatFlowInput["trigger"]["type"], string> = {
   keyword: "رسالة فيها كلمة محددة",
   manual: "يدويًا فقط، من داخل المحادثة",
 }
+// Written in a message, it becomes the number of the ticket the flow opened.
+const TICKET_NUMBER = "{رقم_التذكرة}"
 // A dropdown cannot hold an empty choice: this stands for "go on to the next step".
 const NEXT = "__next__"
 const newId = () => Math.random().toString(36).slice(2, 10)
@@ -99,6 +115,10 @@ const newStep = (type: ChatFlowStepType): ChatFlowStep => {
       return { id, type, text: "", saveAs: "" }
     case "ticket":
       return { id, type, subject: null, owner: null }
+    case "lookup":
+      return { id, type, sourceId: "", inputs: {}, notFound: null }
+    case "ai":
+      return { id, type, instruction: null }
     case "jump":
       return { id, type, goto: "end" }
     case "handoff":
@@ -116,7 +136,9 @@ const lineOf = (step: ChatFlowStep) =>
         ? (step.text ?? "")
         : step.type === "ticket"
           ? (step.subject ?? "بما جمعه المسار")
-          : ""
+          : step.type === "ai"
+            ? (step.instruction ?? "")
+            : ""
 
 // What a flow still lacks before it can be switched on, in the person's words (the server
 // checks the same).
@@ -135,6 +157,7 @@ function gapsOf(input: ChatFlowInput) {
       gaps.push(`${at}: اكتب النص.`)
     }
     if (step.type === "ask" && !step.saveAs.trim()) gaps.push(`${at}: اكتب اسم المعلومة.`)
+    if (step.type === "lookup" && !step.sourceId) gaps.push(`${at}: اختر مصدر البيانات.`)
     if (step.type === "choice") {
       if (step.options.some((option) => !option.label.trim())) gaps.push(`${at}: اكتب كل خيار.`)
       const labels = step.options.map((option) => option.label.trim())
@@ -196,10 +219,33 @@ const TEMPLATES: Array<{ key: string; title: string; text: string; build: () => 
         {
           id: newId(),
           type: "message",
-          text: "سجّلنا طلبكم وسيتابعه فريق الدعم معكم هنا.",
+          text: `تم تسجيل طلبكم برقم ${TICKET_NUMBER}، وسيتابعه فريق الدعم معكم هنا.`,
         },
       ],
     }),
+  },
+  {
+    key: "order",
+    title: "أين طلبي؟",
+    text: "يسأل عن رقم الطلب، يجلب حالته من نظامكم، ويجيب المساعد الآلي منها. يحتاج مصدر بيانات.",
+    build: () => {
+      const none = newId()
+      return {
+        name: "أين طلبي؟",
+        trigger: { type: "keyword", words: ["طلبي", "وين الطلب", "حالة الطلب"] },
+        steps: [
+          { id: newId(), type: "ask", text: "ما رقم الطلب؟", saveAs: "رقم الطلب" },
+          { id: newId(), type: "lookup", sourceId: "", inputs: {}, notFound: none },
+          { id: newId(), type: "ai", instruction: "أخبره بحالة طلبه وموعد التسليم فقط." },
+          { id: newId(), type: "jump", goto: "end" },
+          {
+            id: none,
+            type: "message",
+            text: "لم نجد طلبًا بالرقم {رقم الطلب}. تأكدوا من الرقم واكتبوه مرة أخرى.",
+          },
+        ],
+      }
+    },
   },
   {
     key: "quote",
@@ -224,13 +270,37 @@ function StepFields({
   step,
   steps,
   owners,
+  sources,
   onChange,
 }: {
   step: ChatFlowStep
   steps: ChatFlowStep[]
   owners: string[]
+  sources: DataSource[]
   onChange: (next: ChatFlowStep) => void
 }) {
+  // What the steps before this one kept, each written {between braces} in a text: what the
+  // customer answered, and what a data source gave.
+  const before = steps.slice(
+    0,
+    Math.max(
+      0,
+      steps.findIndex((entry) => entry.id === step.id)
+    )
+  )
+  const answered = before.flatMap((entry) =>
+    (entry.type === "ask" || entry.type === "choice") && entry.saveAs?.trim()
+      ? [entry.saveAs.trim()]
+      : []
+  )
+  const fetched = before.flatMap((entry) =>
+    entry.type === "lookup"
+      ? (sources.find((source) => source.id === entry.sourceId)?.fields ?? [])
+      : []
+  )
+  const places = [
+    ...new Set([TICKET_NUMBER, ...[...answered, ...fetched].map((name) => `{${name}}`)]),
+  ]
   // Where a choice or a jump may lead: any other step, by its place in the flow.
   const targets = [
     { value: NEXT, label: "الخطوة التالية" },
@@ -246,13 +316,31 @@ function StepFields({
   switch (step.type) {
     case "message":
       return (
-        <Field label="نص الرسالة">
+        <Field
+          label="نص الرسالة"
+          hint="اضغطوا ما تريدون إدراجه: يظهر للعميل مكانه رقم تذكرته، أو ما أجاب به، أو ما جاء من نظامكم."
+        >
           <AppTextarea
             rows={3}
             value={step.text}
             maxLength={1000}
             onChange={(event) => onChange({ ...step, text: event.target.value })}
           />
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {places.map((place) => (
+              <button
+                key={place}
+                type="button"
+                dir="auto"
+                className="rounded-full border border-border bg-background px-2.5 py-1 text-[11px] font-bold text-muted-foreground hover:text-foreground"
+                onClick={() =>
+                  onChange({ ...step, text: `${step.text}${step.text ? " " : ""}${place}` })
+                }
+              >
+                + {place === TICKET_NUMBER ? "رقم التذكرة" : place.slice(1, -1)}
+              </button>
+            ))}
+          </div>
         </Field>
       )
     case "ask":
@@ -375,6 +463,105 @@ function StepFields({
           </Field>
         </div>
       )
+    case "lookup": {
+      const source = sources.find((entry) => entry.id === step.sourceId)
+      if (sources.length === 0) {
+        return (
+          <p className="text-xs leading-6 text-muted-foreground">
+            لا توجد مصادر بيانات بعد. أضيفوا مصدرًا من صفحة «مسارات المحادثة» (قسم «مصادر
+            البيانات»)، ثم عودوا إلى هذه الخطوة.
+          </p>
+        )
+      }
+      return (
+        <div className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="مصدر البيانات">
+              <BizSelect
+                value={step.sourceId}
+                ariaLabel="مصدر البيانات"
+                placeholder="اختر المصدر"
+                onChange={(sourceId) => {
+                  const next = sources.find((entry) => entry.id === sourceId)
+                  // Each value it needs is filled from the answer kept under the same name,
+                  // when there is one.
+                  const inputs: Record<string, string> = {}
+                  for (const input of next?.inputs ?? []) {
+                    const same = answered.find((name) => name === input.label)
+                    inputs[input.key] = same ? `{${same}}` : answered[0] ? `{${answered[0]}}` : ""
+                  }
+                  onChange({ ...step, sourceId, inputs })
+                }}
+                options={sources.map((entry) => ({ value: entry.id, label: entry.name }))}
+              />
+            </Field>
+            <Field label="إن لم يُوجد شيء">
+              <BizSelect
+                value={step.notFound || NEXT}
+                ariaLabel="إن لم يُوجد شيء"
+                onChange={(next) => onChange({ ...step, notFound: next === NEXT ? null : next })}
+                options={targets}
+              />
+            </Field>
+          </div>
+          {(source?.inputs ?? []).map((input) => (
+            <Field
+              key={input.key}
+              label={`${input.label}: من أين؟`}
+              hint={
+                answered.length === 0
+                  ? "أضيفوا قبل هذه الخطوة «طلب معلومة» يسأل العميل عنها."
+                  : undefined
+              }
+            >
+              {answered.length > 0 ? (
+                <BizSelect
+                  value={step.inputs[input.key] ?? ""}
+                  ariaLabel={`${input.label}: من أين؟`}
+                  placeholder="اختر جوابًا سابقًا"
+                  onChange={(from) =>
+                    onChange({ ...step, inputs: { ...step.inputs, [input.key]: from } })
+                  }
+                  options={answered.map((name) => ({
+                    value: `{${name}}`,
+                    label: `جواب العميل: ${name}`,
+                  }))}
+                />
+              ) : null}
+            </Field>
+          ))}
+          {source ? (
+            <p className="text-[11px] leading-5 text-muted-foreground">
+              {source.fields.length > 0 ? (
+                <>
+                  ما يعيده هذا المصدر، يُدرج في الرسائل التالية بضغطة:{" "}
+                  <span dir="ltr" className="font-mono">
+                    {source.fields.map((field) => `{${field}}`).join("  ")}
+                  </span>
+                </>
+              ) : (
+                "جرّبوا هذا المصدر مرة من «مصادر البيانات» لتظهر هنا أسماء ما يعيده."
+              )}
+            </p>
+          ) : null}
+        </div>
+      )
+    }
+    case "ai":
+      return (
+        <Field
+          label="ماذا تريدون منه في هذه الخطوة؟"
+          hint="اختياري. يكتب الرد من المحادثة ومما جمعه المسار (إجابات العميل وما جاء من نظامكم). يعمل حين يكون الرد الآلي مفعّلًا في «المحادثات»."
+        >
+          <AppTextarea
+            rows={2}
+            value={step.instruction ?? ""}
+            maxLength={600}
+            placeholder="مثال: أخبره بحالة طلبه وموعد التسليم فقط."
+            onChange={(event) => onChange({ ...step, instruction: event.target.value || null })}
+          />
+        </Field>
+      )
     case "jump":
       return (
         <Field label="ينتقل إلى">
@@ -410,12 +597,14 @@ function FlowEditor({
   editingId,
   wasEnabled,
   owners,
+  sources,
   onClose,
 }: {
   initial: ChatFlowInput
   editingId: string | null
   wasEnabled: boolean
   owners: string[]
+  sources: DataSource[]
   onClose: () => void
 }) {
   const [draft, setDraft] = useState<ChatFlowInput>(initial)
@@ -633,6 +822,7 @@ function FlowEditor({
                   step={step}
                   steps={draft.steps}
                   owners={owners}
+                  sources={sources}
                   onChange={(next) => setStep(index, next)}
                 />
               </div>
@@ -697,6 +887,7 @@ export function BusinessChatFlowEditorPage({ id }: { id?: string }) {
   const router = useRouter()
   const template = useSearchParams().get("template")
   const names = useLoad(() => businessService.teamNames(), [])
+  const sources = useLoad(() => businessService.dataSources(), [])
   const existing = useLoad(() => (id ? businessService.chatFlow(id) : Promise.resolve(null)), [id])
   const [start, setStart] = useState<ChatFlowInput | null>(null)
   useEffect(() => {
@@ -736,6 +927,7 @@ export function BusinessChatFlowEditorPage({ id }: { id?: string }) {
       editingId={id ?? null}
       wasEnabled={Boolean(id && existing.data?.enabled)}
       owners={names.data?.items ?? []}
+      sources={sources.data?.items ?? []}
       onClose={back}
     />
   )
@@ -746,6 +938,7 @@ export function BusinessChatFlowsPage() {
   const canManage = can("campaigns:manage")
   const router = useRouter()
   const list = useLoad(() => businessService.chatFlows(), [])
+  const sources = useLoad(() => businessService.dataSources(), [])
   const items = list.data?.items ?? []
 
   async function toggle(flow: ChatFlow, on: boolean) {
@@ -791,7 +984,7 @@ export function BusinessChatFlowsPage() {
       </PageHeader>
 
       <Panel title="قوالب جاهزة" hint="ابدأوا بقالب ثم عدّلوا نصوصه وخياراته قبل تفعيله.">
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {TEMPLATES.map((template) => (
             <div
               key={template.key}
@@ -817,6 +1010,14 @@ export function BusinessChatFlowsPage() {
           ))}
         </div>
       </Panel>
+
+      {sources.data ? (
+        <DataSourcesPanel
+          sources={sources.data.items}
+          canManage={canManage}
+          onChanged={() => void sources.reload()}
+        />
+      ) : null}
 
       {list.error && !list.data ? (
         <Panel>

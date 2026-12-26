@@ -42,6 +42,7 @@ import {
   inboxSettingsSchema,
 } from "../../business/inbox"
 import { flowEnabledSchema, flowInputSchema, flowStartSchema } from "../../business/chat-flows"
+import { dataSourceInputSchema, dataSourceTestSchema } from "../../business/data-sources"
 import {
   billingEventSchema,
   billingSettingsSchema,
@@ -198,6 +199,7 @@ const PRO_PATHS = [
   "/insights",
   "/tickets",
   "/chat-flows",
+  "/data-sources",
 ]
 
 // Every /v1/business/* route. The subscription is checked before this (app-access.ts: it comes
@@ -752,6 +754,35 @@ export async function handleBusinessRoute(input: {
       }
       if (!oneFlow[2] && method === "DELETE") {
         return send(200, await chatFlows.remove(org, oneFlow[1]))
+      }
+    }
+    return false
+  }
+  // مصادر البيانات: the addresses on the company's own system that flows and the AI ask.
+  const dataSources = service.dataSources
+  if (path === "/data-sources" || path.startsWith("/data-sources/")) {
+    if (!dataSources) return send(503, unavailable)
+    if (method === "GET" && path === "/data-sources") {
+      return send(200, await dataSources.list(org))
+    }
+    requireManage()
+    if (method === "POST" && path === "/data-sources") {
+      return send(201, await dataSources.create(org, dataSourceInputSchema.parse(await body())))
+    }
+    const oneSource = path.match(new RegExp(`^/data-sources/${UUID}(/test)?$`))
+    if (oneSource) {
+      if (oneSource[2] && method === "POST") {
+        const { values } = dataSourceTestSchema.parse(await body())
+        return send(200, await dataSources.test(org, oneSource[1], values))
+      }
+      if (!oneSource[2] && method === "PUT") {
+        return send(
+          200,
+          await dataSources.update(org, oneSource[1], dataSourceInputSchema.parse(await body()))
+        )
+      }
+      if (!oneSource[2] && method === "DELETE") {
+        return send(200, await dataSources.remove(org, oneSource[1]))
       }
     }
     return false

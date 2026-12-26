@@ -53,6 +53,23 @@ export const flowStepSchema = z.discriminatedUnion("type", [
     owner: z.string().trim().max(120).nullable().optional(),
   }),
   z.object({ id: stepId, type: z.literal("lead") }),
+  // Asks one of the company's data sources (business/data-sources.ts) and keeps what it
+  // answered, each value under its name, for the messages and steps after it.
+  z.object({
+    id: stepId,
+    type: z.literal("lookup"),
+    sourceId: z.string().trim().max(40),
+    // What each value the source needs is filled from: words, with {an answer's name} in them.
+    inputs: z.record(z.string().max(40), z.string().trim().max(200)).default({}),
+    // Where the path goes when nothing was found (the next step when empty).
+    notFound: goto,
+  }),
+  // The AI answers here, from the conversation and from what the flow gathered.
+  z.object({
+    id: stepId,
+    type: z.literal("ai"),
+    instruction: z.string().trim().max(600).nullable().optional(),
+  }),
   // The path jumps to another step, or ends.
   z.object({ id: stepId, type: z.literal("jump"), goto: z.string().trim().min(1).max(40) }),
   z.object({
@@ -132,6 +149,10 @@ export function flowGaps(trigger: FlowTrigger, steps: FlowStep[]): string[] {
       if (step.options.some((option) => !known(option.goto))) gaps.push("goto_unknown")
     }
     if (step.type === "ask" && !step.saveAs) gaps.push("ask_name")
+    if (step.type === "lookup") {
+      if (!step.sourceId) gaps.push("lookup_source")
+      if (!known(step.notFound)) gaps.push("goto_unknown")
+    }
     if (step.type === "jump" && !known(step.goto)) gaps.push("goto_unknown")
   }
   if (trigger.type === "keyword" && trigger.words.length === 0) gaps.push("no_words")
@@ -151,7 +172,27 @@ export interface FlowChat {
   ): Promise<void>
   handOver(organizationId: string, conversationId: string): Promise<void>
   addLead(organizationId: string, conversationId: string): Promise<unknown>
+  // The AI writes the next line itself, knowing what the flow gathered. said: it answered;
+  // handoff: it answered and gave the conversation to a person; off: the AI is not on here.
+  aiSay?(
+    organizationId: string,
+    conversationId: string,
+    brief: { facts: string; instruction: string | null }
+  ): Promise<"said" | "handoff" | "off">
+  // Asks one of the company's data sources for this conversation's customer.
+  lookup?(
+    organizationId: string,
+    conversationId: string,
+    sourceId: string,
+    values: Record<string, string>
+  ): Promise<{
+    outcome: "found" | "not_found" | "failed"
+    fields: Array<{ key: string; value: string }>
+  }>
 }
+
+// Where a text of the flow asks for the ticket's number, written with or without the line.
+const TICKET_NUMBER = /\{رقم[_ ]التذكرة\}/
 
 export interface FlowDeps {
   chat: FlowChat | null
@@ -169,7 +210,16 @@ interface Answer {
   value: string
   // It was picked from choices (counted in the flow's numbers).
   choice?: boolean
+  // It came from a data source, not from the customer.
+  data?: boolean
 }
+
+// A name as it is matched between a text's {place} and what was kept: spaces and lines alike.
+const nameKey = (value: string) =>
+  value
+    .trim()
+    .replace(/[_\s]+/g, " ")
+    .toLowerCase()
 
 export class BusinessChatFlowsService {
   constructor(
@@ -353,6 +403,54 @@ export class BusinessChatFlowsService {
     }
   }
 
+  // A text of the flow as the customer reads it: the ticket's number put where the text asks
+  // for it (the conversation's latest ticket -- the one a step before just opened, or the one
+  // already being worked on). Nothing is put where there is no ticket.
+  // Also every {name} the flow kept -- an answer of the customer's, or a value a data source
+  // gave -- is put in its place. A place nothing was kept for is left empty.
+  private async worded(
+    organizationId: string,
+    conversationId: string,
+    text: string,
+    answers: Answer[] = []
+  ) {
+    if (!text.includes("{")) return text
+    let number: number | string | undefined
+    if (TICKET_NUMBER.test(text)) {
+      const found = await this.db.query<{ number: number | string }>(
+        `select number from biz_tickets
+         where organization_id = $1 and conversation_id = $2
+         order by created_at desc, number desc limit 1`,
+        [organizationId, conversationId]
+      )
+      number = found.rows[0]?.number
+    }
+    // The latest value kept under each name.
+    const kept = new Map<string, string>()
+    for (const answer of answers) kept.set(nameKey(answer.label), answer.value)
+    return text
+      .replace(new RegExp(TICKET_NUMBER.source, "g"), number ? `#${number}` : "")
+      .replace(/\{([^{}\n]{1,80})\}/g, (_, name: string) => kept.get(nameKey(name)) ?? "")
+      .replace(/ {2,}/g, " ")
+      .trim()
+  }
+
+  // What the flow gathered is kept on its run (a value kept again under a name replaces the
+  // one before it).
+  private async keepAll(run: { id: unknown; answers: Answer[] }, more: Answer[]) {
+    for (const answer of more) {
+      const at = run.answers.findIndex(
+        (entry) => entry.data && nameKey(entry.label) === nameKey(answer.label)
+      )
+      if (at >= 0) run.answers[at] = answer
+      else run.answers.push(answer)
+    }
+    await this.db.query(
+      `update biz_chat_flow_runs set answers = $2::jsonb, updated_at = $3 where id = $1`,
+      [run.id, JSON.stringify(run.answers), this.now()]
+    )
+  }
+
   private async walk(
     organizationId: string,
     conversationId: string,
@@ -360,8 +458,23 @@ export class BusinessChatFlowsService {
     steps: FlowStep[],
     index: number
   ) {
-    const chat = this.deps.chat
-    if (!chat) return this.finish(run.id, "stopped", "off")
+    const plain = this.deps.chat
+    if (!plain) return this.finish(run.id, "stopped", "off")
+    // Every text the flow says goes out worded for this conversation.
+    const chat = {
+      ...plain,
+      say: async (o: string, c: string, text: string) =>
+        plain.say(o, c, await this.worded(o, c, text, run.answers)),
+      choices: async (o: string, c: string, text: string, options: string[]) =>
+        plain.choices(o, c, await this.worded(o, c, text, run.answers), options),
+    }
+    // Where a branch leads: a step by its id, the end, or simply the next step.
+    const branch = (target: string | null | undefined, next: number) => {
+      if (!target) return next
+      if (target === "end") return -1
+      const to = steps.findIndex((entry) => entry.id === target)
+      return to < 0 ? -1 : to
+    }
     let at = index
     // A path that jumps in a circle with nothing to wait for is cut short.
     for (let turn = 0; turn < 60; turn += 1) {
@@ -397,6 +510,39 @@ export class BusinessChatFlowsService {
             owner: step.owner?.trim() || null,
           })
           .catch((error: unknown) => console.error("business.flow_ticket_failed", error))
+      } else if (step.type === "lookup") {
+        const values: Record<string, string> = {}
+        for (const [key, from] of Object.entries(step.inputs ?? {})) {
+          values[key] = await this.worded(organizationId, conversationId, from, run.answers)
+        }
+        const result = plain.lookup
+          ? await plain
+              .lookup(organizationId, conversationId, step.sourceId, values)
+              .catch((error: unknown) => {
+                console.error("business.flow_lookup_failed", error)
+                return { outcome: "failed" as const, fields: [] }
+              })
+          : { outcome: "failed" as const, fields: [] }
+        if (result.outcome === "found") {
+          await this.keepAll(
+            run,
+            result.fields.map((field) => ({ label: field.key, value: field.value, data: true }))
+          )
+        } else {
+          const to = branch(step.notFound, at + 1)
+          if (to < 0) return this.finish(run.id, "done")
+          at = to
+          continue
+        }
+      } else if (step.type === "ai") {
+        const told = plain.aiSay
+          ? await plain.aiSay(organizationId, conversationId, {
+              facts: run.answers.map((answer) => `${answer.label}: ${answer.value}`).join("\n"),
+              instruction: step.instruction?.trim() || null,
+            })
+          : "off"
+        // The AI gave the conversation to a person: the flow ends there.
+        if (told === "handoff") return this.finish(run.id, "done")
       } else if (step.type === "lead") {
         await chat
           .addLead(organizationId, conversationId)
@@ -592,10 +738,10 @@ export class BusinessChatFlowsService {
         active: run.status === "active",
         step: at < 0 ? steps.length : at + 1,
         steps: steps.length,
-        answers: parse<Answer[]>(run.answers, []).map((answer) => ({
-          label: answer.label,
-          value: answer.value,
-        })),
+        // What the customer answered; what the data sources gave is not listed here.
+        answers: parse<Answer[]>(run.answers, [])
+          .filter((answer) => !answer.data)
+          .map((answer) => ({ label: answer.label, value: answer.value })),
       })
     }
     return map
