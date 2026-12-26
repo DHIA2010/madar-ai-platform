@@ -328,7 +328,10 @@ function DetailPanel({
   )
 }
 
-export function BusinessAutomationPage() {
+// One page for two lists: the rules about sales, and the rules about support tickets. Each list
+// has its own rules, its own ready-made ones and its own numbers.
+export function BusinessAutomationPage({ scope = "sales" }: { scope?: "sales" | "tickets" }) {
+  const onTickets = scope === "tickets"
   const { can } = usePermissions()
   const canManage = can("campaigns:manage")
   const list = useLoad(() => businessService.automations(), [])
@@ -339,20 +342,34 @@ export function BusinessAutomationPage() {
   const [selected, setSelected] = useState<string | null>(null)
   const [version, setVersion] = useState(0)
   const [showAllTemplates, setShowAllTemplates] = useState(false)
-  const [templateSet, setTemplateSet] = useState<"sales" | "tickets">("sales")
   const router = useRouter()
   // The builder is a page of its own: a new rule (blank, from a ready-made one, or as a copy),
   // or one being changed. Coming back from it, the rule that was saved is the one shown.
   const builder = {
-    blank: () => router.push(ROUTES.businessAutomationNew),
-    template: (key: string) => router.push(`${ROUTES.businessAutomationNew}?template=${key}`),
-    copy: (id: string) => router.push(`${ROUTES.businessAutomationNew}?copy=${id}`),
+    blank: () => router.push(`${ROUTES.businessAutomationNew}?scope=${scope}`),
+    template: (key: string) =>
+      router.push(`${ROUTES.businessAutomationNew}?scope=${scope}&template=${key}`),
+    copy: (id: string) => router.push(`${ROUTES.businessAutomationNew}?scope=${scope}&copy=${id}`),
     edit: (id: string) => router.push(ROUTES.businessAutomationEdit(id)),
   }
   const cameFrom = useSearchParams().get("a")
 
-  const items = list.data?.items ?? []
-  const summary = list.data?.summary
+  const items = (list.data?.items ?? []).filter(
+    (item) => ON_TICKET.includes(item.trigger.type) === onTickets
+  )
+  // The numbers on top count this list's rules alone.
+  const entered = items.reduce((sum, item) => sum + item.stats.entered, 0)
+  const converted = items.reduce((sum, item) => sum + item.stats.converted, 0)
+  const summary = list.data
+    ? {
+        ...list.data.summary,
+        total: items.length,
+        enabled: items.filter((item) => item.enabled).length,
+        entered,
+        converted,
+        conversionRate: entered > 0 ? converted / entered : null,
+      }
+    : undefined
   // The first rule is shown beside the list until another is chosen.
   const first =
     (cameFrom && items.some((item) => item.id === cameFrom) ? cameFrom : null) ??
@@ -422,14 +439,18 @@ export function BusinessAutomationPage() {
       (status === "all" || (status === "on") === item.enabled) &&
       (!term || item.name.toLowerCase().includes(term))
   )
-  const pool = templateSet === "tickets" ? TICKET_TEMPLATES : TEMPLATES
+  const pool = onTickets ? TICKET_TEMPLATES : TEMPLATES
   const templates = showAllTemplates ? pool : pool.slice(0, 4)
 
   return (
     <>
       <PageHeader
-        title="الأتمتة"
-        description="اكتب القاعدة مرة واحدة: حين يحدث كذا، افعل كذا. ومدار ينفّذها عن فريقك مع كل عميل."
+        title={onTickets ? "أتمتة التذاكر" : "أتمتة المبيعات"}
+        description={
+          onTickets
+            ? "قواعد تعمل على تذاكر الدعم: توزيع على الموظفين، تصعيد المتأخر، تذكير العميل، وإغلاق ما انتهى."
+            : "اكتب القاعدة مرة واحدة: حين يحدث كذا، افعل كذا. ومدار ينفّذها عن فريقك مع كل عميل."
+        }
       >
         {canManage ? (
           <AppButton icon={<Plus />} onClick={builder.blank}>
@@ -438,7 +459,7 @@ export function BusinessAutomationPage() {
         ) : null}
       </PageHeader>
 
-      {list.data && !list.data.madarCrm ? (
+      {list.data && !list.data.madarCrm && !onTickets ? (
         <p className="rounded-2xl border border-amber-500/30 bg-amber-500/[0.06] px-4 py-3 text-sm leading-7 text-amber-800 dark:text-amber-200">
           أتمتة المبيعات تعمل حين تكون بيانات عملائك في نظام مدار لإدارة العملاء. أنت الآن على نظام
           خارجي، فتستطيع تجهيز قواعد المبيعات لكنها لا تُفعَّل. أتمتة التذاكر تعمل كما هي.{" "}
@@ -467,14 +488,24 @@ export function BusinessAutomationPage() {
       ) : (
         <>
           <div className="grid gap-3 sm:grid-cols-3">
-            <Kpi
-              emphasis
-              label="رسائل أُرسلت تلقائيًا"
-              value={formatNumber(summary.sent)}
-              icon={<Send />}
-              delta={<Delta now={summary.sent} before={summary.sentBefore} />}
-              sub="واتساب وبريد، في آخر 30 يومًا"
-            />
+            {onTickets ? (
+              <Kpi
+                emphasis
+                label="تذاكر مرّت بالأتمتة"
+                value={formatNumber(summary.entered)}
+                icon={<Send />}
+                sub="كل تذكرة دخلت قاعدة من هذه القواعد"
+              />
+            ) : (
+              <Kpi
+                emphasis
+                label="رسائل أُرسلت تلقائيًا"
+                value={formatNumber(summary.sent)}
+                icon={<Send />}
+                delta={<Delta now={summary.sent} before={summary.sentBefore} />}
+                sub="واتساب وبريد، في آخر 30 يومًا"
+              />
+            )}
             <Kpi
               label="إجمالي الأتمتة"
               value={formatNumber(summary.total)}
@@ -486,7 +517,7 @@ export function BusinessAutomationPage() {
               }
             />
             <Kpi
-              label="معدل التحويل"
+              label={onTickets ? "انتهت محلولة أو مغلقة" : "معدل التحويل"}
               value={
                 summary.conversionRate === null
                   ? "—"
@@ -494,9 +525,11 @@ export function BusinessAutomationPage() {
               }
               icon={<TrendingUp />}
               sub={
-                summary.entered > 0
-                  ? `${formatNumber(summary.converted)} من ${formatNumber(summary.entered)} دخلوا أتمتة ثم تقدّموا في المبيعات`
-                  : "من دخلوا أتمتة ثم تقدّموا في المبيعات"
+                onTickets
+                  ? `${formatNumber(summary.converted)} من ${formatNumber(summary.entered)} تذكرة مرّت بالأتمتة`
+                  : summary.entered > 0
+                    ? `${formatNumber(summary.converted)} من ${formatNumber(summary.entered)} دخلوا أتمتة ثم تقدّموا في المبيعات`
+                    : "من دخلوا أتمتة ثم تقدّموا في المبيعات"
               }
             />
           </div>
@@ -514,29 +547,6 @@ export function BusinessAutomationPage() {
               </button>
             }
           >
-            <div className="mb-3 flex flex-wrap gap-2">
-              {(
-                [
-                  ["sales", "المبيعات"],
-                  ["tickets", "التذاكر وخدمة العملاء"],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  aria-pressed={templateSet === key}
-                  onClick={() => setTemplateSet(key)}
-                  className={cn(
-                    "rounded-full border px-3 py-1 text-xs font-bold transition-colors",
-                    templateSet === key
-                      ? "border-foreground bg-foreground text-background"
-                      : "border-border/70 bg-card text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
               {templates.map((template) => (
                 <div

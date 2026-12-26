@@ -198,6 +198,9 @@ export interface DirectMessage {
   // One reply button under the text. A tap comes back on the webhook as a message from the
   // recipient, like anything they type.
   button?: { id: string; title: string }
+  // A question with choices: up to three as reply buttons, more (up to ten) as a list the
+  // recipient opens. A tap comes back as a message carrying the choice's own words.
+  choices?: string[]
 }
 
 // A plain message, no template. Meta only delivers it within 24 hours of the recipient's last
@@ -207,20 +210,59 @@ export async function sendDirectMessage(
   phoneNumberId: string,
   message: DirectMessage
 ): Promise<string> {
-  const content = message.button
-    ? {
-        type: "interactive",
-        interactive: {
-          type: "button",
-          body: { text: message.body },
-          action: {
-            buttons: [
-              { type: "reply", reply: { id: message.button.id, title: message.button.title } },
-            ],
+  const choices = (message.choices ?? []).filter(Boolean).slice(0, 10)
+  const content =
+    choices.length > 3
+      ? {
+          type: "interactive",
+          interactive: {
+            type: "list",
+            body: { text: message.body },
+            action: {
+              button: "اختر",
+              sections: [
+                {
+                  title: "الخيارات",
+                  rows: choices.map((title, index) => ({
+                    id: `c${index + 1}`,
+                    title: title.slice(0, 24),
+                  })),
+                },
+              ],
+            },
           },
-        },
-      }
-    : { type: "text", text: { body: message.body } }
+        }
+      : choices.length > 0
+        ? {
+            type: "interactive",
+            interactive: {
+              type: "button",
+              body: { text: message.body },
+              action: {
+                buttons: choices.map((title, index) => ({
+                  type: "reply",
+                  reply: { id: `c${index + 1}`, title: title.slice(0, 20) },
+                })),
+              },
+            },
+          }
+        : message.button
+          ? {
+              type: "interactive",
+              interactive: {
+                type: "button",
+                body: { text: message.body },
+                action: {
+                  buttons: [
+                    {
+                      type: "reply",
+                      reply: { id: message.button.id, title: message.button.title },
+                    },
+                  ],
+                },
+              },
+            }
+          : { type: "text", text: { body: message.body } }
   const path = `/${encodeURIComponent(phoneNumberId)}/messages`
   const response = await fetch(`${baseUrl(auth.version)}${path}`, {
     method: "POST",

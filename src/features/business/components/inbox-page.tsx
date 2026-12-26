@@ -27,6 +27,7 @@ import { usePermissions } from "@/features/authentication"
 import { useLoad } from "../hooks/use-load"
 import { businessService } from "../services/business.service"
 import type {
+  CustomerDataKind,
   InboxChannelFilter,
   InboxConversation,
   InboxFilter,
@@ -189,6 +190,54 @@ function MessageMedia({ chatId, message }: { chatId: string; message: InboxMessa
   )
 }
 
+// What the AI may read of the customer's own record: the kind, its name, and what it holds.
+const DATA_KINDS: Array<[CustomerDataKind, string, string]> = [
+  ["profile", "من هو", "اسمه ومنشأته وحالته والموظف المسؤول عنه."],
+  ["subscription", "الاشتراك", "الباقة وحالتها وموعد التجديد."],
+  ["invoices", "الفواتير", "آخر فواتيره وهل هي مدفوعة."],
+  ["tickets", "تذاكر الدعم", "تذاكره وحالة كل واحدة ومن يتابعها."],
+  ["sales", "الصفقات", "صفقاته المفتوحة ومرحلتها."],
+  ["platform", "بيانات منصتكم", "ما يرسله كود منصتكم عن العميل (الباقة، آخر طلب...)."],
+  ["history", "ملاحظات الفريق", "ليفهم الوضع فقط. لا ينقلها للعميل أبدًا."],
+]
+// Where the code's template stands at Meta, in the company's words.
+const CODE_TEMPLATE: Record<
+  string,
+  { word: string; tone: string; hint: string | null; submit: boolean }
+> = {
+  APPROVED: { word: "معتمد", tone: "text-emerald-600", hint: null, submit: false },
+  PENDING: {
+    word: "قيد المراجعة",
+    tone: "text-amber-600",
+    hint: "تعتمده ميتا عادة خلال دقائق إلى ساعات.",
+    submit: false,
+  },
+  REJECTED: {
+    word: "مرفوض",
+    tone: "text-rose-600",
+    hint: "رفضته ميتا. تواصلوا معنا لنراجع السبب.",
+    submit: false,
+  },
+  MISSING: {
+    word: "لم يُرسل بعد",
+    tone: "text-foreground",
+    hint: "أرسلوه مرة واحدة، ولن يعمل التحقق قبل اعتماده.",
+    submit: true,
+  },
+  NO_NUMBER: {
+    word: "لا يوجد رقم واتساب مربوط",
+    tone: "text-foreground",
+    hint: "اربطوا رقم واتساب الشركة أولًا.",
+    submit: false,
+  },
+  UNKNOWN: {
+    word: "غير معروف",
+    tone: "text-foreground",
+    hint: "تعذّر قراءة حالته الآن.",
+    submit: false,
+  },
+}
+
 function SettingsDialog({
   settings,
   open,
@@ -203,6 +252,10 @@ function SettingsDialog({
   const [enabled, setEnabled] = useState(settings.enabled)
   const [businessInfo, setBusinessInfo] = useState(settings.businessInfo)
   const [instructions, setInstructions] = useState(settings.instructions)
+  const [dataKinds, setDataKinds] = useState<CustomerDataKind[]>(settings.dataKinds ?? [])
+  const [verifyOtherNumber, setVerifyOtherNumber] = useState(settings.verifyOtherNumber === true)
+  const [codeTemplate, setCodeTemplate] = useState(settings.codeTemplate)
+  const [submitting, setSubmitting] = useState(false)
   const [busy, setBusy] = useState(false)
   const short = enabled && businessInfo.trim().length < 20
 
@@ -214,6 +267,8 @@ function SettingsDialog({
           enabled,
           businessInfo: businessInfo.trim(),
           instructions: instructions.trim(),
+          dataKinds,
+          verifyOtherNumber,
         })
       )
       toast.success("حُفظت الإعدادات")
@@ -224,6 +279,22 @@ function SettingsDialog({
       setBusy(false)
     }
   }
+
+  async function submitTemplate() {
+    setSubmitting(true)
+    try {
+      const sent = await businessService.submitCodeTemplate()
+      setCodeTemplate(sent.codeTemplate)
+      toast.success("أُرسل القالب إلى ميتا للاعتماد")
+    } catch {
+      toast.error("تعذّر إرسال القالب. حاول مرة أخرى.")
+    } finally {
+      setSubmitting(false)
+    }
+  }
+  const toggleKind = (kind: CustomerDataKind) =>
+    setDataKinds((now) => (now.includes(kind) ? now.filter((k) => k !== kind) : [...now, kind]))
+  const template = CODE_TEMPLATE[codeTemplate ?? "UNKNOWN"] ?? CODE_TEMPLATE.UNKNOWN
 
   const area =
     "w-full resize-y rounded-[10px] border border-border bg-transparent p-3 text-[13px] leading-6 outline-none focus:border-primary"
@@ -297,6 +368,68 @@ function SettingsDialog({
             className={area}
           />
         </Field>
+        <div className="rounded-xl border border-border/70 p-3.5">
+          <p className="text-[13.5px] font-bold text-foreground">
+            بيانات العميل التي يقرؤها المساعد
+          </p>
+          <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+            حين يكتب لكم عميل، يقرأ المساعد سجل هذا العميل وحده (بحسب رقم جواله) ليجيبه عن اشتراكه
+            أو طلبه أو تذكرته. اختاروا ما يُسمح له بقراءته. لا يقرأ شيئًا ما لم تختاروه.
+          </p>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            {DATA_KINDS.map(([kind, label, hint]) => (
+              <label
+                key={kind}
+                className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/60 p-2.5"
+              >
+                <input
+                  type="checkbox"
+                  checked={dataKinds.includes(kind)}
+                  onChange={() => toggleKind(kind)}
+                  className="mt-0.5 size-4 accent-[var(--primary)]"
+                />
+                <span>
+                  <span className="block text-[12.5px] font-bold text-foreground">{label}</span>
+                  <span className="block text-[11px] leading-5 text-muted-foreground">{hint}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-border/70 p-3.5">
+          <label className="flex cursor-pointer items-start gap-3">
+            <input
+              type="checkbox"
+              checked={verifyOtherNumber}
+              disabled={dataKinds.length === 0}
+              onChange={(event) => setVerifyOtherNumber(event.target.checked)}
+              className="mt-1 size-4 accent-[var(--primary)]"
+            />
+            <span>
+              <span className="block text-[13.5px] font-bold text-foreground">
+                عميل يكتب من رقم غير المسجل: تحقق برمز
+              </span>
+              <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">
+                يطلب منه المساعد رقم جواله المسجل لديكم، فيصل ذلك الرقم رمز تحقق على واتساب من
+                رقمكم. بعد أن يكتب الرمز في المحادثة يجيبه المساعد من سجله. بلا رمز صحيح لا يُعرض
+                شيء.
+              </span>
+            </span>
+          </label>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/60 px-3 py-2.5">
+            <p className="text-xs leading-5 text-muted-foreground">
+              قالب رمز التحقق عند ميتا: <b className={template.tone}>{template.word}</b>
+              {template.hint ? <span className="block">{template.hint}</span> : null}
+            </p>
+            {template.submit ? (
+              <AppButton size="sm" variant="outline" onClick={submitTemplate} loading={submitting}>
+                إرسال القالب للاعتماد
+              </AppButton>
+            ) : null}
+          </div>
+        </div>
+
         <div className="rounded-xl bg-muted/60 px-3.5 py-3 text-xs leading-6 text-muted-foreground">
           <p className="font-bold text-foreground">قواعد ثابتة يلتزم بها المساعد دائمًا</p>
           <ul className="mt-1 list-disc space-y-0.5 ps-5">
@@ -304,6 +437,7 @@ function SettingsDialog({
             <li>لا يقدّم تشخيصًا طبيًا ولا رأيًا قانونيًا أو ماليًا.</li>
             <li>يحوّل المحادثة لموظف إذا لم يعرف الجواب، أو طلب العميل موظفًا، أو اشتكى.</li>
             <li>الصور والرسائل الصوتية تُحوَّل لموظف مباشرة.</li>
+            <li>لا يعطي عميلًا بيانات عميل آخر، ولا ينقل ملاحظات فريقكم الداخلية.</li>
           </ul>
         </div>
       </div>
@@ -553,6 +687,7 @@ function ConversationRow({
         {chat.status === "handoff" ||
         chat.channel !== "whatsapp" ||
         chat.ticket ||
+        chat.flow?.active ||
         chat.intent === "sales" ? (
           <span className="mt-1.5 flex flex-wrap gap-1.5">
             {chat.channel !== "whatsapp" ? (
@@ -564,6 +699,12 @@ function ConversationRow({
               </Pill>
             ) : chat.intent === "sales" ? (
               <Pill tone="good">مبيعات</Pill>
+            ) : null}
+            {chat.flow?.active ? (
+              <Pill tone="info">
+                مسار: {chat.flow.name} · الخطوة {formatNumber(chat.flow.step)} من{" "}
+                {formatNumber(chat.flow.steps)}
+              </Pill>
             ) : null}
             {chat.status === "handoff" ? <Pill tone="warn">بانتظار موظف</Pill> : null}
           </span>
@@ -583,6 +724,10 @@ function Thread({
   onChanged: () => void
 }) {
   const thread = useLoad(() => businessService.inboxThread(id), [id])
+  // The flows an employee may start here: the ones that are switched on.
+  const flowList = useLoad(() => businessService.chatFlows().catch(() => ({ items: [] })), [])
+  const flows = (flowList.data?.items ?? []).filter((flow) => flow.enabled)
+  const [pickingFlow, setPickingFlow] = useState(false)
   const [text, setText] = useState("")
   const [file, setFile] = useState<File | null>(null)
   const picker = useRef<HTMLInputElement>(null)
@@ -706,7 +851,67 @@ function Thread({
                 + فتح تذكرة دعم
               </button>
             ) : null}
+            {canManage && data.flow?.active ? (
+              <button
+                type="button"
+                disabled={busy}
+                className="font-semibold text-rose-600 hover:underline disabled:opacity-60"
+                onClick={() =>
+                  void act(() => businessService.stopInboxFlow(id), "أُوقف المسار في هذه المحادثة")
+                }
+              >
+                إيقاف المسار
+              </button>
+            ) : canManage && flows.length > 0 ? (
+              <button
+                type="button"
+                disabled={busy}
+                className="font-semibold text-primary hover:underline disabled:opacity-60"
+                onClick={() => setPickingFlow((now) => !now)}
+              >
+                تشغيل مسار
+              </button>
+            ) : null}
           </p>
+          {pickingFlow && !data.flow?.active ? (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {flows.map((flow) => (
+                <button
+                  key={flow.id}
+                  type="button"
+                  disabled={busy}
+                  className="rounded-full border border-border/70 bg-card px-3 py-1 text-xs font-bold text-foreground hover:border-primary disabled:opacity-60"
+                  onClick={() => {
+                    setPickingFlow(false)
+                    void act(
+                      () => businessService.startInboxFlow(id, flow.id),
+                      `بدأ مسار «${flow.name}»`
+                    )
+                  }}
+                >
+                  {flow.name}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {data.flow ? (
+            <div className="mt-2 rounded-xl bg-sky-500/[0.06] px-3 py-2 text-xs leading-6 text-muted-foreground">
+              <b className="text-foreground">
+                مسار «{data.flow.name}»
+                {data.flow.active
+                  ? ` · الخطوة ${formatNumber(data.flow.step)} من ${formatNumber(data.flow.steps)}`
+                  : " · انتهى"}
+              </b>
+              {data.flow.answers.length > 0 ? (
+                <span className="block" dir="auto">
+                  ما جمعه المسار:{" "}
+                  {data.flow.answers
+                    .map((answer) => `${answer.label}: ${answer.value}`)
+                    .join(" · ")}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {data.status === "handoff" ? <Pill tone="warn">بانتظار موظف</Pill> : null}

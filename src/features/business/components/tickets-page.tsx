@@ -320,8 +320,13 @@ function SettingsPanel({
             </Step>
             <Step n={2} title="عرّفوا العميل بعد دخوله، فتصل التذكرة باسمه ورقمه عندكم">
               <CodeBlock
-                code={`MadarBusiness.identify({\n  name: "اسم العميل", email: "a@b.com",\n  phone: "05xxxxxxxx", customer_id: "1234"\n});`}
+                code={`MadarBusiness.identify({\n  name: "اسم العميل", email: "a@b.com",\n  phone: "05xxxxxxxx", customer_id: "1234",\n\n  // اختياري: ما تريدون أن يعرفه فريقكم والرد الآلي عنه\n  plan: "الباقة الذهبية",\n  subscription_ends: "2027-01-15",\n  last_order: "5521",\n  last_order_status: "خرج للتوصيل"\n});`}
               />
+              <p className="text-xs leading-5 text-muted-foreground">
+                الحقول الإضافية تختارونها أنتم وتسمّونها كما تشاؤون (حتى 20 حقلًا). تُحفظ مع العميل
+                وتتحدّث كلما فتح منصتكم، ويقرؤها الرد الآلي إن سمحتم له من «إعدادات الرد الآلي» في
+                المحادثات.
+              </p>
             </Step>
             <Step
               n={3}

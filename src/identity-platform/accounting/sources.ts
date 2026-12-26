@@ -14,6 +14,10 @@ import {
   postSalesInvoice,
   postSalesPayment,
   postStockCount,
+  postSubscriptionDeferral,
+  postSubscriptionPayment,
+  postSubscriptionRefund,
+  postSubscriptionRevenue,
   postSupplierVoucher,
   type SimpleMethod,
   type SourceType,
@@ -53,6 +57,10 @@ const WHOLE_TYPES: SourceType[] = [
   "supplier_voucher",
   "expense",
   "stock_count",
+  "subscription_payment",
+  "subscription_refund",
+  "subscription_deferral",
+  "subscription_revenue",
 ]
 
 const RIYADH_OFFSET_MS = 3 * 60 * 60 * 1000
@@ -534,5 +542,93 @@ export async function loadDocuments(
     }
   }
 
+  // ---- Subscription payments (Madar Business's المدفوعات) ----
+  // A payment that was given a tax invoice is in the books as that invoice and its settlement;
+  // the rest are posted here. How a payment is treated (spread over its months or not) was
+  // fixed on it the day it was recorded, so a later change of settings moves nothing.
+  const today = riyadhDay(new Date())
+  for (const row of await query(
+    `SELECT id, external_id, customer_name, amount, tax, method, status, paid_at, refunded_at,
+            spread_months, period_start, invoice_id, credit_note_id
+       FROM biz_payments
+      WHERE organization_id = $1 AND status IN ('paid', 'refunded')`
+  )) {
+    const id = String(row.id)
+    const total = toCents(row.amount)
+    const tax = toCents(row.tax)
+    const base = {
+      reference: row.external_id ? String(row.external_id).slice(0, 60) : `PAY-${id.slice(0, 8)}`,
+      customerName: String(row.customer_name ?? ""),
+      method: (["cash", "card"].includes(String(row.method))
+        ? String(row.method)
+        : "bank") as SimpleMethod,
+      total,
+      tax,
+    }
+    const refunded = row.status === "refunded"
+    if (!row.invoice_id) {
+      const doc = { ...base, id, date: riyadhDay(row.paid_at) }
+      documents.push({
+        type: "subscription_payment",
+        id,
+        build: () => postSubscriptionPayment(doc),
+      })
+    }
+    if (refunded && !row.credit_note_id) {
+      const doc = { ...base, id: `${id}:refund`, date: riyadhDay(row.refunded_at ?? row.paid_at) }
+      documents.push({
+        type: "subscription_refund",
+        id: doc.id,
+        build: () => postSubscriptionRefund(doc),
+      })
+    }
+    // Spread over its months: the revenue moves out on the payment's day and comes back a month
+    // at a time, from the month the period starts. A refunded payment is not spread.
+    const months = Number(row.spread_months ?? 0)
+    if (months > 1 && !refunded) {
+      const net = total - tax
+      const start = dateOf(row.period_start ?? row.paid_at)
+      const defer = {
+        id: `${id}:defer`,
+        date: riyadhDay(row.paid_at),
+        reference: base.reference,
+        customerName: base.customerName,
+        amount: net,
+      }
+      documents.push({
+        type: "subscription_deferral",
+        id: defer.id,
+        build: () => postSubscriptionDeferral(defer),
+      })
+      const share = Math.floor(net / months)
+      for (let month = 0; month < months; month += 1) {
+        const date = monthsAfter(start, month)
+        if (date > today) break
+        const earned = {
+          id: `${id}:m${month + 1}`,
+          date,
+          reference: base.reference,
+          customerName: base.customerName,
+          // The last month takes what the division left over.
+          amount: month === months - 1 ? net - share * (months - 1) : share,
+        }
+        documents.push({
+          type: "subscription_revenue",
+          id: earned.id,
+          build: () => postSubscriptionRevenue(earned),
+        })
+      }
+    }
+  }
+
   return { documents, removed, wholeTypes: WHOLE_TYPES }
+}
+
+// The same day `count` months later (the 31st becomes the month's last day).
+function monthsAfter(day: string, count: number): string {
+  const [year, month, date] = day.split("-").map(Number)
+  const first = new Date(Date.UTC(year, month - 1 + count, 1))
+  const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate()
+  first.setUTCDate(Math.min(date, last))
+  return first.toISOString().slice(0, 10)
 }

@@ -15,6 +15,7 @@ import {
   FileSignature,
   FileText,
   Globe,
+  HandCoins,
   Handshake,
   Kanban,
   LifeBuoy,
@@ -37,6 +38,7 @@ import {
   Target,
   TrendingUp,
   Users,
+  Workflow,
   Wallet,
   Banknote,
   Gauge,
@@ -151,12 +153,17 @@ export function BusinessSidebar({ onHoverChange, ...props }: BusinessSidebarProp
     },
     {
       label: "الأتمتة",
-      items: [{ title: "الأتمتة", url: ROUTES.businessAutomation, icon: <Zap /> }],
+      items: [
+        { title: "أتمتة المبيعات", url: ROUTES.businessAutomation, icon: <Zap /> },
+        { title: "أتمتة التذاكر", url: ROUTES.businessAutomationTickets, icon: <LifeBuoy /> },
+        { title: "مسارات المحادثة", url: ROUTES.businessChatFlows, icon: <Workflow /> },
+      ],
     },
     {
       label: "الفوترة والمحاسبة",
       items: [
         { title: "الاشتراكات", url: ROUTES.businessSubscriptions, icon: <Repeat /> },
+        { title: "المدفوعات", url: ROUTES.businessPayments, icon: <HandCoins /> },
         {
           title: "عروض الأسعار",
           url: ROUTES.quotations,

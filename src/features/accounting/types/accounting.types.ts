@@ -59,6 +59,10 @@ export type EntrySource =
   | "supplier_voucher"
   | "expense"
   | "stock_count"
+  | "subscription_payment"
+  | "subscription_refund"
+  | "subscription_deferral"
+  | "subscription_revenue"
 
 export const ENTRY_SOURCES: EntrySource[] = [
   "manual",
@@ -74,6 +78,10 @@ export const ENTRY_SOURCES: EntrySource[] = [
   "supplier_voucher",
   "expense",
   "stock_count",
+  "subscription_payment",
+  "subscription_refund",
+  "subscription_deferral",
+  "subscription_revenue",
 ]
 
 export interface EntrySummary {

@@ -43,6 +43,7 @@ export const SYSTEM_ACCOUNT_KEYS = [
   "payable",
   "vat_output",
   "customer_advances",
+  "deferred_revenue",
   "opening_equity",
   "sales",
   "sales_returns",
@@ -167,6 +168,14 @@ export const DEFAULT_CHART: ChartAccount[] = [
     type: "liability",
     section: "current_liability",
     systemKey: "customer_advances",
+  },
+  {
+    code: "2310",
+    nameAr: "إيرادات مؤجلة",
+    nameEn: "Deferred revenue",
+    type: "liability",
+    section: "current_liability",
+    systemKey: "deferred_revenue",
   },
   {
     code: "2400",

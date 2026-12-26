@@ -188,7 +188,19 @@ export const BUSINESS_CAPTURE_JS = String.raw`(function () {
     fill: fill,
     send: send,
     // Who is signed in to the company's platform: sent with every ticket from here on.
-    identify: function (person) { who = person || {}; },
+    identify: function (person) {
+      who = person || {};
+      // The person and the facts sent with them are kept for the company's team and its AI.
+      if (!key || !(who.phone || who.mobile || who.email || who.customer_id || who.user_id)) return;
+      try {
+        fetch(api + "/v1/public/business/identify/" + encodeURIComponent(key), {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(who),
+          keepalive: true
+        }).catch(function () {});
+      } catch (e) {}
+    },
     ticket: ticket
   };
 })();

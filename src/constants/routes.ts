@@ -21,6 +21,10 @@ export const ROUTES = {
   businessWhatsApp: "/business/whatsapp",
   businessInbox: "/business/inbox",
   businessAutomation: "/business/automation",
+  businessAutomationTickets: "/business/automation/tickets",
+  businessChatFlows: "/business/automation/chat",
+  businessChatFlowNew: "/business/automation/chat/new",
+  businessChatFlowEdit: (id: string) => `/business/automation/chat/${id}`,
   businessInsights: "/business/insights",
   businessTickets: "/business/tickets",
   businessTicket: (id: string) => `/business/tickets/${id}`,
@@ -29,6 +33,7 @@ export const ROUTES = {
   businessTeam: "/business/team",
   businessInvoices: "/business/invoices",
   businessSubscriptions: "/business/subscriptions",
+  businessPayments: "/business/payments",
   businessConnect: "/business/connect",
   // Its public page (for the business domain later).
   businessLanding: "/madar-business",

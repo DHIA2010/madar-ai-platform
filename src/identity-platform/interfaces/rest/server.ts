@@ -87,6 +87,10 @@ import { BusinessCrmService } from "../../business/crm/service"
 import { HubSpotCrmConnector } from "../../business/crm/hubspot"
 import { BusinessAutomationService, registerBusinessAutomations } from "../../business/automation"
 import { BusinessInboxService, ClaudeReplyWriter } from "../../business/inbox"
+import { BusinessCustomerDataService } from "../../business/customer-data"
+import { BusinessBillingService } from "../../business/billing"
+import { BusinessChatFlowsService } from "../../business/chat-flows"
+import { invoiceInputSchema, noteInputSchema } from "../../invoicing/schemas"
 import { BusinessTicketsService, ClaudeTicketReader } from "../../business/tickets"
 import { BusinessSocialService, SOCIAL_STATE_PREFIX } from "../../business/social"
 import { ZohoCrmConnector } from "../../business/crm/zoho"
@@ -185,7 +189,8 @@ import { ZatcaDevicesService } from "../../zatca/zatca-devices-service"
 import { subscribeAppWebhook } from "../../whatsapp/cloud-api"
 import { AwsSecretsWhatsAppCredentialsSource } from "../../whatsapp/credentials"
 import { applyWhatsAppStatuses, WhatsAppInvoiceSender } from "../../whatsapp/invoice-sender"
-import { WhatsAppTemplatesService } from "../../whatsapp/templates"
+import { LOGIN_CODE_TEMPLATE, WhatsAppTemplatesService } from "../../whatsapp/templates"
+import { getTemplateStatus, sendTemplateMessage, submitTemplate } from "../../whatsapp/messaging"
 import { registerLeadAlertsService, WhatsAppLeadAlertsService } from "../../whatsapp/lead-alerts"
 import {
   decryptSecret,
@@ -1903,9 +1908,127 @@ export function createIdentityApiServer(
       appUrl: container.config.appUrl,
     })
   }
+  // What the company knows of one customer, and what its platform tells Madar about who is
+  // signed in: read by the chat's AI when the company allows it.
+  if (businessService && container.infrastructure.database) {
+    businessService.customerData = new BusinessCustomerDataService(
+      container.infrastructure.database
+    )
+  }
+  // The payments of subscriptions: recorded by hand or sent by the company's platform, with a
+  // tax invoice of their own where the company asked for one.
+  if (businessService && container.infrastructure.database) {
+    const database = container.infrastructure.database
+    const salesInvoices = invoicingServices.invoices
+    // An invoice is written in someone's name: the company's owner.
+    const ownerOf = async (organizationId: string) => {
+      const found = await database.query<{ owner_user_id: string }>(
+        `select owner_user_id from organizations where id = $1`,
+        [organizationId]
+      )
+      const owner = found.rows[0]?.owner_user_id
+      if (!owner) throw new Error("The organization has no owner.")
+      return owner
+    }
+    businessService.billing = new BusinessBillingService(database, {
+      invoices: salesInvoices
+        ? {
+            issuePaid: async (organizationId, input) => {
+              const userId = await ownerOf(organizationId)
+              const draft = await salesInvoices.create(
+                organizationId,
+                null,
+                userId,
+                invoiceInputSchema.parse({
+                  customer: { name: input.customerName, email: input.email, phone: input.phone },
+                  taxType: "simplified",
+                  issueDate: input.date,
+                  reference: input.reference,
+                  paymentMeans:
+                    input.method === "cash" ? "10" : input.method === "card" ? "48" : "42",
+                  lines: [
+                    {
+                      description: input.description,
+                      quantity: 1,
+                      unitPrice: input.net,
+                      taxRate: input.vatRate,
+                    },
+                  ],
+                })
+              )
+              try {
+                const issued = await salesInvoices.issue(organizationId, draft.id)
+                await salesInvoices.addPayment(organizationId, userId, draft.id, {
+                  amount: issued.totalAmount,
+                  paidOn: input.date,
+                  method:
+                    input.method === "cash"
+                      ? "cash"
+                      : input.method === "card"
+                        ? "card"
+                        : "bank_transfer",
+                  reference: input.reference,
+                  notes: null,
+                })
+              } catch (error) {
+                // Not issued: no half-made invoice is left behind, and the payment is kept in
+                // the books without one.
+                await salesInvoices.remove(organizationId, draft.id).catch(() => undefined)
+                throw error
+              }
+              return draft.id
+            },
+            credit: async (organizationId, invoiceId) => {
+              const userId = await ownerOf(organizationId)
+              const invoice = await salesInvoices.get(organizationId, invoiceId)
+              const note = await salesInvoices.createNote(
+                organizationId,
+                userId,
+                invoiceId,
+                noteInputSchema.parse({
+                  documentType: "credit_note",
+                  reasonCode: "refund",
+                  reason: "استرداد دفعة اشتراك",
+                  lines: invoice.lines
+                    .filter((line) => line.lineType === "item")
+                    .map((line) => ({
+                      description: line.description,
+                      quantity: line.quantity,
+                      unitPrice: line.unitPrice,
+                      taxRate: line.taxRate,
+                    })),
+                })
+              )
+              await salesInvoices.issue(organizationId, note.id)
+              return note.id
+            },
+          }
+        : null,
+    })
+  }
   // The conversations inbox: the company's own WhatsApp number, answered by people or by AI.
   if (businessService && container.infrastructure.database && whatsAppMerchantConnections) {
     const business = businessService
+    // Where the code's template stands on each company's account, remembered for a minute so a
+    // busy conversation does not ask Meta on every message.
+    const codeStatus = new Map<string, { at: number; status: string }>()
+    const codeTemplateStatus = async (organizationId: string) => {
+      const kept = codeStatus.get(organizationId)
+      if (kept && Date.now() - kept.at < 60_000) return kept.status
+      const own = await whatsAppMerchantConnections.sendingContext(organizationId)
+      const status = own
+        ? (
+            await getTemplateStatus(
+              own.auth,
+              own.wabaId,
+              LOGIN_CODE_TEMPLATE.name,
+              LOGIN_CODE_TEMPLATE.language
+            )
+          ).status
+        : "NO_NUMBER"
+      codeStatus.set(organizationId, { at: Date.now(), status })
+      return status
+    }
     // The company's Facebook Page and Instagram account, signed in with Madar's own Meta app
     // (the WhatsApp one), coming back to the address that app already knows.
     const platform = whatsAppPlatformService
@@ -1943,8 +2066,18 @@ export function createIdentityApiServer(
         )
       : null
     const tickets = business.tickets
+    // The conversation flows speak through the inbox, which is made just below.
+    const flows = new BusinessChatFlowsService(container.infrastructure.database, {
+      chat: null,
+      openTicket: tickets
+        ? (organizationId, conversationId, ticket) =>
+            tickets.openFromFlow(organizationId, conversationId, ticket)
+        : undefined,
+    })
+    business.chatFlows = flows
     business.inbox = new BusinessInboxService(container.infrastructure.database, {
       tickets,
+      flows,
       social: business.social,
       sendingContext: (organizationId) =>
         whatsAppMerchantConnections.sendingContext(organizationId),
@@ -1956,8 +2089,44 @@ export function createIdentityApiServer(
             process.env.BUSINESS_INBOX_MODEL ?? container.config.invoiceReaderModel
           )
         : null,
+      customerData: business.customerData,
+      // The code goes out from the company's own number only, with the template approved on
+      // the company's own account: never from Madar's number.
+      codes: {
+        status: codeTemplateStatus,
+        submit: async (organizationId) => {
+          const own = await whatsAppMerchantConnections.sendingContext(organizationId)
+          if (!own) return "NO_NUMBER"
+          await submitTemplate(own.auth, {
+            wabaId: own.wabaId,
+            appId: own.appId,
+            template: LOGIN_CODE_TEMPLATE,
+          })
+          codeStatus.delete(organizationId)
+          return codeTemplateStatus(organizationId)
+        },
+        send: async (organizationId, to, code) => {
+          const own = await whatsAppMerchantConnections.sendingContext(organizationId)
+          if (!own) throw new Error("The company's WhatsApp number is not connected.")
+          await sendTemplateMessage(own.auth, own.phoneNumberId, {
+            to,
+            templateName: LOGIN_CODE_TEMPLATE.name,
+            language: LOGIN_CODE_TEMPLATE.language,
+            bodyParameters: [code],
+            codeButton: code,
+          })
+        },
+      },
     })
     const inbox = business.inbox
+    flows.setChat({
+      say: (organizationId, conversationId, text) =>
+        inbox.notice(organizationId, conversationId, text),
+      choices: (organizationId, conversationId, text, options) =>
+        inbox.choices(organizationId, conversationId, text, options),
+      handOver: (organizationId, conversationId) => inbox.handOver(organizationId, conversationId),
+      addLead: (organizationId, conversationId) => inbox.addLead(organizationId, conversationId),
+    })
     tickets?.setChat({
       reply: (organizationId, conversationId, text, userId) =>
         inbox.reply(organizationId, conversationId, text, userId),

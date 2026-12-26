@@ -19,6 +19,9 @@ import type {
 import type { ChannelsAggregationService } from "../channels/channels-service"
 import type { PostgresDatabase } from "../infrastructure/postgres/database"
 import type { BusinessLeadInsightsService } from "./lead-insights"
+import type { BusinessBillingService } from "./billing"
+import type { BusinessChatFlowsService } from "./chat-flows"
+import type { BusinessCustomerDataService } from "./customer-data"
 import type { BusinessTicketsService } from "./tickets"
 import { loadOrganizationEntitlements, planFeatureNotIncluded } from "../subscriptions/entitlements"
 import { riyadhToday, toDateString } from "../invoicing/shared"
@@ -505,6 +508,12 @@ export class BusinessService {
   inbox: BusinessInboxService | null = null
   // The support tickets (business/tickets.ts); set by the server before the inbox.
   tickets: BusinessTicketsService | null = null
+  // What the company knows of one customer, for the chat's AI (business/customer-data.ts).
+  customerData: BusinessCustomerDataService | null = null
+  // The payments of subscriptions and the billing address (business/billing.ts).
+  billing: BusinessBillingService | null = null
+  // The conversation flows (business/chat-flows.ts); set by the server before the inbox.
+  chatFlows: BusinessChatFlowsService | null = null
   // The company's Facebook Page and Instagram account, for the inbox (business/social.ts).
   social: BusinessSocialService | null = null
   // The company's automations (business/automation.ts); set by the server with what they send

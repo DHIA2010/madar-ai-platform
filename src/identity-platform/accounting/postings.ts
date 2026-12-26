@@ -39,6 +39,13 @@ export const SOURCE_TYPES = [
   "supplier_voucher",
   "expense",
   "stock_count",
+  // Madar Business: a subscription's payment with no tax invoice of its own, its refund, and --
+  // where the company spreads a longer plan over its months -- the revenue moved out and
+  // brought back a month at a time.
+  "subscription_payment",
+  "subscription_refund",
+  "subscription_deferral",
+  "subscription_revenue",
 ] as const
 export type SourceType = (typeof SOURCE_TYPES)[number]
 
@@ -299,6 +306,96 @@ export function postSalesPayment(doc: SalesPaymentDoc): DraftEntry {
       debit(moneyAccount(doc.method), doc.amount),
       credit("receivable", doc.amount, customer(doc.customerId)),
     ]),
+    hash: hashOf(doc),
+    cogs: 0,
+  }
+}
+
+// ---- Subscription payments (Madar Business) -------------------------------------------------
+
+export interface SubscriptionPaymentDoc {
+  id: string
+  date: string
+  reference: string
+  customerName: string
+  method: SimpleMethod
+  // What was paid, VAT included, and the VAT in it.
+  total: number
+  tax: number
+}
+
+// The money is in, the revenue and its VAT are booked. (A payment that was given a tax invoice
+// is posted as that invoice and its settlement instead.)
+export function postSubscriptionPayment(doc: SubscriptionPaymentDoc): DraftEntry {
+  return {
+    sourceType: "subscription_payment",
+    sourceId: doc.id,
+    workspaceId: null,
+    date: doc.date,
+    reference: doc.reference,
+    description: `دفعة اشتراك ${doc.customerName}`.trim(),
+    lines: finish([
+      debit(moneyAccount(doc.method), doc.total),
+      credit("sales", doc.total - doc.tax),
+      credit("vat_output", doc.tax),
+    ]),
+    hash: hashOf(doc),
+    cogs: 0,
+  }
+}
+
+export function postSubscriptionRefund(doc: SubscriptionPaymentDoc): DraftEntry {
+  return {
+    sourceType: "subscription_refund",
+    sourceId: doc.id,
+    workspaceId: null,
+    date: doc.date,
+    reference: doc.reference,
+    description: `استرداد دفعة اشتراك ${doc.customerName}`.trim(),
+    lines: finish([
+      debit("sales_returns", doc.total - doc.tax),
+      debit("vat_output", doc.tax),
+      credit(moneyAccount(doc.method), doc.total),
+    ]),
+    hash: hashOf(doc),
+    cogs: 0,
+  }
+}
+
+export interface SubscriptionSpreadDoc {
+  id: string
+  date: string
+  reference: string
+  customerName: string
+  // Before VAT: the VAT is due when the money comes in, whatever the months.
+  amount: number
+}
+
+// A plan paid for several months ahead: its revenue waits as owed service...
+export function postSubscriptionDeferral(doc: SubscriptionSpreadDoc): DraftEntry {
+  return {
+    sourceType: "subscription_deferral",
+    sourceId: doc.id,
+    workspaceId: null,
+    date: doc.date,
+    reference: doc.reference,
+    description: `تأجيل إيراد اشتراك ${doc.customerName}`.trim(),
+    lines: finish([debit("sales", doc.amount), credit("deferred_revenue", doc.amount)]),
+    hash: hashOf(doc),
+    cogs: 0,
+  }
+}
+
+// ...and is earned a month at a time.
+export function postSubscriptionRevenue(doc: SubscriptionSpreadDoc): DraftEntry {
+  return {
+    sourceType: "subscription_revenue",
+    sourceId: doc.id,
+    workspaceId: null,
+    date: doc.date,
+    reference: doc.reference,
+    description: `إيراد شهر من اشتراك ${doc.customerName}`.trim(),
+    lines: finish([debit("deferred_revenue", doc.amount), credit("sales", doc.amount)]),
     hash: hashOf(doc),
     cogs: 0,
   }

@@ -5,6 +5,7 @@ import type {
   AutomationInput,
   AutomationList,
   AutomationOptions,
+  BillingSettings,
   BusinessBreakdown,
   BusinessCampaigns,
   BusinessCustomerDetail,
@@ -14,6 +15,7 @@ import type {
   BusinessLeadDetail,
   BusinessLeadListItem,
   BusinessOverview,
+  BusinessPayment,
   BusinessPlan,
   BusinessQuote,
   BusinessRange,
@@ -22,6 +24,8 @@ import type {
   BusinessSetup,
   BusinessSubscription,
   BusinessTimeline,
+  ChatFlow,
+  ChatFlowInput,
   CrmId,
   CrmProvider,
   CrmStageChoices,
@@ -48,6 +52,8 @@ import type {
   MetaLeadsStatus,
   MetaLeadsSyncResult,
   Paged,
+  PaymentMethod,
+  PaymentsOverview,
   PipelineStage,
   QuoteStatus,
   SearchReport,
@@ -240,9 +246,58 @@ export const businessService = {
   chooseInboxSocial: (pageId: string) =>
     client.post<{ pageId: string }, InboxSocial>(path("inbox", "social", "choose"), { pageId }),
   disconnectInboxSocial: () => client.delete<InboxSocial>(path("inbox", "social")),
+  // مسارات المحادثة: the flows, and starting or ending one inside a conversation.
+  chatFlows: () => client.get<{ items: ChatFlow[] }>(path("chat-flows")),
+  chatFlow: (id: string) => client.get<ChatFlow>(path("chat-flows", id)),
+  createChatFlow: (input: ChatFlowInput) =>
+    client.post<ChatFlowInput, ChatFlow>(path("chat-flows"), input),
+  updateChatFlow: (id: string, input: ChatFlowInput) =>
+    client.put<ChatFlowInput, ChatFlow>(path("chat-flows", id), input),
+  setChatFlowEnabled: (id: string, enabled: boolean) =>
+    client.put<{ enabled: boolean }, ChatFlow>(path("chat-flows", id, "enabled"), { enabled }),
+  deleteChatFlow: (id: string) => client.delete<{ deleted: boolean }>(path("chat-flows", id)),
+  startInboxFlow: (id: string, flowId: string) =>
+    client.post<{ flowId: string }, InboxThread>(path("inbox", id, "flow"), { flowId }),
+  stopInboxFlow: (id: string) => client.delete<InboxThread>(path("inbox", id, "flow")),
+  // المدفوعات: what was paid, what is coming, and the billing address.
+  payments: () => client.get<PaymentsOverview>(path("payments")),
+  recordPayment: (input: { subscriptionId: string; amount?: number; method: PaymentMethod }) =>
+    client.post<typeof input, BusinessPayment>(path("payments"), input),
+  // An employee's yes or no to a payment (or a refund) the platform sent.
+  judgePayment: (id: string, verdict: "approve" | "reject") =>
+    client.post<Record<string, never>, BusinessPayment>(path("payments", id, verdict), {}),
+  refundPayment: (id: string) =>
+    client.post<Record<string, never>, BusinessPayment>(path("payments", id, "refund"), {}),
+  dismissBillingEvent: (id: string) =>
+    client.post<Record<string, never>, { ok: boolean }>(
+      path("payments", "events", id, "dismiss"),
+      {}
+    ),
+  billingSettings: () => client.get<BillingSettings>(path("payments", "settings")),
+  saveBillingSettings: (
+    input: Pick<
+      BillingSettings,
+      "reviewFirst" | "autoInvoice" | "spreadRevenue" | "vatRate" | "pricesIncludeVat"
+    >
+  ) => client.put<typeof input, BillingSettings>(path("payments", "settings"), input),
+  newBillingKey: () =>
+    client.post<Record<string, never>, BillingSettings & { key: string }>(
+      path("payments", "settings", "key"),
+      {}
+    ),
   inboxSettings: () => client.get<InboxSettings>(path("inbox", "settings")),
-  saveInboxSettings: (input: { enabled: boolean; businessInfo: string; instructions: string }) =>
-    client.put<typeof input, InboxSettings>(path("inbox", "settings"), input),
+  saveInboxSettings: (
+    input: Pick<
+      InboxSettings,
+      "enabled" | "businessInfo" | "instructions" | "dataKinds" | "verifyOtherNumber"
+    >
+  ) => client.put<typeof input, InboxSettings>(path("inbox", "settings"), input),
+  // The code's template goes to Meta for approval, on the company's own WhatsApp account.
+  submitCodeTemplate: () =>
+    client.post<Record<string, never>, { codeTemplate: string }>(
+      path("inbox", "settings", "code-template"),
+      {}
+    ),
   // The ready reports, and one of them for a period.
   reports: () => client.get<{ items: BusinessReportMeta[] }>(path("reports")),
   report: (key: string, query: BusinessRange) =>

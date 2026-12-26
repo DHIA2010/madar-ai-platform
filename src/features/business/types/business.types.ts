@@ -299,6 +299,15 @@ export interface InboxConversation {
   intent?: "sales" | "support" | "other" | null
   // Its support ticket: the one being worked on, else the latest.
   ticket?: { id: string; number: number; status: TicketStatus } | null
+  // The conversation flow it is in (or was last in), how far, and what the flow gathered.
+  flow?: {
+    flowId: string
+    name: string
+    active: boolean
+    step: number
+    steps: number
+    answers: Array<{ label: string; value: string }>
+  } | null
   lastMessageAt: string
   // Until when the company can still answer freely (null: WhatsApp's 24 hours have passed).
   replyUntil: string | null
@@ -350,7 +359,22 @@ export interface InboxSettings {
   connected: boolean
   // The server can reach the AI.
   aiAvailable: boolean
+  // What the AI may read of the customer's own record (nothing unless the company says so).
+  dataKinds: CustomerDataKind[]
+  // A customer writing from another number proves theirs with a code sent to it.
+  verifyOtherNumber: boolean
+  // Where the code's template stands at Meta: APPROVED, PENDING, REJECTED, MISSING, NO_NUMBER,
+  // UNKNOWN (null: this server sends no codes).
+  codeTemplate: string | null
 }
+export type CustomerDataKind =
+  | "profile"
+  | "sales"
+  | "subscription"
+  | "invoices"
+  | "tickets"
+  | "history"
+  | "platform"
 
 // The ready reports: what each one is, and one of them for a period.
 export interface BusinessReportMeta {
@@ -390,6 +414,13 @@ export interface BusinessLeadDetail extends BusinessLead {
   invoices: BusinessInvoice[]
   // The customer it became part of, once a deal gave it one.
   customer: { id: string; name: string } | null
+  // What the company's own platform last said about this person (the website code's identify).
+  platformData?: {
+    customerRef: string | null
+    name: string | null
+    fields: Array<{ name: string; value: string }>
+    updatedAt: string
+  } | null
   history: CustomerEvent[]
   upcoming: LeadUpcoming[]
   people: Array<{ name: string; touches: number }>
@@ -816,6 +847,122 @@ export interface BusinessQuote {
   issuedAt: string
   validUntil: string | null
   origin: string
+}
+
+// ---- مسارات المحادثة: conversation flows (the backend's business/chat-flows.ts) ----
+
+// Where an answer leads: the next step when empty, a step by its id, or "end".
+export type ChatFlowStep =
+  | { id: string; type: "message"; text: string }
+  | {
+      id: string
+      type: "choice"
+      text: string
+      saveAs?: string | null
+      options: Array<{ label: string; goto?: string | null }>
+    }
+  | { id: string; type: "ask"; text: string; saveAs: string }
+  | { id: string; type: "ticket"; subject?: string | null; owner?: string | null }
+  | { id: string; type: "lead" }
+  | { id: string; type: "jump"; goto: string }
+  | { id: string; type: "handoff"; text?: string | null }
+export type ChatFlowStepType = ChatFlowStep["type"]
+
+export interface ChatFlowInput {
+  name: string
+  trigger: { type: "new_chat" } | { type: "keyword"; words: string[] } | { type: "manual" }
+  steps: ChatFlowStep[]
+}
+
+export interface ChatFlow extends ChatFlowInput {
+  id: string
+  enabled: boolean
+  createdAt: string
+  updatedAt: string
+  stats: {
+    entered: number
+    active: number
+    finished: number
+    stopped: number
+    // How often each answer was chosen, by what the question is kept as.
+    answers: Record<string, Record<string, number>>
+  }
+}
+
+// ---- المدفوعات: the payments of subscriptions (the backend's business/billing.ts) ----
+
+export type PaymentMethod = "cash" | "card" | "bank"
+
+export interface BusinessPayment {
+  id: string
+  origin: "api" | "manual"
+  // The number the company's platform has for it.
+  reference: string | null
+  subscriptionId: string | null
+  leadId: string | null
+  customer: string | null
+  plan: string | null
+  // What was paid, VAT included, and the VAT in it.
+  amount: number
+  tax: number
+  method: PaymentMethod
+  // pending: sent by the platform and waiting for an employee. rejected: refused, never booked.
+  status: "pending" | "paid" | "refunded" | "rejected"
+  // The platform reported it refunded, and an employee has not judged that yet.
+  refundPending: boolean
+  paidAt: string
+  refundedAt: string | null
+  periodStart: string | null
+  periodEnd: string | null
+  // Over how many months its revenue is earned (0 or 1: on the day it was paid).
+  spreadMonths: number
+  invoiceId: string | null
+  invoiceError: string | null
+}
+
+export interface UpcomingPayment {
+  subscriptionId: string
+  leadId: string | null
+  customer: string | null
+  plan: string | null
+  amount: number
+  interval: "month" | "quarter" | "half" | "year"
+  dueAt: string
+  overdue: boolean
+  daysLate: number
+}
+
+export interface PaymentsOverview {
+  totals: {
+    paidThisMonth: number
+    paidLast30: number
+    dueNext30: number
+    dueNext30Count: number
+    overdue: number
+    overdueCount: number
+  }
+  // What waits for an employee: payments the platform sent, and refunds it reported.
+  review: BusinessPayment[]
+  paid: BusinessPayment[]
+  upcoming: UpcomingPayment[]
+  // Messages from the company's platform that a person must look at.
+  held: Array<{ id: string; eventId: string; type: string; detail: string | null; at: string }>
+}
+
+export interface BillingSettings {
+  // What the platform sends waits for an employee before it reaches the books.
+  reviewFirst: boolean
+  // Each payment gets a tax invoice by itself.
+  autoInvoice: boolean
+  // A plan paid for several months ahead is earned a month at a time.
+  spreadRevenue: boolean
+  vatRate: number
+  pricesIncludeVat: boolean
+  // The last characters of the secret key (null: none was made yet).
+  keyHint: string | null
+  invoicesAvailable: boolean
+  // The billing address, before the key.
+  billingUrl: string
 }
 
 // ---- Automations: when this happens, do these steps ----

@@ -602,6 +602,24 @@ export function BusinessLeadPage({ id }: { id: string }) {
             )}
           </Panel>
 
+          {lead.platformData && lead.platformData.fields.length > 0 ? (
+            <Panel
+              title="بيانات من منصتكم"
+              hint={`آخر تحديث ${formatFullDay(lead.platformData.updatedAt)}`}
+            >
+              <div className="divide-y divide-border/60">
+                {lead.platformData.customerRef ? (
+                  <Fact label="رقم العميل في المنصة">{lead.platformData.customerRef}</Fact>
+                ) : null}
+                {lead.platformData.fields.map((field) => (
+                  <Fact key={field.name} label={field.name}>
+                    {field.value}
+                  </Fact>
+                ))}
+              </div>
+            </Panel>
+          ) : null}
+
           <Panel title="من أين جاء">
             <SourceCell platform={lead.platform} campaign={lead.utmCampaign} />
             <div className="mt-3 divide-y divide-border/60">

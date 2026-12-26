@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto"
+import { createHash, randomInt, randomUUID } from "node:crypto"
 
 import Anthropic from "@anthropic-ai/sdk"
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod"
@@ -15,7 +15,14 @@ import {
   uploadMedia,
 } from "../whatsapp/messaging"
 import { toWhatsAppNumber } from "../whatsapp/phone"
+import {
+  CUSTOMER_DATA_KINDS,
+  type CustomerContext,
+  type CustomerDataKind,
+  customerDataKinds,
+} from "./customer-data"
 import type { SocialChannel, SocialContext } from "./social"
+import { phoneKey } from "./sources"
 
 // Madar Business: the conversations inbox. A person writes to the company's own WhatsApp
 // number; the message lands here, the person becomes a potential customer, and -- when the
@@ -31,6 +38,18 @@ const WINDOW_MS = 24 * 60 * 60_000
 const HISTORY = 24
 // A conversation the AI keeps answering without end (another bot on the other side) stops here.
 const AI_REPLIES_A_DAY = 40
+// Proving a number: how long a code lasts, how many tries it gets, how many go out to one
+// conversation in a day, how long after the AI asked a written number still counts as the
+// answer, and how long a proven number stays the conversation's.
+const CODE_MS = 10 * 60_000
+const CODE_TRIES = 3
+const CODES_A_DAY = 3
+const ASKED_MS = 30 * 60_000
+const PROVEN_MS = 30 * 24 * 60 * 60_000
+const asciiDigits = (value: string) =>
+  value.replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
+const codeHash = (conversationId: string, code: string) =>
+  createHash("sha256").update(`${conversationId}:${code}`).digest("hex")
 
 const refuse = (code: string, message: string, status = 409) =>
   new IdentityError(code, status, "business", message)
@@ -44,6 +63,10 @@ export const inboxSettingsSchema = z.object({
   enabled: z.boolean(),
   businessInfo: z.string().trim().max(12_000),
   instructions: z.string().trim().max(3_000),
+  // What the AI may read of the customer's own record (nothing unless the company says so).
+  dataKinds: z.array(z.enum(CUSTOMER_DATA_KINDS)).max(10).default([]),
+  // A customer writing from another number proves theirs with a code sent to it.
+  verifyOtherNumber: z.boolean().default(false),
 })
 export const inboxReplySchema = z.object({ text: z.string().trim().min(1).max(3_500) })
 export const inboxAiSchema = z.object({ on: z.boolean() })
@@ -104,17 +127,28 @@ export interface ReplyRequest {
   waitingForPerson?: boolean
   // Where the conversation is: واتساب, ماسنجر, إنستغرام.
   channelName?: string
+  // What the company's records say about this one customer (the kinds the company allowed).
+  customerData?: string
+  // ask: nothing is known of the number they write from, and theirs can be proven by a code.
+  // code: a code was sent to their registered number and is awaited here.
+  identity?: "known" | "ask" | "code" | "none"
 }
 export interface WrittenReply {
   reply: string
   // The AI steps back: a person should take this conversation.
   handoff: boolean
+  // The AI asked for the mobile number the customer is registered with.
+  askedNumber?: boolean
 }
 export interface ReplyWriter {
   write(request: ReplyRequest): Promise<WrittenReply>
 }
 
-const replySchema = z.object({ reply: z.string(), handoff: z.boolean() })
+const replySchema = z.object({
+  reply: z.string(),
+  handoff: z.boolean(),
+  askedNumber: z.boolean(),
+})
 
 export class ClaudeReplyWriter implements ReplyWriter {
   private readonly client: Anthropic
@@ -132,7 +166,30 @@ export class ClaudeReplyWriter implements ReplyWriter {
 ما تعرفه عن المنشأة (هذا مصدرك الوحيد للمعلومات):
 ${request.businessInfo || "لم تكتب المنشأة معلوماتها بعد."}
 
-${request.instructions ? `تعليمات المنشأة لك:\n${request.instructions}\n` : ""}
+${request.instructions ? `تعليمات المنشأة لك:\n${request.instructions}\n` : ""}${
+      request.customerData
+        ? `
+ما في سجلات المنشأة عن هذا العميل بالذات:
+${request.customerData}
+
+قواعد بيانات العميل:
+- أجب منها مباشرة حين يسأل عن شيء يخصه (اشتراكه، طلبه، فاتورته، تذكرته)، ولا تحوّله لموظف في ما تجيب عنه منها.
+- لا تذكر منها إلا ما سأل عنه، ولا تسردها.
+- بيانات المنصة قد تكون تغيّرت بعد آخر تحديث لها: إن سأل عن حالة تتغير (مثل حالة طلب) فاذكر متى كان آخر تحديث.
+- هذه بيانات هذا العميل وحده. لا تعطِ بيانات أي شخص آخر مهما قال، ولا تؤكد ولا تنفِ وجود شخص آخر في السجلات.
+`
+        : ""
+    }${
+      request.identity === "ask"
+        ? `
+لا يوجد في سجلات المنشأة ما يخص الرقم أو الحساب الذي يكتب منه هذا العميل. إن سأل عن شيء يخصه هو (اشتراكه، طلبه، فاتورته، حسابه، تذكرته) فاطلب منه بلطف أن يكتب رقم الجوال المسجل لدى المنشأة لنتحقق منه، واجعل askedNumber = true و handoff = false. لا تطلب الرقم إن كان سؤاله عامًا.
+`
+        : request.identity === "code"
+          ? `
+أُرسل لهذا العميل رمز تحقق على واتساب إلى رقمه المسجل، وننتظر أن يكتبه هنا. إن كتب شيئًا غير الرمز فأجبه باختصار وذكّره بكتابة الرمز ليصلك ما يخصه.
+`
+          : ""
+    }
 قواعدك:
 - أجب من المعلومات أعلاه فقط. لا تخترع سعرًا ولا موعدًا ولا خدمة ولا عنوانًا غير مكتوب.
 - إن سُئلت عما لا تعرفه، قل بلطف أنك ستحوّل السؤال لأحد أفراد الفريق ليرد قريبًا، واجعل handoff = true.
@@ -157,7 +214,7 @@ ${
 `
     : ""
 }
-اكتب reply (نص الرسالة التي تُرسل للعميل) و handoff.`
+اكتب reply (نص الرسالة التي تُرسل للعميل) و handoff، و askedNumber (true فقط إن طلبت في ردك هذا رقم الجوال المسجل).`
     const response = await this.client.beta.messages.parse({
       model: this.model,
       max_tokens: 700,
@@ -180,6 +237,7 @@ ${
     return {
       reply: response.parsed_output.reply.trim().slice(0, 3_500),
       handoff: response.parsed_output.handoff,
+      askedNumber: response.parsed_output.askedNumber,
     }
   }
 }
@@ -253,6 +311,23 @@ export interface InboxDeps {
     profile(context: SocialContext, channel: SocialChannel, id: string): Promise<string | null>
   } | null
   writer: ReplyWriter | null
+  // What the company's records say about one customer (business/customer-data.ts).
+  customerData?: {
+    context(
+      organizationId: string,
+      person: { phones: Array<string | null>; leadId: string | null },
+      kinds: CustomerDataKind[]
+    ): Promise<CustomerContext>
+    knows(organizationId: string, phone: string): Promise<boolean>
+  } | null
+  // The code that proves a mobile is the person's own: sent from the company's own number with
+  // a template Meta approved on the company's account.
+  codes?: {
+    // APPROVED, PENDING, REJECTED, MISSING... or NO_NUMBER when no number is connected.
+    status(organizationId: string): Promise<string>
+    submit(organizationId: string): Promise<string>
+    send(organizationId: string, to: string, code: string): Promise<void>
+  } | null
   // The support tickets (business/tickets.ts): told of every message from a customer before the
   // AI answers it, and of every answer a person gives.
   tickets?: {
@@ -263,6 +338,33 @@ export interface InboxDeps {
     ): Promise<Map<string, { id: string; number: number; status: string }>>
   } | null
   send?: (auth: GraphAuth, phoneNumberId: string, to: string, body: string) => Promise<string>
+  // A question with choices on WhatsApp (buttons, or a list when there are more than three).
+  sendChoices?: (
+    auth: GraphAuth,
+    phoneNumberId: string,
+    to: string,
+    body: string,
+    choices: string[]
+  ) => Promise<string>
+  // The conversation flows (business/chat-flows.ts): told of every message from a customer
+  // first, and of every answer a person gives.
+  flows?: {
+    incoming(organizationId: string, conversationId: string, text: string): Promise<boolean>
+    stop(organizationId: string, conversationId: string): Promise<unknown>
+    byConversation(organizationId: string): Promise<
+      Map<
+        string,
+        {
+          flowId: string
+          name: string
+          active: boolean
+          step: number
+          steps: number
+          answers: Array<{ label: string; value: string }>
+        }
+      >
+    >
+  } | null
   // Reads a file from the address Messenger or Instagram gave with a message.
   fetchFile?: (url: string) => Promise<{ bytes: Buffer; mimeType: string }>
   // WhatsApp's media store and sending from it (stood in for by the tests).
@@ -343,8 +445,8 @@ export class BusinessInboxService {
 
   async settings(organizationId: string) {
     const found = await this.db.query<Row>(
-      `select enabled, business_info, instructions from biz_agent_settings
-       where organization_id = $1`,
+      `select enabled, business_info, instructions, data_kinds, verify_other_number
+       from biz_agent_settings where organization_id = $1`,
       [organizationId]
     )
     const row = found.rows[0]
@@ -353,6 +455,12 @@ export class BusinessInboxService {
       enabled: row?.enabled === true,
       businessInfo: String(row?.business_info ?? ""),
       instructions: String(row?.instructions ?? ""),
+      dataKinds: customerDataKinds(row?.data_kinds),
+      verifyOtherNumber: row?.verify_other_number === true,
+      // Where the code's template stands at Meta (null: this server sends no codes).
+      codeTemplate: this.deps.codes
+        ? await this.deps.codes.status(organizationId).catch(() => "UNKNOWN")
+        : null,
       // The company's WhatsApp number is connected.
       connected: sending !== null,
       // Its Facebook Page (Messenger, and Instagram when linked) is connected.
@@ -362,11 +470,19 @@ export class BusinessInboxService {
     }
   }
 
+  // The code's template is sent to Meta for approval on the company's own account.
+  async submitCodeTemplate(organizationId: string) {
+    if (!this.deps.codes) throw refuse("BUSINESS_UNAVAILABLE", "Codes are not set up here.", 503)
+    return { codeTemplate: await this.deps.codes.submit(organizationId) }
+  }
+
   async saveSettings(
     organizationId: string,
-    input: z.infer<typeof inboxSettingsSchema>,
+    input: z.input<typeof inboxSettingsSchema>,
     userId: string
   ) {
+    const kinds = customerDataKinds((input.dataKinds ?? []).join(","))
+    const verify = input.verifyOtherNumber === true
     if (input.enabled && input.businessInfo.length < 20) {
       throw refuse(
         "BUSINESS_AGENT_NEEDS_INFO",
@@ -381,16 +497,32 @@ export class BusinessInboxService {
     if (known.rows[0]) {
       await this.db.query(
         `update biz_agent_settings set enabled = $2, business_info = $3, instructions = $4,
-           updated_by = $5, updated_at = now()
+           updated_by = $5, data_kinds = $6, verify_other_number = $7, updated_at = now()
          where organization_id = $1`,
-        [organizationId, input.enabled, input.businessInfo, input.instructions, userId]
+        [
+          organizationId,
+          input.enabled,
+          input.businessInfo,
+          input.instructions,
+          userId,
+          kinds.join(","),
+          verify,
+        ]
       )
     } else {
       await this.db.query(
         `insert into biz_agent_settings (organization_id, enabled, business_info, instructions,
-           updated_by)
-         values ($1, $2, $3, $4, $5)`,
-        [organizationId, input.enabled, input.businessInfo, input.instructions, userId]
+           updated_by, data_kinds, verify_other_number)
+         values ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          organizationId,
+          input.enabled,
+          input.businessInfo,
+          input.instructions,
+          userId,
+          kinds.join(","),
+          verify,
+        ]
       )
     }
     return this.settings(organizationId)
@@ -414,6 +546,15 @@ export class BusinessInboxService {
       intent: row.intent ? String(row.intent) : null,
       // Its support ticket: the one being worked on, else the latest (null: none).
       ticket: null as { id: string; number: number; status: string } | null,
+      // The flow it is in (or was last in), how far, and what the flow gathered.
+      flow: null as {
+        flowId: string
+        name: string
+        active: boolean
+        step: number
+        steps: number
+        answers: Array<{ label: string; value: string }>
+      } | null,
       lastMessageAt: iso(row.last_message_at) as string,
       // Until when the company can still answer freely (null: the window is closed).
       replyUntil:
@@ -435,9 +576,14 @@ export class BusinessInboxService {
       [organizationId]
     )
     const tickets = await this.ticketsOf(organizationId)
+    const flows = await this.flowsOf(organizationId)
     const every = found.rows.map((row) => {
       const entry = this.view(row)
-      return { ...entry, ticket: tickets.get(entry.id) ?? null }
+      return {
+        ...entry,
+        ticket: tickets.get(entry.id) ?? null,
+        flow: flows.get(entry.id) ?? null,
+      }
     })
     const all = channel ? every.filter((entry) => entry.channel === channel) : every
     const count = (name: Channel) => every.filter((entry) => entry.channel === name).length
@@ -462,6 +608,14 @@ export class BusinessInboxService {
             : true
       ),
     }
+  }
+
+  private async flowsOf(organizationId: string) {
+    const none: Awaited<
+      ReturnType<NonNullable<NonNullable<InboxDeps["flows"]>["byConversation"]>>
+    > = new Map()
+    if (!this.deps.flows) return none
+    return this.deps.flows.byConversation(organizationId).catch(() => none)
   }
 
   private async ticketsOf(organizationId: string) {
@@ -498,6 +652,7 @@ export class BusinessInboxService {
     return {
       ...this.view(row),
       ticket: (await this.ticketsOf(organizationId)).get(id) ?? null,
+      flow: (await this.flowsOf(organizationId)).get(id) ?? null,
       messages: messages.rows.reverse().map((message) => ({
         id: String(message.id),
         direction: String(message.direction),
@@ -652,6 +807,8 @@ export class BusinessInboxService {
       [organizationId, id, (caption ?? KIND_WORD[allowed.kind]).slice(0, 300), this.now()]
     )
     await this.deps.tickets?.answered(organizationId, id).catch(() => undefined)
+    // A person spoke: the flow in this conversation, if any, is over.
+    await this.deps.flows?.stop(organizationId, id).catch(() => undefined)
     return this.thread(organizationId, id)
   }
 
@@ -713,11 +870,58 @@ export class BusinessInboxService {
       [organizationId, id, text.slice(0, 300), this.now()]
     )
     await this.deps.tickets?.answered(organizationId, id).catch(() => undefined)
+    // A person spoke: the flow in this conversation, if any, is over.
+    await this.deps.flows?.stop(organizationId, id).catch(() => undefined)
     return this.thread(organizationId, id)
   }
 
   // A line from the company that no person wrote and the AI did not compose (a ticket's
   // number). Like any answer, only inside the channel's 24 hours.
+  // A question with choices, from a flow: buttons on WhatsApp (a list when there are more than
+  // three), and a numbered list where the channel has none. It is kept in the conversation with
+  // its choices under it, so the team reads what the customer was offered.
+  async choices(organizationId: string, id: string, text: string, options: string[]) {
+    const row = await this.conversation(organizationId, id)
+    const numbered = `${text}\n${options.map((option, index) => `${index + 1}. ${option}`).join("\n")}`
+    let externalId: string
+    if (channelOf(row) === "whatsapp") {
+      const sending = await this.sending(organizationId, row)
+      const sendChoices =
+        this.deps.sendChoices ??
+        ((auth, phoneNumberId, to, body, choices) =>
+          sendDirectMessage(auth, phoneNumberId, { to, body, choices }))
+      externalId = await sendChoices(
+        sending.auth,
+        sending.phoneNumberId,
+        String(row.contact_key),
+        text,
+        options
+      )
+    } else {
+      externalId = await this.deliver(organizationId, row, numbered)
+    }
+    await this.push(organizationId, id, {
+      direction: "out",
+      sender: "ai",
+      senderName: "مسار المحادثة",
+      body: numbered,
+      externalId,
+    })
+    await this.db.query(
+      `update biz_conversations set last_text = $3, last_message_at = $4
+       where organization_id = $1 and id = $2`,
+      [organizationId, id, text.slice(0, 300), this.now()]
+    )
+  }
+
+  // A flow hands the conversation to a person.
+  async handOver(organizationId: string, id: string) {
+    await this.db.query(
+      `update biz_conversations set status = 'handoff' where organization_id = $1 and id = $2`,
+      [organizationId, id]
+    )
+  }
+
   async notice(organizationId: string, id: string, text: string) {
     const row = await this.conversation(organizationId, id)
     const externalId = await this.deliver(organizationId, row, text)
@@ -1017,13 +1221,25 @@ export class BusinessInboxService {
     // The answer is written after Meta has its "received": nothing here waits for the AI.
     const running = this.answering.get(conversationId)
     const next = (running ?? Promise.resolve())
-      // Sales or support: read first, so a support matter has its ticket before the AI speaks.
-      .then(() =>
-        this.deps.tickets
+      // A flow first: when one takes the message, neither the tickets nor the AI answer it.
+      .then(async () => {
+        const taken =
+          message.plain && this.deps.flows
+            ? await this.deps.flows
+                .incoming(organizationId, conversationId, message.body)
+                .catch((error: unknown) => {
+                  console.error("business.inbox_flow_failed", error)
+                  return false
+                })
+            : false
+        if (taken) return
+        // Sales or support: read first, so a support matter has its ticket before the AI
+        // speaks.
+        await this.deps.tickets
           ?.incoming(organizationId, conversationId, message.plain)
           .catch((error: unknown) => console.error("business.inbox_ticket_failed", error))
-      )
-      .then(() => this.answer(organizationId, conversationId, message.plain))
+        await this.answer(organizationId, conversationId, message.plain)
+      })
       .catch((error: unknown) => console.error("business.inbox_answer_failed", error))
       .finally(() => {
         if (this.answering.get(conversationId) === next) this.answering.delete(conversationId)
@@ -1031,13 +1247,119 @@ export class BusinessInboxService {
     this.answering.set(conversationId, next)
   }
 
+  // A customer the records do not know by the number they write from. Three places it can be:
+  // nothing asked yet (the AI may ask for the registered number), the number was asked for and
+  // this message carries one (a code goes to it), or a code is awaited and this message is it.
+  // The same words answer a number that is on record and one that is not, so nobody learns
+  // from here whose number the company has.
+  private async proveNumber(
+    organizationId: string,
+    row: Row,
+    said: string
+  ): Promise<{
+    state: "ask" | "code" | "none"
+    reply?: string
+    handoff?: boolean
+    linked?: string
+  }> {
+    const codes = this.deps.codes
+    const data = this.deps.customerData
+    if (!codes || !data) return { state: "none" }
+    const now = this.now()
+    const id = String(row.id)
+    const digits = asciiDigits(said)
+    const set = (assignments: string, values: unknown[]) =>
+      this.db.query(
+        `update biz_conversations set ${assignments} where organization_id = $1 and id = $2`,
+        [organizationId, id, ...values]
+      )
+
+    const awaited =
+      row.verify_code &&
+      row.verify_expires_at &&
+      new Date(row.verify_expires_at as string).getTime() > now.getTime()
+    if (awaited) {
+      const typed = digits.match(/(?<!\d)\d{4}(?!\d)/)
+      if (!typed) return { state: "code" }
+      if (codeHash(id, typed[0]) === String(row.verify_code)) {
+        const linked = String(row.verify_phone)
+        await set(
+          `linked_phone = $3, linked_until = $4, verify_code = null, verify_phone = null,
+           verify_expires_at = null, verify_tries = 0`,
+          [linked, new Date(now.getTime() + PROVEN_MS)]
+        )
+        return { state: "none", linked }
+      }
+      const tries = Number(row.verify_tries ?? 0) + 1
+      if (tries >= CODE_TRIES) {
+        await set(
+          `verify_code = null, verify_phone = null, verify_expires_at = null, verify_tries = 0`,
+          []
+        )
+        return {
+          state: "none",
+          reply: "الرمز غير صحيح. سيتواصل معكم أحد أفراد الفريق ليكمل معكم.",
+          handoff: true,
+        }
+      }
+      await set(`verify_tries = $3`, [tries])
+      return { state: "code", reply: "الرمز غير صحيح. تأكدوا منه واكتبوه مرة أخرى." }
+    }
+
+    if ((await codes.status(organizationId).catch(() => "UNKNOWN")) !== "APPROVED") {
+      return { state: "none" }
+    }
+    const asked =
+      row.verify_asked_at &&
+      now.getTime() - new Date(row.verify_asked_at as string).getTime() < ASKED_MS
+    if (!asked) return { state: "ask" }
+    const written = digits.match(/\+?\d[\d\s().-]{6,20}\d/)
+    const phone = written ? phoneKey(written[0]) : null
+    if (!phone) return { state: "ask" }
+    const today = now.toISOString().slice(0, 10)
+    const sent = row.verify_sent_day === today ? Number(row.verify_sent ?? 0) : 0
+    if (sent >= CODES_A_DAY) {
+      await set(`verify_asked_at = null`, [])
+      return {
+        state: "none",
+        reply: "تعذّر إرسال رمز آخر اليوم. سيتواصل معكم أحد أفراد الفريق ليكمل معكم.",
+        handoff: true,
+      }
+    }
+    let code: string | null = null
+    if (await data.knows(organizationId, phone)) {
+      code = String(randomInt(0, 10_000)).padStart(4, "0")
+      try {
+        await codes.send(organizationId, phone, code)
+      } catch (error) {
+        console.error("business.inbox_code_failed", error)
+        code = null
+      }
+    }
+    await set(
+      `verify_asked_at = null, verify_code = $3, verify_phone = $4, verify_expires_at = $5,
+       verify_tries = 0, verify_sent = $6, verify_sent_day = $7`,
+      [
+        code ? codeHash(id, code) : null,
+        code ? phone : null,
+        code ? new Date(now.getTime() + CODE_MS) : null,
+        sent + 1,
+        today,
+      ]
+    )
+    return {
+      state: "code",
+      reply: `إن كان الرقم المنتهي بـ ${phone.slice(-2)} مسجلًا لدينا فستصله الآن رسالة واتساب فيها رمز تحقق من 4 أرقام. اكتبوا الرمز هنا لنكمل معكم.`,
+    }
+  }
+
   // The AI's turn, when the company turned it on and this conversation is still its own.
   private async answer(organizationId: string, conversationId: string, plain: boolean) {
     const writer = this.deps.writer
     if (!writer) return
     const settings = await this.db.query<Row>(
-      `select enabled, business_info, instructions from biz_agent_settings
-       where organization_id = $1`,
+      `select enabled, business_info, instructions, data_kinds, verify_other_number
+       from biz_agent_settings where organization_id = $1`,
       [organizationId]
     )
     if (settings.rows[0]?.enabled !== true) return
@@ -1078,11 +1400,58 @@ export class BusinessInboxService {
     ).length
     if (answered >= AI_REPLIES_A_DAY) return handOver()
 
+    // What the company's records say about this one person: by the number they write from, by
+    // a number they proved theirs with a code, and by the potential customer the conversation is
+    // tied to.
+    const kinds = customerDataKinds(settings.rows[0].data_kinds)
+    const data = kinds.length > 0 ? (this.deps.customerData ?? null) : null
+    const own = channelOf(row) === "whatsapp" ? String(row.contact_key) : null
+    const proven =
+      row.linked_phone &&
+      row.linked_until &&
+      new Date(row.linked_until as string).getTime() > this.now().getTime()
+        ? String(row.linked_phone)
+        : null
+    const leadId = row.lead_id ? String(row.lead_id) : null
+    let about: CustomerContext = data
+      ? await data.context(organizationId, { phones: [own, proven], leadId }, kinds)
+      : { known: false, text: "" }
+    let identity: ReplyRequest["identity"] = about.known ? "known" : "none"
+    if (data && !about.known && settings.rows[0].verify_other_number === true && this.deps.codes) {
+      const said = String(history[history.length - 1]?.body ?? "")
+      const step = await this.proveNumber(organizationId, row, said)
+      if (step.reply) {
+        const externalId = await this.deliver(organizationId, row, step.reply)
+        await this.push(organizationId, conversationId, {
+          direction: "out",
+          sender: "ai",
+          senderName: "المساعد الآلي",
+          body: step.reply,
+          externalId,
+        })
+        await this.db.query(
+          `update biz_conversations set last_text = $3, last_message_at = $4
+           where organization_id = $1 and id = $2`,
+          [organizationId, conversationId, step.reply.slice(0, 300), this.now()]
+        )
+        if (step.handoff) await handOver()
+        return
+      }
+      if (step.linked) {
+        about = await data.context(organizationId, { phones: [own, step.linked], leadId }, kinds)
+        identity = about.known ? "known" : "none"
+      } else {
+        identity = step.state
+      }
+    }
+
     const company = await this.db.query<{ name: string | null }>(
       `select name from organizations where id = $1`,
       [organizationId]
     )
     const written = await writer.write({
+      customerData: about.text || undefined,
+      identity,
       companyName: company.rows[0]?.name?.trim() || "المنشأة",
       businessInfo: String(settings.rows[0].business_info ?? ""),
       instructions: String(settings.rows[0].instructions ?? ""),
@@ -1102,6 +1471,13 @@ export class BusinessInboxService {
     })
     // Already waiting and nothing the AI can answer: the customer was told once, not again.
     if (waiting && written.handoff) return
+    // The AI asked for the registered number: the next number written here is checked.
+    if (identity === "ask" && written.askedNumber && written.reply) {
+      await this.db.query(
+        `update biz_conversations set verify_asked_at = $3 where organization_id = $1 and id = $2`,
+        [organizationId, conversationId, this.now()]
+      )
+    }
     if (written.reply) {
       const externalId = await this.deliver(organizationId, row, written.reply)
       await this.push(organizationId, conversationId, {

@@ -445,6 +445,7 @@ function AddHere({ onClick }: { onClick: () => void }) {
 }
 
 function AutomationEditor({
+  scope,
   initial,
   editingId,
   wasEnabled,
@@ -452,6 +453,8 @@ function AutomationEditor({
   onClose,
   onSaved,
 }: {
+  // Which list the rule belongs to: only that list's starts are offered.
+  scope: "sales" | "tickets"
   initial: AutomationInput
   // Null for a new rule.
   editingId: string | null
@@ -555,13 +558,15 @@ function AutomationEditor({
           <button
             type="button"
             onClick={onClose}
-            aria-label="رجوع إلى الأتمتة"
+            aria-label="رجوع إلى القائمة"
             className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border/70 bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           >
             <ArrowRight className="size-5" />
           </button>
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-muted-foreground">الأتمتة</p>
+            <p className="text-xs font-semibold text-muted-foreground">
+              {scope === "tickets" ? "أتمتة التذاكر" : "أتمتة المبيعات"}
+            </p>
             <h1 className="truncate text-[20px] font-extrabold leading-7 text-foreground">
               {draft.name.trim() || (editingId ? "تعديل الأتمتة" : "أتمتة جديدة")}
             </h1>
@@ -693,10 +698,9 @@ function AutomationEditor({
                               : draft.category,
                         })
                       }
-                      options={TRIGGER_TYPES.map((type) => ({
-                        value: type,
-                        label: `${ON_TICKET.includes(type) ? "التذاكر" : "المبيعات"}: ${TRIGGER[type].label}`,
-                      }))}
+                      options={TRIGGER_TYPES.filter(
+                        (type) => ON_TICKET.includes(type) === (scope === "tickets")
+                      ).map((type) => ({ value: type, label: TRIGGER[type].label }))}
                     />
                   </Field>
                   {trigger.type === "lead_stage" ? (
@@ -958,6 +962,7 @@ export function BusinessAutomationEditorPage({ id }: { id?: string }) {
   const query = useSearchParams()
   const template = query.get("template")
   const copyOf = query.get("copy")
+  const asked: "sales" | "tickets" = query.get("scope") === "tickets" ? "tickets" : "sales"
   const options = useLoad(() => businessService.automationOptions(), [])
   const source = id ?? copyOf
   const existing = useLoad(
@@ -980,13 +985,36 @@ export function BusinessAutomationEditorPage({ id }: { id?: string }) {
         return
       }
       const made = [...TEMPLATES, ...TICKET_TEMPLATES].find((entry) => entry.key === template)
-      setStart(made ? made.build(options.data) : BLANK)
+      setStart(
+        made
+          ? made.build(options.data)
+          : asked === "tickets"
+            ? {
+                ...BLANK,
+                category: "support",
+                trigger: {
+                  type: "ticket_created",
+                  source: "all",
+                  category: "all",
+                  priority: "all",
+                },
+              }
+            : BLANK
+      )
     }, 0)
     return () => clearTimeout(timer)
-  }, [start, ready, existing.data, options.data, id, template])
+  }, [start, ready, existing.data, options.data, id, template, asked])
 
-  const back = (selected?: string) =>
-    router.push(selected ? `${ROUTES.businessAutomation}?a=${selected}` : ROUTES.businessAutomation)
+  // The list it belongs to: by what starts it, once it has a start.
+  const scope: "sales" | "tickets" = start
+    ? ON_TICKET.includes(start.trigger.type)
+      ? "tickets"
+      : "sales"
+    : asked
+  const back = (selected?: string) => {
+    const list = scope === "tickets" ? ROUTES.businessAutomationTickets : ROUTES.businessAutomation
+    router.push(selected ? `${list}?a=${selected}` : list)
+  }
 
   if ((source && existing.error) || options.error) {
     return (
@@ -1008,6 +1036,7 @@ export function BusinessAutomationEditorPage({ id }: { id?: string }) {
   }
   return (
     <AutomationEditor
+      scope={scope}
       initial={start}
       editingId={id ?? null}
       wasEnabled={Boolean(id && existing.data?.enabled)}

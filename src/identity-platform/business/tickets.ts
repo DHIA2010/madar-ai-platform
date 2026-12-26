@@ -1277,6 +1277,45 @@ export class BusinessTicketsService {
     return this.get(organizationId, saved.id)
   }
 
+  // A conversation flow opens a ticket with what it gathered (business/chat-flows.ts). A
+  // conversation with a ticket still being worked on gets the gathered lines as a note on it.
+  async openFromFlow(
+    organizationId: string,
+    conversationId: string,
+    ticket: { subject: string; details: string; owner: string | null }
+  ) {
+    const chat = await this.conversation(organizationId, conversationId)
+    const active = this.latestOf(await this.ticketsOf(organizationId, conversationId), [
+      "new",
+      "open",
+      "waiting",
+    ])
+    if (active) {
+      if (ticket.details) {
+        await this.event(organizationId, String(active.id), "note", ticket.details, "مسار المحادثة")
+      }
+      return { id: String(active.id) }
+    }
+    const read = readTicketByRule(`${ticket.subject} ${ticket.details}`)
+    const saved = await this.openFromChat(
+      organizationId,
+      chat,
+      { ...read, subject: ticket.subject, summary: ticket.details },
+      "rule"
+    )
+    if (ticket.owner) {
+      await this.db.query(
+        `update biz_tickets set owner_name = $3 where organization_id = $1 and id = $2`,
+        [organizationId, saved.id, ticket.owner]
+      )
+    }
+    await this.db.query(
+      `update biz_conversations set intent = 'support' where organization_id = $1 and id = $2`,
+      [organizationId, conversationId]
+    )
+    return { id: saved.id }
+  }
+
   // The ticket of each conversation, for the inbox's list: the one being worked on, else the
   // latest.
   async byConversation(organizationId: string) {

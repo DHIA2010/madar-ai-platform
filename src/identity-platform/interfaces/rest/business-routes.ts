@@ -41,6 +41,12 @@ import {
   inboxSocialChooseSchema,
   inboxSettingsSchema,
 } from "../../business/inbox"
+import { flowEnabledSchema, flowInputSchema, flowStartSchema } from "../../business/chat-flows"
+import {
+  billingEventSchema,
+  billingSettingsSchema,
+  paymentRecordSchema,
+} from "../../business/billing"
 import {
   ticketCreateSchema,
   ticketListSchema,
@@ -149,6 +155,36 @@ export async function handlePublicBusinessRoute(input: {
     if (!saved) return send(404, { code: "BUSINESS_KEY_UNKNOWN", message: "Unknown key." })
     return send(saved.created ? 201 : 200, { ok: true, id: saved.id, number: saved.number })
   }
+  // The billing address: the company's platform says a subscription started, was paid, was
+  // refunded or ended. The secret key in the address names the company; a message is taken in
+  // once, by its own id.
+  const billing = path.match(/^\/billing\/(mbs_[0-9a-f]{48})$/)
+  if (method === "POST" && billing) {
+    if (!service?.billing) return send(503, unavailable)
+    if (!(await input.limit("business_billing", 300, 60_000))) {
+      return send(429, { code: "BUSINESS_RATE_LIMITED", message: "Too many requests." })
+    }
+    const organizationId = await service.billing.organizationOf(billing[1])
+    if (!organizationId) return send(404, { code: "BUSINESS_KEY_UNKNOWN", message: "Unknown key." })
+    const taken = await service.billing.ingest(
+      organizationId,
+      billingEventSchema.parse(await input.readJsonBody())
+    )
+    return send(taken.status === "error" ? 500 : 200, { ok: taken.status !== "error", ...taken })
+  }
+  // Who is signed in to the company's platform, with the facts it chose to send about them.
+  const person = path.match(/^\/identify\/(mbk_[0-9a-f]{24})$/)
+  if (method === "POST" && person) {
+    if (!service?.customerData) return send(503, unavailable)
+    if (!(await input.limit("business_identify", 120, 60_000))) {
+      return send(429, { code: "BUSINESS_RATE_LIMITED", message: "Too many requests." })
+    }
+    const kept = await service.customerData.identify(
+      person[1],
+      ticketSubmitSchema.parse(await input.readJsonBody())
+    )
+    return send(kept ? 200 : 404, kept ? { ok: true } : { code: "BUSINESS_KEY_UNKNOWN" })
+  }
   return false
 }
 
@@ -161,6 +197,7 @@ const PRO_PATHS = [
   "/automations",
   "/insights",
   "/tickets",
+  "/chat-flows",
 ]
 
 // Every /v1/business/* route. The subscription is checked before this (app-access.ts: it comes
@@ -404,6 +441,25 @@ export async function handleBusinessRoute(input: {
         )
       )
     }
+    // An employee starts a flow in a conversation, or ends the one running there.
+    const flowIn = path.match(new RegExp(`^/inbox/${UUID}/flow$`))
+    if (flowIn && service.chatFlows) {
+      requireManage()
+      if (method === "POST") {
+        const { flowId } = flowStartSchema.parse(await body())
+        await service.chatFlows.start(org, flowIn[1], flowId)
+        return send(200, await inbox.thread(org, flowIn[1]))
+      }
+      if (method === "DELETE") {
+        await service.chatFlows.stop(org, flowIn[1])
+        return send(200, await inbox.thread(org, flowIn[1]))
+      }
+    }
+    // The code that proves a customer's number: its template goes to Meta for approval.
+    if (path === "/inbox/settings/code-template" && method === "POST") {
+      requireManage()
+      return send(200, await inbox.submitCodeTemplate(org))
+    }
     if (path === "/inbox/settings") {
       if (method === "GET") return send(200, await inbox.settings(org))
       if (method === "PUT") {
@@ -586,7 +642,19 @@ export async function handleBusinessRoute(input: {
   }
   const lead = path.match(new RegExp(`^/leads/${UUID}$`))
   if (lead) {
-    if (method === "GET") return send(200, await service.lead(org, lead[1]))
+    if (method === "GET") {
+      const detail = (await service.lead(org, lead[1])) as Record<string, unknown>
+      const who = (detail.lead ?? detail) as { phone?: string | null; email?: string | null }
+      return send(200, {
+        ...detail,
+        // What the company's own platform last said about this person (`platform` is already
+        // the ad platform the lead came from).
+        platformData:
+          (await service.customerData
+            ?.platformProfile(org, who.phone ?? null, who.email ?? null)
+            .catch(() => null)) ?? null,
+      })
+    }
     requireManage()
     if (method === "PATCH") {
       return send(
@@ -658,6 +726,76 @@ export async function handleBusinessRoute(input: {
     return send(200, await service.importRows(org, sheet))
   }
 
+  // مسارات المحادثة: the paths the company draws for its conversations.
+  const chatFlows = service.chatFlows
+  if (path === "/chat-flows" || path.startsWith("/chat-flows/")) {
+    if (!chatFlows) return send(503, unavailable)
+    if (method === "GET" && path === "/chat-flows") return send(200, await chatFlows.list(org))
+    const oneFlow = path.match(new RegExp(`^/chat-flows/${UUID}(/enabled)?$`))
+    if (method === "GET" && oneFlow && !oneFlow[2]) {
+      return send(200, await chatFlows.get(org, oneFlow[1]))
+    }
+    requireManage()
+    if (method === "POST" && path === "/chat-flows") {
+      return send(201, await chatFlows.create(org, flowInputSchema.parse(await body())))
+    }
+    if (oneFlow) {
+      if (oneFlow[2] && method === "PUT") {
+        const { enabled } = flowEnabledSchema.parse(await body())
+        return send(200, await chatFlows.setEnabled(org, oneFlow[1], enabled))
+      }
+      if (!oneFlow[2] && method === "PUT") {
+        return send(
+          200,
+          await chatFlows.update(org, oneFlow[1], flowInputSchema.parse(await body()))
+        )
+      }
+      if (!oneFlow[2] && method === "DELETE") {
+        return send(200, await chatFlows.remove(org, oneFlow[1]))
+      }
+    }
+    return false
+  }
+  // المدفوعات: what was paid, what is coming, and the settings of the billing address.
+  const billing = service.billing
+  if (billing && (path === "/payments" || path.startsWith("/payments/"))) {
+    if (method === "GET" && path === "/payments") return send(200, await billing.overview(org))
+    if (path === "/payments/settings") {
+      if (method === "GET") {
+        return send(200, {
+          ...(await billing.settings(org)),
+          billingUrl: `${input.publicOrigin}/v1/public/business/billing/`,
+        })
+      }
+      requireManage()
+      if (method === "PUT") {
+        return send(200, await billing.saveSettings(org, billingSettingsSchema.parse(await body())))
+      }
+    }
+    requireManage()
+    if (method === "POST" && path === "/payments/settings/key") {
+      return send(200, await billing.newKey(org))
+    }
+    if (method === "POST" && path === "/payments") {
+      return send(
+        201,
+        await billing.record(org, paymentRecordSchema.parse(await body()), actor.userId)
+      )
+    }
+    const judged = path.match(new RegExp(`^/payments/${UUID}/(approve|reject)$`))
+    if (method === "POST" && judged) {
+      return send(
+        200,
+        judged[2] === "approve"
+          ? await billing.approve(org, judged[1], actor.userId)
+          : await billing.reject(org, judged[1], actor.userId)
+      )
+    }
+    const refund = path.match(new RegExp(`^/payments/${UUID}/refund$`))
+    if (method === "POST" && refund) return send(200, await billing.refund(org, refund[1]))
+    const held = path.match(new RegExp(`^/payments/events/${UUID}/dismiss$`))
+    if (method === "POST" && held) return send(200, await billing.dismiss(org, held[1]))
+  }
   // The subscriptions the company sells to its own customers.
   if (path.startsWith("/subscriptions") || path.startsWith("/plans")) {
     const subscriptions = input.subscriptions
