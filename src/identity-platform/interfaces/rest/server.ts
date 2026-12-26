@@ -1472,6 +1472,8 @@ export function createIdentityApiServer(
     attribution: LeadAttribution | null
     // When the lead really came (an older one being brought over); now when not said.
     leadAt?: Date | null
+    // Which of Madar's two products it came for.
+    product: "one" | "business"
   }) => {
     try {
       const account = (await container.platformSettings.get()).ownLeadsAccountEmail
@@ -1615,6 +1617,7 @@ export function createIdentityApiServer(
         }${tags.length > 0 ? ` (${tags.join(" · ").slice(0, 300)})` : ""}`,
         attribution: parsed<LeadAttribution | null>(row.attribution, null),
         leadAt: new Date(row.created_at),
+        product: business ? "business" : "one",
       })
       if (saved?.created) added += 1
       const lines = history.get(row.id)
@@ -2780,6 +2783,7 @@ export function createIdentityApiServer(
                 ? "مدار للأعمال: سجّل حسابًا جديدًا (تجربة مجانية)"
                 : "مدار ون: سجّل حسابًا جديدًا (تجربة مجانية)",
             attribution: command.attribution ?? null,
+            product: command.product === "business" ? "business" : "one",
           })
         }
         return send(201, registered)
@@ -3329,6 +3333,7 @@ export function createIdentityApiServer(
                     body.businessType ? ` (${BUSINESS_TYPE_LABEL[body.businessType]})` : ""
                   }`,
             attribution: body.attribution ?? null,
+            product: body.businessType === "b2b" ? "business" : "one",
           })
         }
         return send(201, { ok: true, id })

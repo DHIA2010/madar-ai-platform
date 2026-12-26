@@ -32,7 +32,13 @@ import { usePermissions } from "@/features/authentication"
 
 import { useLoad } from "../hooks/use-load"
 import { businessService } from "../services/business.service"
-import type { BusinessLeadListItem, LeadPlatform, LeadStatus, Paged } from "../types/business.types"
+import type {
+  BusinessLeadListItem,
+  LeadPlatform,
+  LeadProduct,
+  LeadStatus,
+  Paged,
+} from "../types/business.types"
 import { BizDialog, BizSelect, Field as FormField } from "./biz-dialog"
 import {
   CRM_NAME,
@@ -59,6 +65,7 @@ import {
   type ListView,
   NOBODY,
   OwnerAvatar,
+  ProductFlag,
   ReachButtons,
   StatTile,
   useKept,
@@ -124,6 +131,7 @@ export function BusinessLeadsPage() {
   const [typed, setTyped] = useState("")
   const [owner, setOwner] = useState<string>(ALL)
   const [platform, setPlatform] = useState<LeadPlatform | typeof ALL>(ALL)
+  const [product, setProduct] = useState<LeadProduct | typeof ALL>(ALL)
   const [range, setRange] = useState<DateRange | undefined>(undefined)
   const [focus, setFocus] = useState<Focus | null>(null)
   // A status, or (on Madar's own CRM) one of the company's own stages by its name.
@@ -151,6 +159,7 @@ export function BusinessLeadsPage() {
   const filters = {
     search: search || undefined,
     platform: fixedPlatform ?? (platform === ALL ? undefined : platform),
+    product: product === ALL ? undefined : product,
     owner: fixedOwner !== undefined ? fixedOwner || NOBODY : owner === ALL ? undefined : owner,
     campaign,
     startDate,
@@ -367,6 +376,12 @@ export function BusinessLeadsPage() {
               setPlatform(next)
               setPage(1)
             }}
+            // Offered only where the leads say which product they came for.
+            product={board.data?.products || product !== ALL ? product : undefined}
+            onProduct={(next) => {
+              setProduct(next)
+              setPage(1)
+            }}
           >
             <RangePicker
               range={range}
@@ -382,6 +397,7 @@ export function BusinessLeadsPage() {
                   setTyped("")
                   setOwner(ALL)
                   setPlatform(ALL)
+                  setProduct(ALL)
                   setRange(undefined)
                   setFocus(null)
                   setPage(1)
@@ -662,6 +678,7 @@ export function BusinessLeadsPage() {
                         </td>
                         <td className="max-w-56 px-4 py-3">
                           <SourceCell platform={lead.platform} campaign={lead.utmCampaign} />
+                          <ProductFlag product={lead.product} className="mt-1" />
                         </td>
                         <td className="px-4 py-3">
                           {ownStages && lead.statusLabel && before ? (

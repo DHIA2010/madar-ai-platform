@@ -30,7 +30,7 @@ import { type BusinessMetaLeadsService, META_LEADS_ORIGIN } from "./meta-leads"
 import { sampleBook } from "./sample"
 import type { BusinessSubscriptionsService } from "./subscriptions"
 import { BusinessTeamService } from "./team"
-import type { BusinessDealRow, BusinessInvoiceRow, BusinessLeadRow } from "./schemas"
+import type { BusinessDealRow, BusinessInvoiceRow, BusinessLeadRow, LeadProduct } from "./schemas"
 import {
   AD_PLATFORMS,
   amountOf,
@@ -266,6 +266,9 @@ function keysOf(row: CampaignPerformanceRow) {
   return [...new Set([normalizeUtmValue(row.name), normalizeUtmValue(externalId)])].filter(Boolean)
 }
 
+const productOf = (value: unknown): LeadProduct | null =>
+  value === "one" || value === "business" ? value : null
+
 type LeadRecord = {
   id: string
   origin: string
@@ -289,6 +292,8 @@ type LeadRecord = {
   referrer: string | null
   platform: LeadPlatform
   notes: string | null
+  // Which of Madar's two products it came for (Madar's own account only; null elsewhere).
+  product?: string | null
   lead_at: Date | string
   created_at: Date | string
 }
@@ -323,6 +328,7 @@ function leadView(row: LeadRecord) {
     referrer: row.referrer,
     platform: row.platform,
     notes: row.notes,
+    product: productOf(row.product),
     leadAt: iso(row.lead_at) as string,
   }
 }
@@ -458,10 +464,15 @@ function narrowDeals(
     search?: string
     owner?: string
     platform?: LeadPlatform
+    product?: LeadProduct
     startDate?: string
     endDate?: string
   }
 ) {
+  if (query.product) {
+    values.push(query.product)
+    where.push(`l.product = $${values.length}`)
+  }
   if (query.search) {
     values.push(`%${query.search}%`)
     const i = values.length
@@ -1178,6 +1189,7 @@ export class BusinessService {
       stage?: string
       scope?: "presales" | "all"
       platform?: LeadPlatform
+      product?: LeadProduct
       campaign?: string
       owner?: string
       startDate?: string
@@ -1203,6 +1215,7 @@ export class BusinessService {
     // Before the sales pipeline: a lead that reached sales (SQL) or bought is followed there.
     else if (query.scope === "presales") where.push(`status not in ('sql', 'converted')`)
     if (query.platform) add((i) => `platform = $${i}`, query.platform)
+    if (query.product) add((i) => `product = $${i}`, query.product)
     if (query.owner !== undefined) {
       add((i) => `lower(coalesce(owner_name, '')) = $${i}`, ownerFilter(query.owner))
     }
@@ -1263,7 +1276,18 @@ export class BusinessService {
         pageSize: query.pageSize,
         total: Number(total.rows[0]?.total ?? 0),
       },
+      products: await this.hasProducts(organizationId),
     }
+  }
+
+  // Whether any of the company's leads says which product it came for: the screens offer that
+  // flag and its filter only then (it is Madar's own account's, nobody else's).
+  private async hasProducts(organizationId: string) {
+    const found = await this.db.query(
+      `select id from biz_leads where organization_id = $1 and product is not null limit 1`,
+      [organizationId]
+    )
+    return found.rows.length > 0
   }
 
   // What is next with each of these potential customers, and when they were last touched: the
@@ -1629,6 +1653,7 @@ export class BusinessService {
       closed?: "1"
       owner?: string
       platform?: LeadPlatform
+      product?: LeadProduct
       startDate?: string
       endDate?: string
     }
@@ -1659,7 +1684,7 @@ export class BusinessService {
       }
     >(
       `select d.*, coalesce(l.full_name, l.company) as lead_name, l.platform as lead_platform,
-              l.utm_campaign as lead_campaign, l.phone as lead_phone
+              l.utm_campaign as lead_campaign, l.phone as lead_phone, l.product as lead_product
        from ${joined}
        where ${where.join(" and ")}
        order by coalesce(d.closed_at, d.opened_at) desc, d.id
@@ -1685,6 +1710,7 @@ export class BusinessService {
         lead_platform: LeadPlatform | null
         lead_campaign: string | null
         lead_phone: string | null
+        lead_product?: string | null
       }
     >,
     total: string | number | undefined,
@@ -1742,8 +1768,11 @@ export class BusinessService {
         platform: row.lead_platform,
         campaign: row.lead_campaign,
         phone: row.lead_phone,
+        // The product of the lead it came from.
+        product: productOf(row.lead_product),
         next: row.lead_id ? (follow.get(row.lead_id)?.next ?? null) : null,
       })),
+      products: await this.hasProducts(organizationId),
       stages,
       summary: {
         won: wonRows.length,
@@ -2898,6 +2927,8 @@ export class BusinessService {
       } | null
       // When the lead really came (an older one brought over); now when not said.
       leadAt?: Date | null
+      // Which of Madar's two products the form or the sign-up was for.
+      product?: LeadProduct | null
     }
   ) {
     const email = ownerEmail.trim().toLowerCase()
@@ -2938,6 +2969,14 @@ export class BusinessService {
       // Madar's own site saw the visit: nothing known means a direct visit.
       hasTracking: from !== null,
     })
+    // The product it came for is kept on the lead. The latest form or sign-up wins: it is what
+    // the person is asking about now.
+    if (lead.product) {
+      await this.db.query(
+        `update biz_leads set product = $3 where organization_id = $1 and id = $2`,
+        [organizationId, saved.id, lead.product]
+      )
+    }
     return { ...saved, organizationId }
   }
 

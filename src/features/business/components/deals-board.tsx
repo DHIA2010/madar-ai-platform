@@ -37,6 +37,7 @@ import {
   GroupChips,
   NOBODY,
   OwnerAvatar,
+  ProductFlag,
   ReachButtons,
   StatTile,
   useKept,
@@ -64,6 +65,7 @@ export interface DealFilters {
   search?: string
   owner?: string
   platform?: BusinessDealListItem["platform"] & string
+  product?: "one" | "business"
   startDate?: string
   endDate?: string
 }
@@ -466,6 +468,7 @@ export function DealsBoard({
                               {deal.title}
                             </p>
                           )}
+                          <ProductFlag product={deal.product} />
                           {deal.platform ? (
                             <SourceIcon platform={deal.platform} className="size-5 shrink-0" />
                           ) : null}

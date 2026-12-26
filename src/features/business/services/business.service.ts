@@ -47,6 +47,7 @@ import type {
   InvoiceStatus,
   LeadInsights,
   LeadPlatform,
+  LeadProduct,
   LeadStage,
   LeadStatus,
   MetaLeadsStatus,
@@ -124,6 +125,7 @@ export interface LeadListQuery extends BusinessRange {
   stage?: string
   scope?: "presales" | "all"
   platform?: LeadPlatform
+  product?: LeadProduct
   campaign?: string
   // One salesperson's leads, by name.
   owner?: string
@@ -386,6 +388,7 @@ export const businessService = {
     closed?: "1"
     owner?: string
     platform?: LeadPlatform
+    product?: LeadProduct
     startDate?: string
     endDate?: string
   }) =>

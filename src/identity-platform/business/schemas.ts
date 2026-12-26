@@ -59,6 +59,10 @@ export const businessSearchKeywordsSchema = z.object({
   keywords: z.array(z.string().trim().min(1).max(200)).min(1).max(50),
 })
 
+// The product a lead of Madar's own came for: Madar One, or Madar Business.
+export const LEAD_PRODUCTS = ["one", "business"] as const
+export type LeadProduct = (typeof LEAD_PRODUCTS)[number]
+
 export const businessLeadListSchema = z.object({
   ...page,
   status: z.enum(LEAD_STATUSES).optional(),
@@ -67,6 +71,8 @@ export const businessLeadListSchema = z.object({
   // presales: the leads still before the sales pipeline (new up to MQL, and the unqualified).
   scope: z.enum(["presales", "all"]).optional(),
   platform: z.enum(LEAD_PLATFORMS).optional(),
+  // Which of Madar's two products the lead asked about (only Madar's own account has these).
+  product: z.enum(LEAD_PRODUCTS).optional(),
   // One campaign's leads: its matchable name (campaign_key), with the platform above.
   campaign: z.string().trim().max(120).optional(),
   // One salesperson's leads, by name (an empty value: the leads that name nobody).
@@ -83,6 +89,7 @@ export const businessDealListSchema = z.object({
   // One salesperson's deals, by name (an empty value: the deals that name nobody).
   owner: z.string().trim().max(120).optional(),
   platform: z.enum(LEAD_PLATFORMS).optional(),
+  product: z.enum(LEAD_PRODUCTS).optional(),
   // By the day it was closed (a closed deal) or opened (an open one).
   startDate: day.optional(),
   endDate: day.optional(),

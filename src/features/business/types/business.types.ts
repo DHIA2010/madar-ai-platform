@@ -169,8 +169,12 @@ export interface BusinessLead {
   referrer: string | null
   platform: LeadPlatform
   notes: string | null
+  // Which of Madar's two products it came for (only Madar's own account has these).
+  product?: LeadProduct | null
   leadAt: string
 }
+
+export type LeadProduct = "one" | "business"
 
 // What is next with a potential customer: the earliest task not done or meeting to come.
 export interface FollowUp {
@@ -230,6 +234,8 @@ export interface BusinessDealListItem extends BusinessDeal {
   platform: LeadPlatform | null
   campaign: string | null
   phone: string | null
+  // The product of the lead it came from.
+  product?: LeadProduct | null
   next: FollowUp | null
 }
 
@@ -429,6 +435,8 @@ export interface BusinessLeadDetail extends BusinessLead {
 export interface Paged<T> {
   items: T[]
   pagination: { page: number; pageSize: number; total: number }
+  // Some of the company's leads say which product they came for: the lists offer that filter.
+  products?: boolean
 }
 
 export interface ImportResult {

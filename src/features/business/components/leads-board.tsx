@@ -19,7 +19,7 @@ import { ROUTES } from "@/constants/routes"
 import { businessService } from "../services/business.service"
 import type { BusinessLeadListItem, LeadStage } from "../types/business.types"
 import { formatNumber, PLATFORM_LABEL, SourceIcon } from "./business-ui"
-import { ago, FollowUpLine, NOBODY, OwnerAvatar, ReachButtons } from "./crm-kit"
+import { ago, FollowUpLine, NOBODY, OwnerAvatar, ProductFlag, ReachButtons } from "./crm-kit"
 import { STAGE_TONES } from "./stages-dialog"
 
 export type LeadGroup = "stage" | "owner" | "platform" | "campaign" | "week"
@@ -348,6 +348,7 @@ export function LeadsBoard({
                           <span className="min-w-0 truncate" dir="auto">
                             {lead.utmCampaign || PLATFORM_LABEL[lead.platform]}
                           </span>
+                          <ProductFlag product={lead.product} />
                           {group !== "stage" &&
                           PRESALES.includes(lead.status) &&
                           lead.statusLabel ? (

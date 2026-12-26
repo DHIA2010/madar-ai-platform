@@ -16,7 +16,7 @@ import { usePermissions } from "@/features/authentication"
 
 import { useLoad } from "../hooks/use-load"
 import { businessService } from "../services/business.service"
-import type { InvoiceStatus, LeadPlatform, QuoteStatus } from "../types/business.types"
+import type { InvoiceStatus, LeadPlatform, LeadProduct, QuoteStatus } from "../types/business.types"
 import {
   CRM_NAME,
   DEAL_STEP_LABEL,
@@ -34,7 +34,7 @@ import {
 } from "./business-ui"
 import { Chip } from "./campaigns-page"
 import { confirmAction } from "./confirm"
-import { ALL, FilterBar, OwnerAvatar, ReachButtons, StatTile } from "./crm-kit"
+import { ALL, FilterBar, OwnerAvatar, ProductFlag, ReachButtons, StatTile } from "./crm-kit"
 import { type DealFilters, DealsBoard } from "./deals-board"
 import { QUOTE_STATUS_LABEL, QuoteStatusPill } from "./history"
 import { ImportDialog } from "./import-dialog"
@@ -174,17 +174,20 @@ function DealsScreen({ mode }: { mode: "pipeline" | "won" }) {
   const { typed, setTyped, search } = useTypedSearch()
   const [owner, setOwner] = useState<string>(ALL)
   const [platform, setPlatform] = useState<LeadPlatform | typeof ALL>(ALL)
+  const [product, setProduct] = useState<LeadProduct | typeof ALL>(ALL)
   const [range, setRange] = useState<DateRange | undefined>(undefined)
   const startDate = range?.from ? iso(range.from) : undefined
   const filters: DealFilters = {
     search: search || undefined,
     owner: owner === ALL ? undefined : owner,
     platform: platform === ALL ? undefined : platform,
+    product: product === ALL ? undefined : product,
     startDate,
     endDate: range?.to ? iso(range.to) : startDate,
   }
   const filterKey = JSON.stringify(filters)
-  const narrowed = Boolean(typed) || owner !== ALL || platform !== ALL || range !== undefined
+  const narrowed =
+    Boolean(typed) || owner !== ALL || platform !== ALL || product !== ALL || range !== undefined
   const list = useLoad(
     () =>
       businessService.deals({
@@ -247,6 +250,12 @@ function DealsScreen({ mode }: { mode: "pipeline" | "won" }) {
           setPlatform(next)
           setPage(1)
         }}
+        // Offered only where the leads say which product they came for.
+        product={list.data?.products || product !== ALL ? product : undefined}
+        onProduct={(next) => {
+          setProduct(next)
+          setPage(1)
+        }}
       >
         <RangePicker
           range={range}
@@ -262,6 +271,7 @@ function DealsScreen({ mode }: { mode: "pipeline" | "won" }) {
               setTyped("")
               setOwner(ALL)
               setPlatform(ALL)
+              setProduct(ALL)
               setRange(undefined)
               setPage(1)
             }}
@@ -468,6 +478,7 @@ function DealsScreen({ mode }: { mode: "pipeline" | "won" }) {
                     ) : (
                       <span className="text-xs text-muted-foreground">غير مرتبطة بعميل محتمل</span>
                     )}
+                    <ProductFlag product={deal.product} className="mt-1" />
                   </td>
                   <td className="max-w-56 px-4 py-3">
                     <DealStagePill stage={deal.stage} />

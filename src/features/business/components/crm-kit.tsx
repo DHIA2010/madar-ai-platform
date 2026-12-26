@@ -18,7 +18,7 @@ import {
   AppSelectValue,
 } from "@/components/app"
 
-import type { FollowUp, LeadPlatform } from "../types/business.types"
+import type { FollowUp, LeadPlatform, LeadProduct } from "../types/business.types"
 import { formatNumber, PLATFORM_LABEL } from "./business-ui"
 
 export const ALL = "all"
@@ -295,6 +295,37 @@ export function GroupChips<T extends string>({
   )
 }
 
+// Which of Madar's two products a lead came for. Only Madar's own account has leads that say:
+// the flag and its filter are drawn nowhere else.
+export const PRODUCT_LABEL: Record<LeadProduct, string> = {
+  one: "مدار ون",
+  business: "مدار للأعمال",
+}
+const PRODUCT_TONE: Record<LeadProduct, string> = {
+  one: "bg-sky-500/10 text-sky-700 dark:text-sky-300",
+  business: "bg-violet-500/10 text-violet-700 dark:text-violet-300",
+}
+export function ProductFlag({
+  product,
+  className,
+}: {
+  product: LeadProduct | null | undefined
+  className?: string
+}) {
+  if (!product) return null
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-bold",
+        PRODUCT_TONE[product],
+        className
+      )}
+    >
+      {PRODUCT_LABEL[product]}
+    </span>
+  )
+}
+
 // The filters every one of the three lists has: a search, who is responsible, where they came
 // from. Anything a list adds of its own goes in `children`.
 export function FilterBar({
@@ -306,6 +337,8 @@ export function FilterBar({
   onOwner,
   platform,
   onPlatform,
+  product,
+  onProduct,
   children,
 }: {
   search: string
@@ -317,6 +350,9 @@ export function FilterBar({
   // Left out where the list is already one source's.
   platform?: LeadPlatform | typeof ALL
   onPlatform?: (next: LeadPlatform | typeof ALL) => void
+  // Left out where no lead says which product it came for.
+  product?: LeadProduct | typeof ALL
+  onProduct?: (next: LeadProduct | typeof ALL) => void
   children?: ReactNode
 }) {
   return (
@@ -355,6 +391,24 @@ export function FilterBar({
             {PLATFORMS.map((entry) => (
               <AppSelectItem key={entry} value={entry}>
                 {PLATFORM_LABEL[entry]}
+              </AppSelectItem>
+            ))}
+          </AppSelectContent>
+        </AppSelect>
+      ) : null}
+      {product !== undefined && onProduct ? (
+        <AppSelect
+          value={product}
+          onValueChange={(value) => onProduct(value as LeadProduct | typeof ALL)}
+        >
+          <AppSelectTrigger className="w-40 bg-background" aria-label="المنتج">
+            <AppSelectValue />
+          </AppSelectTrigger>
+          <AppSelectContent>
+            <AppSelectItem value={ALL}>كل المنتجات</AppSelectItem>
+            {(Object.keys(PRODUCT_LABEL) as LeadProduct[]).map((entry) => (
+              <AppSelectItem key={entry} value={entry}>
+                {PRODUCT_LABEL[entry]}
               </AppSelectItem>
             ))}
           </AppSelectContent>
