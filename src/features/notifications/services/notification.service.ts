@@ -45,6 +45,7 @@ export type NotificationType =
   | "menu_order_new"
   | "menu_call_waiter"
   | "menu_call_bill"
+  | "delivery_order_new"
 
 export interface AppNotification {
   id: string

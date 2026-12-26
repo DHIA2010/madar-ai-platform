@@ -16,6 +16,7 @@
 // Deliberately still absent: favorites (no such backend).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import Link from "next/link"
 import { createPortal } from "react-dom"
 import QRCode from "qrcode"
 import { useLocale, useTranslations } from "next-intl"
@@ -48,6 +49,7 @@ import {
   Receipt,
   Search,
   ShoppingCart,
+  Bike,
   Smartphone,
   StickyNote,
   Store,
@@ -66,6 +68,7 @@ import { AppError } from "@/lib/errors/app-error"
 import { printA4Invoice, printThermalReceipt } from "@/lib/print-thermal-receipt"
 import { createScanKeyBuffer, hasArabic } from "@/lib/scanner-keys"
 import { cn } from "@/lib/utils"
+import { ROUTES } from "@/constants/routes"
 import { localeDirection, type Locale } from "@/i18n/locales"
 import { useAuth } from "@/features/authentication"
 import { useWorkspace } from "@/features/workspace"
@@ -139,6 +142,7 @@ import { ExchangeSettleDialog, type ExchangeSettlement } from "./ExchangeSettleD
 import { CashierLaundryMode } from "@/features/laundry"
 import { CashierRepairMode } from "@/features/repair"
 import { whatsAppConnectionService } from "@/features/settings/services/whatsapp-connection.service"
+import { useDeliveryOrderAlerts } from "@/features/delivery"
 import { usePluginEnabled } from "@/features/plugins"
 import {
   toWhatsAppNumber,
@@ -2511,6 +2515,9 @@ export default function CashierPage() {
   const laundryOn = usePluginEnabled("laundry") === true
   // Device repair (the same idea): devices handed over and paid for at the counter.
   const repairOn = usePluginEnabled("repair") === true
+  // Online orders (the delivery add-on): how many wait, with a way to the board.
+  const deliveryOn = usePluginEnabled("delivery") === true
+  const onlineOrders = useDeliveryOrderAlerts(deliveryOn)
   const [cashierMode, setCashierMode] = useState<"products" | "laundry" | "repair">("products")
   const inLaundry = laundryOn && cashierMode === "laundry"
   const inRepair = repairOn && cashierMode === "repair"
@@ -2967,6 +2974,25 @@ export default function CashierPage() {
                   </button>
                 ))}
             </div>
+          ) : null}
+          {deliveryOn ? (
+            <Link
+              href={ROUTES.delivery}
+              className={cn(
+                "flex h-10 items-center gap-1.5 rounded-[10px] border px-3 text-[12.5px] font-bold transition",
+                onlineOrders.orders > 0
+                  ? "border-[#fda29b] bg-[#fef3f2] text-[#b42318]"
+                  : "border-[#e8edf3] text-[#5b6b85] hover:border-[#c7d9ff]"
+              )}
+            >
+              <Bike className="size-4" />
+              {locale === "ar" ? "طلبات أونلاين" : "Online orders"}
+              {onlineOrders.orders > 0 ? (
+                <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-[#d92d20] px-1 text-[11px] text-white">
+                  {onlineOrders.orders}
+                </span>
+              ) : null}
+            </Link>
           ) : null}
           <button
             type="button"

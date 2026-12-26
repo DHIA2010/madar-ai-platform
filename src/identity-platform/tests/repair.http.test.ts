@@ -176,7 +176,7 @@ describe("device repair", () => {
     expect(refused.status).toBe(403)
     expect(refused.body.code).toBe("REPAIR_PLUGIN_OFF")
     const plugins = (await call(token, "GET", "/v1/plugins")).body.items
-    expect(plugins.map((plugin: any) => plugin.id)).toEqual(["laundry", "repair"])
+    expect(plugins.map((plugin: any) => plugin.id)).toEqual(["laundry", "repair", "delivery"])
   })
 
   it("takes in a device without a problem description", async () => {

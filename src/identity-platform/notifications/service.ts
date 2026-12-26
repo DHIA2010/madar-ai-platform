@@ -21,6 +21,7 @@ export type NotificationType =
   | "menu_order_new"
   | "menu_call_waiter"
   | "menu_call_bill"
+  | "delivery_order_new"
 
 // Who may see a notification: anyone holding this module permission, owners and admins ("admin"),
 // or everyone (null).
@@ -30,6 +31,7 @@ export type NotificationAudience =
   | "connections:view"
   | "booking:view"
   | "menu:view"
+  | "pos:view"
   | "admin"
 
 export interface NotifyInput {

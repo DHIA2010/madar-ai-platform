@@ -3,7 +3,7 @@
 import { type ReactNode, useState } from "react"
 import Link from "next/link"
 import { useLocale } from "next-intl"
-import { Check, Loader2, Puzzle, Smartphone, WashingMachine } from "lucide-react"
+import { Bike, Check, Loader2, Puzzle, Smartphone, WashingMachine } from "lucide-react"
 import { toast } from "sonner"
 
 import { cn } from "@/lib/utils"
@@ -50,6 +50,7 @@ export function PluginsPage({ embedded = false, hasPos }: { embedded?: boolean; 
 
   const laundryOn = plugins?.find((plugin) => plugin.id === "laundry")?.enabled ?? false
   const repairOn = plugins?.find((plugin) => plugin.id === "repair")?.enabled ?? false
+  const deliveryOn = plugins?.find((plugin) => plugin.id === "delivery")?.enabled ?? false
 
   return (
     <div dir={localeDirection(locale)} className="flex flex-col gap-4 pb-10">
@@ -99,6 +100,39 @@ export function PluginsPage({ embedded = false, hasPos }: { embedded?: boolean; 
         </div>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <PluginCard
+            on={deliveryOn}
+            disabled={!canToggle || busy === "delivery"}
+            onToggle={(checked) => void toggle("delivery", checked)}
+            icon={<Bike className="size-6" />}
+            iconClassName="bg-[#ecfdf3] text-[#067647]"
+            title={tx("التوصيل والطلب أونلاين", "Online orders & delivery")}
+            description={tx(
+              "رابط متجر تشاركونه مع عملائكم: يرون منتجاتكم والمتوفر منها ويطلبون للتوصيل أو الاستلام، ويصل الطلب للكاشير.",
+              "A shop link you share with customers: they see your products and what is in stock, order for delivery or pickup, and the order reaches the cashier."
+            )}
+            features={[
+              tx(
+                "منتجات الكاشير وأسعارها ومخزون الفرع مباشرة، بلا إدخال مرتين",
+                "The cashier's products, prices and branch stock, entered once"
+              ),
+              tx(
+                "العميل يكتب اسمه وجواله ويُلتقط موقعه تلقائيًا",
+                "The customer gives name and mobile; their location is picked by itself"
+              ),
+              tx(
+                "لوحة طلبات بصوت تنبيه: قبول، تجهيز، خروج للتوصيل",
+                "Orders board with a sound: accept, prepare, send out"
+              ),
+              tx(
+                "الدفع عند التسليم يصدر فاتورة الكاشير ويخصم المخزون",
+                "Payment at the door issues the cashier invoice and takes the stock"
+              ),
+            ]}
+            href={ROUTES.delivery}
+            openLabel={tx("افتح الطلبات", "Open orders")}
+            tx={tx}
+          />
           <PluginCard
             on={laundryOn}
             disabled={!canToggle || busy === "laundry"}

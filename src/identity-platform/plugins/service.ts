@@ -4,7 +4,7 @@ import type { PostgresDatabase } from "../infrastructure/postgres/database"
 // The sector plugins (الإضافات): each completes the cashier for one kind of business. They come
 // with the POS app (subscriptions/app-access.ts keeps /v1/plugins and every plugin's routes to
 // it), cost nothing, and are switched on or off by the business at will.
-export const PLUGINS = ["laundry", "repair"] as const
+export const PLUGINS = ["laundry", "repair", "delivery"] as const
 export type PluginId = (typeof PLUGINS)[number]
 
 export interface PluginState {

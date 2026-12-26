@@ -127,6 +127,9 @@
       "repairNew": "استلام جهاز",
       "repairReports": "التقارير",
       "repairSettings": "الإعدادات",
+      "delivery": "الطلب أونلاين",
+      "deliveryOrders": "الطلبات",
+      "deliverySettings": "إعدادات المتجر",
       "menu": "المنيو الإلكتروني",
       "menuOverview": "نظرة عامة",
       "menuOrders": "الطلبات",
@@ -7022,6 +7025,10 @@
         "booking_waitlist": {
           "title": "طلب جديد في قائمة الانتظار: {customerName}",
           "description": "{serviceName} — {when}"
+        },
+        "delivery_order_new": {
+          "title": "طلب أونلاين جديد رقم {number}",
+          "description": "{place} — {total} ر.س"
         },
         "menu_order_new": {
           "title": "طلب جديد رقم {number} من المنيو",

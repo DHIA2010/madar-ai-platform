@@ -55,6 +55,7 @@ const RULES: AccessRule[] = [
   // or off by the business itself (plugins/service.ts).
   { prefix: "/v1/laundry/", applications: ["pos"] },
   { prefix: "/v1/repair/", applications: ["pos"] },
+  { prefix: "/v1/delivery/", applications: ["pos"] },
   { prefix: "/v1/plugins", applications: ["pos"] },
   { prefix: "/v1/inventory/", applications: ["pos", "ecommerce", "procurement"] },
   { prefix: "/v1/orders", applications: ["ecommerce"] },

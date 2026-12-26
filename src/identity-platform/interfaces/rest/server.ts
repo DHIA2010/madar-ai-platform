@@ -57,6 +57,8 @@ import { handleMenuRoute, handlePublicMenuRoute } from "./menu-routes"
 import { handleHomeTargetRoute } from "./home-target-routes"
 import { handleLaundryRoute } from "./laundry-routes"
 import { handleRepairRoute } from "./repair-routes"
+import { handleDeliveryRoute, handlePublicDeliveryRoute } from "./delivery-routes"
+import { DeliveryService } from "../../delivery/service"
 import { handleWhatsAppCampaignRoute } from "./whatsapp-campaign-routes"
 import { handlePluginRoute } from "./plugin-routes"
 import { PluginsService } from "../../plugins/service"
@@ -2664,6 +2666,21 @@ export function createIdentityApiServer(
     )
   }
 
+  // The add-on «التوصيل والطلب أونلاين» (delivery/): the shop's public page over the cashier's
+  // products and stock, its orders, and the invoice made when an order is paid.
+  const deliveryService = container.infrastructure.database
+    ? new DeliveryService(
+        container.infrastructure.database,
+        posInvoicesService && taxRatesService
+          ? { invoices: posInvoicesService, taxRates: taxRatesService }
+          : null,
+        (organizationId) =>
+          pluginsService
+            ? pluginsService.isEnabled(organizationId, "delivery")
+            : Promise.resolve(false)
+      )
+    : null
+
   // The Device repair plugin (repair/): tickets through their stages, the price the customer
   // approves, spare parts from stock, the invoice at pickup, and the customer messages.
   const repairService =
@@ -3676,6 +3693,26 @@ export function createIdentityApiServer(
         if (handled) return
       }
 
+      // Public: a shop's ordering page, a customer's order and its link.
+      if (url.pathname.startsWith("/v1/public/shop/")) {
+        const handled = await handlePublicDeliveryRoute({
+          method,
+          url,
+          service: deliveryService,
+          send,
+          readJsonBody: () => readJsonBody(request),
+          limit: async (bucket, max, windowMs) => {
+            const decision = await container.infrastructure.rateLimiter?.check(
+              `${bucket}:${context.ipAddress}`,
+              max,
+              windowMs
+            )
+            return !decision || decision.allowed
+          },
+        })
+        if (handled) return
+      }
+
       // Public: a business's booking page, and a customer's own booking by its link.
       if (url.pathname.startsWith("/v1/public/booking/")) {
         const handled = await handlePublicBookingRoute({
@@ -4530,6 +4567,40 @@ export function createIdentityApiServer(
                 // Beside the product pictures: a folder the live storage already accepts.
                 return container.infrastructure.objectStorage!.uploadPublicObject({
                   key: `products/${organizationId}/laundry-${randomUUID()}.${extension}`,
+                  body,
+                  contentType,
+                })
+              }
+            : null,
+          send,
+          readJsonBody: () => readJsonBody(request),
+        })
+      ) {
+        return
+      }
+
+      // Online orders (delivery/): the shop page's settings and the orders board.
+      if (
+        await handleDeliveryRoute({
+          method,
+          url,
+          actor,
+          service: deliveryService,
+          isEnabled: (organizationId) =>
+            pluginsService
+              ? pluginsService.isEnabled(organizationId, "delivery")
+              : Promise.resolve(false),
+          listPaymentMethods: async (organizationId, workspaceId) =>
+            posPaymentMethodsService
+              ? (await posPaymentMethodsService.list(organizationId, workspaceId))
+                  .filter((entry) => entry.enabled && !["credit", "prepaid"].includes(entry.kind))
+                  .map((entry) => ({ code: entry.code, name: entry.name, kind: entry.kind }))
+              : [],
+          uploadImage: container.infrastructure.objectStorage
+            ? (organizationId, body, contentType) => {
+                const extension = contentType === "image/jpeg" ? "jpg" : contentType.split("/")[1]
+                return container.infrastructure.objectStorage!.uploadPublicObject({
+                  key: `products/${organizationId}/${randomUUID()}.${extension}`,
                   body,
                   contentType,
                 })

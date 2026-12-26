@@ -37,6 +37,8 @@ const SESSION_FREE_PATHS = [
   ROUTES.publicLoyaltyCardRoot,
   // A restaurant's menu, opened by its customers from a QR code.
   ROUTES.publicMenuRoot,
+  // A shop's ordering page, opened by its customers from a shared link.
+  ROUTES.publicShopRoot,
   // The link inside a WhatsApp message from Madar's sales team: opened by anyone.
   ROUTES.publicOutreachRoot,
 ]

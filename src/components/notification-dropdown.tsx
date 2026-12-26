@@ -12,6 +12,7 @@ import {
   BellRing,
   ReceiptText,
   UtensilsCrossed,
+  Bike,
   CalendarX,
   CheckCheck,
   CreditCard,
@@ -60,6 +61,7 @@ const TYPE_STYLE: Record<NotificationType, { icon: LucideIcon; tone: string }> =
   menu_order_new: { icon: UtensilsCrossed, tone: "bg-orange-50 text-orange-600" },
   menu_call_waiter: { icon: BellRing, tone: "bg-amber-50 text-amber-600" },
   menu_call_bill: { icon: ReceiptText, tone: "bg-sky-50 text-sky-600" },
+  delivery_order_new: { icon: Bike, tone: "bg-emerald-50 text-emerald-600" },
 }
 
 // "قبل ٥ دقائق" / "5 minutes ago", in the reader's language.

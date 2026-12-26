@@ -113,6 +113,11 @@ export const ROUTES = {
   repairTicket: (id: string) => `/repair/ticket?id=${encodeURIComponent(id)}`,
   repairReports: "/repair/reports",
   repairSettings: "/repair/settings",
+  // The add-on «التوصيل والطلب أونلاين»: the orders board, its settings, and the shop's page.
+  delivery: "/delivery",
+  deliverySettings: "/delivery/settings",
+  publicShopRoot: "/shop",
+  publicShop: (slug: string) => `/shop/${slug}`,
   loyalty: "/loyalty",
   loyaltyMembers: "/loyalty/members",
   loyaltyRewards: "/loyalty/rewards",

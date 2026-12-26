@@ -127,6 +127,9 @@
       "repairNew": "Receive a device",
       "repairReports": "Reports",
       "repairSettings": "Settings",
+      "delivery": "Online orders",
+      "deliveryOrders": "Orders",
+      "deliverySettings": "Shop settings",
       "menu": "Electronic menu",
       "menuOverview": "Overview",
       "menuOrders": "Orders",
@@ -7026,6 +7029,10 @@
         "booking_waitlist": {
           "title": "New waiting-list request: {customerName}",
           "description": "{serviceName} — {when}"
+        },
+        "delivery_order_new": {
+          "title": "New online order no. {number}",
+          "description": "{place} — SAR {total}"
         },
         "menu_order_new": {
           "title": "New menu order no. {number}",

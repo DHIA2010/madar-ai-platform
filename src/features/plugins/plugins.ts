@@ -7,7 +7,7 @@ import { createSessionManager } from "@/infrastructure/identity"
 
 // The sector plugins (الإضافات): helpers that complete the cashier for one kind of business,
 // switched on or off by the business (identity-platform/plugins, /v1/plugins).
-export type PluginId = "laundry" | "repair"
+export type PluginId = "laundry" | "repair" | "delivery"
 export interface PluginState {
   id: PluginId
   enabled: boolean

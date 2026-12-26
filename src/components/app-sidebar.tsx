@@ -74,6 +74,7 @@ import {
   ShieldCheck,
   Shirt,
   ShoppingBag,
+  Bike,
   Smartphone,
   Sparkles,
   Tags,
@@ -87,6 +88,7 @@ import {
   Wrench,
 } from "lucide-react"
 import { ScrollArea } from "./ui/scroll-area"
+import { useDeliveryOrderAlerts } from "@/features/delivery"
 import { usePlugins } from "@/features/plugins"
 
 // This is the sidebar component used in the app layout.
@@ -137,6 +139,12 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
   const menuAlerts = useOrderAlerts(activeApplications.includes("menu") && can("menu:view"))
   const menuWaiting = menuAlerts.orders + menuAlerts.calls
   const enabledPlugins = usePlugins(activeApplications.includes("pos"))
+  // New online orders (the delivery add-on), watched from every page with their sound.
+  const deliveryAlerts = useDeliveryOrderAlerts(
+    activeApplications.includes("pos") &&
+      can("pos:view") &&
+      (enabledPlugins ?? []).some((plugin) => plugin.id === "delivery" && plugin.enabled)
+  )
 
   const navMain = [
     {
@@ -400,6 +408,26 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
         { title: t("laundryDeliveries"), url: ROUTES.laundryDeliveries, icon: <Truck /> },
         { title: t("laundryReports"), url: ROUTES.laundryReports, icon: <BarChart3 /> },
         { title: t("laundrySettings"), url: ROUTES.laundrySettings, icon: <Settings2 /> },
+      ],
+    },
+    // Online orders and delivery -- a cashier add-on, shown while switched on (الإضافات),
+    // enforced server-side on every /v1/delivery/ route.
+    {
+      title: t("delivery"),
+      url: ROUTES.delivery,
+      icon: <Bike className="text-emerald-700" />,
+      permission: "pos:view",
+      applications: ["pos"],
+      plugin: "delivery",
+      badge: deliveryAlerts.orders,
+      items: [
+        {
+          title: t("deliveryOrders"),
+          url: ROUTES.delivery,
+          icon: <LayoutDashboard />,
+          badge: deliveryAlerts.orders,
+        },
+        { title: t("deliverySettings"), url: ROUTES.deliverySettings, icon: <Settings2 /> },
       ],
     },
     // Device repair -- a sector plugin of the cashier, shown while switched on (الإضافات),
