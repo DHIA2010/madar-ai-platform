@@ -1,9 +1,9 @@
 // @vitest-environment node
 
-// Madar Business sold around its AI agent (migration 250): three AI packages with their own
-// users, modules paid in the same checkout, a base package for a customer without the AI, the
-// complete package, more users in the middle of a period, what each opens, and the month's AI
-// conversations with their packs (Moyasar stubbed).
+// Madar Business's packages around its AI agent (migration 250), since one platform (migration
+// 252, 27 December 2026): off sale, and an account already on one keeps what it opened -- the
+// agent by its package, each module, its users, the month's AI conversations with their packs
+// (Moyasar stubbed).
 
 import { randomUUID } from "node:crypto"
 
@@ -19,7 +19,7 @@ import { PostgresDatabase } from "../infrastructure/postgres/database"
 import { runIdentityMigrations } from "../infrastructure/postgres/migration-runner"
 import { PricingService } from "../pricing/service"
 import type { PlatformPackage } from "../pricing/types"
-import { AddonsService } from "../subscriptions/addons"
+import { type AddonCode, AddonsService } from "../subscriptions/addons"
 import { loadOrganizationEntitlements } from "../subscriptions/entitlements"
 import { SeatAllowanceService } from "../subscriptions/seats"
 
@@ -55,32 +55,33 @@ function mockPaid(id: string, amount: number) {
     json: async () => ({ id, status: "paid", amount, currency: "SAR" }),
   })
 }
-// A checkout paid in full: what was bought is on the account afterwards.
-async function buy(input: {
-  pkg: PlatformPackage
-  interval?: "monthly" | "yearly"
-  addons?: string[]
-  seats?: number
-}) {
-  const intent = await service.createCheckoutIntent(actor(), {
-    application: "advertising",
-    packageId: input.pkg.id,
-    interval: input.interval ?? "yearly",
-    addons: input.addons,
-    seats: input.seats,
-  })
-  const id = `pay_${randomUUID()}`
-  mockPaid(id, intent.amount)
-  const done = await service.confirmCheckout(actor(), {
-    checkoutId: intent.checkoutId,
-    moyasarPaymentId: id,
-  })
-  expect(done.status).toBe("paid")
-  return intent
+// The account is on that package (bought before it went off sale), with those modules.
+async function buy(input: { pkg: PlatformPackage; addons?: AddonCode[]; seats?: number }) {
+  // (pg-mem's "on conflict ... do update" is not relied on: the row is replaced.)
+  await database.query(`delete from organization_subscriptions where organization_id = $1`, [ORG])
+  await database.query(
+    `insert into organization_subscriptions
+       (id, organization_id, application, status, billing_interval, price_halalas, currency,
+        source, started_at, current_period_end, created_at, updated_at, package_id,
+        package_name, extra_branches, seats)
+     values ($1, $2, 'advertising', 'active', 'yearly', $5, 'SAR', 'payment', $6, $7, $6, $6,
+        $3, $4, 0, $8)`,
+    [
+      randomUUID(),
+      ORG,
+      input.pkg.id,
+      input.pkg.name,
+      input.pkg.yearlyPriceHalalas ?? 0,
+      new Date(),
+      new Date(Date.now() + 365 * 86_400_000),
+      input.seats ?? 0,
+    ]
+  )
+  for (const code of input.addons ?? []) {
+    await new AddonsService(database).extend(ORG, code, "yearly", "payment")
+  }
 }
 const plan = () => loadOrganizationEntitlements(database, ORG)
-const amountOf = async (input: Parameters<typeof service.createCheckoutIntent>[1]) =>
-  (await service.createCheckoutIntent(actor(), input)).amount
 
 beforeEach(async () => {
   const mem = newDb({ autoCreateForeignKeyIndices: true })
@@ -117,9 +118,9 @@ beforeEach(async () => {
     pricing,
     new CouponService(database)
   )
-  const business = (
-    await pricing.getCatalog({ includeInactive: false, audience: "business" })
-  ).find((entry) => entry.application === "advertising")!.packages
+  const business = (await pricing.getCatalog({ includeInactive: true, audience: "all" })).find(
+    (entry) => entry.application === "advertising"
+  )!.packages
   packages = Object.fromEntries(
     (Object.keys(NAMES) as Array<keyof typeof NAMES>).map((key) => [
       key,
@@ -136,111 +137,35 @@ afterEach(async () => {
 })
 
 describe("Madar Business packages around the AI agent", () => {
-  it("offers Madar Business the five packages, and the per-user ones no more", async () => {
-    const business = (
-      await pricing.getCatalog({ includeInactive: false, audience: "business" })
-    ).find((entry) => entry.application === "advertising")!.packages
-    expect(business.map((pkg) => pkg.name)).toEqual(Object.values(NAMES))
-    expect(business.map((pkg) => [pkg.monthlyPriceHalalas, pkg.yearlyPriceHalalas])).toEqual([
-      [79_000, 790_000],
-      [120_000, 1_200_000],
-      [170_000, 1_700_000],
-      [29_000, 290_000],
-      [210_000, 2_100_000],
-    ])
+  it("takes the five packages off sale, and keeps them for an account already on one", async () => {
+    // Still there for Madar Admin and for the accounts on them, with what each opens.
+    expect(Object.values(packages).every((pkg) => pkg && !pkg.isActive)).toBe(true)
     expect(packages.starter.entitlements).toMatchObject({
       businessAgent: true,
       businessAi: true,
       includedUsers: 3,
       aiConversations: 500,
-      maxChannels: 2,
     })
-    expect(packages.starter.entitlements.businessSupport).toBeUndefined()
-    expect(packages.professional.entitlements).toMatchObject({
-      businessSupport: true,
-      includedUsers: 7,
-      aiConversations: 1500,
-    })
-    expect(packages.enterprise.entitlements).toMatchObject({
-      customRoles: true,
-      includedUsers: 15,
-      aiConversations: 4000,
-    })
-    // Madar One never sees them.
-    const one = (await pricing.getCatalog({ includeInactive: false, audience: "one" })).find(
-      (entry) => entry.application === "advertising"
-    )!.packages
-    expect(one.some((pkg) => Object.values(NAMES).includes(pkg.name))).toBe(false)
-    // The module prices and the pack's.
+    expect(packages.professional.entitlements).toMatchObject({ businessSupport: true })
+    // Nobody is shown them, and a new account cannot buy one.
+    for (const audience of ["one", "business"] as const) {
+      const shown = (await pricing.getCatalog({ includeInactive: false, audience })).find(
+        (entry) => entry.application === "advertising"
+      )!.packages
+      expect(shown.some((pkg) => Object.values(NAMES).includes(pkg.name))).toBe(false)
+    }
+    await expect(
+      service.createCheckoutIntent(actor(SHOP), {
+        application: "advertising",
+        packageId: packages.starter.id,
+        interval: "yearly",
+      })
+    ).rejects.toMatchObject({ code: "PACKAGE_NOT_PURCHASABLE" })
+    // The pack of AI conversations stays on sale (the WhatsApp app's AI package uses it).
     const prices = await new AddonsService(database).prices()
     expect(
       Object.fromEntries(prices.map((price) => [price.code, price.yearlyPriceHalalas]))
-    ).toMatchObject({
-      business_sales: 200_000,
-      business_ads: 200_000,
-      business_accounting: 200_000,
-      business_ai_pack: 150_000,
-    })
-  })
-
-  it("prices a package with its modules and extra users in one checkout", async () => {
-    const base = { application: "advertising" as const, interval: "yearly" as const }
-    // The AI agent alone: 7,900 / 12,000 / 17,000 a year.
-    expect(await amountOf({ ...base, packageId: packages.starter.id })).toBe(790_000)
-    expect(await amountOf({ ...base, packageId: packages.professional.id })).toBe(1_200_000)
-    expect(await amountOf({ ...base, packageId: packages.enterprise.id })).toBe(1_700_000)
-    // With modules: 2,000 each.
-    expect(
-      await amountOf({ ...base, packageId: packages.professional.id, addons: ["business_sales"] })
-    ).toBe(1_400_000)
-    expect(
-      await amountOf({
-        ...base,
-        packageId: packages.starter.id,
-        addons: ["business_sales", "business_ads", "business_accounting"],
-      })
-    ).toBe(1_390_000)
-    // Without the AI agent: the first module comes to 4,900, each further one 2,000.
-    expect(
-      await amountOf({ ...base, packageId: packages.base.id, addons: ["business_sales"] })
-    ).toBe(490_000)
-    expect(
-      await amountOf({
-        ...base,
-        packageId: packages.base.id,
-        addons: ["business_sales", "business_ads", "business_accounting"],
-      })
-    ).toBe(890_000)
-    await expect(amountOf({ ...base, packageId: packages.base.id })).rejects.toMatchObject({
-      code: "MODULE_REQUIRED",
-    })
-    // Everything: 21,000, and modules are not sold on top of it.
-    expect(await amountOf({ ...base, packageId: packages.complete.id })).toBe(2_100_000)
-    await expect(
-      amountOf({ ...base, packageId: packages.complete.id, addons: ["business_sales"] })
-    ).rejects.toMatchObject({ code: "PACKAGE_NOT_PURCHASABLE" })
-    // Only the modules go in a package's checkout.
-    await expect(
-      amountOf({ ...base, packageId: packages.starter.id, addons: ["business_ai_pack"] })
-    ).rejects.toMatchObject({ code: "PACKAGE_NOT_PURCHASABLE" })
-    await expect(
-      amountOf({ ...base, packageId: packages.starter.id, addons: ["whatsapp_daily_report"] })
-    ).rejects.toMatchObject({ code: "PACKAGE_NOT_PURCHASABLE" })
-    // Each user beyond the package's own: 600 a year, 60 a month.
-    expect(await amountOf({ ...base, packageId: packages.starter.id, seats: 2 })).toBe(910_000)
-    expect(
-      await amountOf({
-        application: "advertising",
-        interval: "monthly",
-        packageId: packages.professional.id,
-        seats: 1,
-        addons: ["business_ads"],
-      })
-    ).toBe(120_000 + 6_000 + 20_000)
-    // A Madar One account cannot buy them.
-    await expect(
-      service.createCheckoutIntent(actor(SHOP), { ...base, packageId: packages.starter.id })
-    ).rejects.toMatchObject({ code: "PACKAGE_NOT_PURCHASABLE" })
+    ).toMatchObject({ business_ai_pack: 150_000 })
   })
 
   it("opens what was paid for: the agent by its package, each module by itself", async () => {
@@ -364,7 +289,7 @@ describe("Madar Business packages around the AI agent", () => {
       [ORG]
     )
     expect(renewed.rows[0]).toMatchObject({ price_halalas: 790_000 + 2 * 60_000, seats: 2 })
-    // Bought with extra users from the start.
+    // On a package with three users added.
     await buy({ pkg: packages.professional, seats: 3 })
     expect(await seats.get(ORG)).toMatchObject({ seats: 10 })
   })

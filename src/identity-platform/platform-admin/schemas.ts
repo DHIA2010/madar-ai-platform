@@ -104,11 +104,27 @@ export const packageInputSchema = z.object({
       customReports: z.boolean().optional(),
       invoicing: z.boolean().optional(),
       whatsappCampaigns: z.boolean().optional(),
+      // Every package setting is listed (pricing/types.ts): one left out here is dropped when
+      // Madar Admin saves the package.
+      whatsappAi: z.boolean().optional(),
       // Madar Business's own plan (kept as it is when the package is edited).
       businessEdition: z.boolean().optional(),
       // Madar Business: what is beyond the CRM, the AI replies, and a price per user.
       businessPro: z.boolean().optional(),
       businessAi: z.boolean().optional(),
+      businessAgent: z.boolean().optional(),
+      businessSupport: z.boolean().optional(),
+      businessSales: z.boolean().optional(),
+      businessAds: z.boolean().optional(),
+      businessAccounting: z.boolean().optional(),
+      crmPro: z.boolean().optional(),
+      sellsModules: z.boolean().optional(),
+      modulesOnly: z.boolean().optional(),
+      includedUsers: z.number().int().min(0).max(10000).optional(),
+      extraUserMonthlyHalalas: z.number().int().min(0).max(100_000_000).optional(),
+      extraUserYearlyHalalas: z.number().int().min(0).max(100_000_000).optional(),
+      aiConversations: z.number().int().min(0).max(10_000_000).optional(),
+      maxChannels: z.number().int().min(0).max(100).optional(),
       perUser: z.boolean().optional(),
       minUsers: z.number().int().min(1).max(1000).optional(),
       // Absent = no limit.

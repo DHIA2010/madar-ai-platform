@@ -1380,13 +1380,13 @@ export class BusinessService {
     const entitlements = await loadOrganizationEntitlements(this.db, organizationId)
     if (wanted.some((part) => entitlements[part])) return
     const words: Record<string, string> = {
-      businessAi: "AI replies come with the AI agent packages.",
+      businessAi: "AI replies come with the WhatsApp app's AI package.",
       businessPro: "This is not part of your package.",
-      businessAgent: "The conversations inbox comes with the AI agent packages.",
-      businessSupport:
-        "Tickets, automation and data sources come with the Professional AI agent package.",
-      businessSales: "This is part of the Sales module.",
-      businessAds: "This is part of the Ads and marketing module.",
+      businessAgent: "The conversations inbox comes with the WhatsApp app's AI package.",
+      businessSupport: "Tickets and data sources come with the WhatsApp app's AI package.",
+      businessSales: "This comes with the CRM app.",
+      crmPro: "This comes with the CRM app's professional package.",
+      businessAds: "This comes with the Ad Campaigns app.",
       businessAccounting: "This is part of the Accounting module.",
     }
     throw planFeatureNotIncluded(wanted[0], words[wanted[0]] ?? words.businessPro)

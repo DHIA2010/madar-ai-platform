@@ -53,7 +53,6 @@ import { useWorkspace } from "@/features/workspace"
 
 import { type CustomReport, reportService } from "../services"
 
-import { useBusinessShell } from "@/hooks/use-business-shell"
 import { type Locale, localeDirection } from "@/i18n/locales"
 
 const HEADING = "text-[#0b1738]"
@@ -759,9 +758,9 @@ export function ReportsOverviewPage() {
     ...getActiveApplications(currentOrganization?.settings),
     ...applicationsFromEntitlements(entitlements),
   ]
-  // Madar Business: the same page, its ready tab listing its own reports of the sales flow.
-  const business = useBusinessShell().active
-  const customReportsEnabled = business || activeApplications.includes("customReports")
+  // The CRM's own ready reports of the sales flow, with its الاحترافية package.
+  const business = entitlements?.crmPro === true
+  const customReportsEnabled = activeApplications.includes("customReports")
   const [selectedTab, setSelectedTab] = useState<"ready" | "custom">("ready")
   const activeTab = selectedTab === "custom" && !customReportsEnabled ? "ready" : selectedTab
   const [businessReady, setBusinessReady] = useState<CustomReport[] | null>(null)

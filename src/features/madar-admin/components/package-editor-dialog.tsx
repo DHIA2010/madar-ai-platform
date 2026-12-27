@@ -24,6 +24,8 @@ type EntitlementSwitch =
   | "customReports"
   | "invoicing"
   | "whatsappCampaigns"
+  | "whatsappAi"
+  | "crmPro"
   | "businessPro"
   | "businessAi"
   | "perUser"
@@ -126,7 +128,32 @@ const ENTITLEMENT_SWITCHES: Array<{ key: EntitlementSwitch; label: string; hint:
     label: "حملات واتساب",
     hint: "إرسال العروض للعملاء من رقم المنشأة (الباقة المتقدمة من مراسلة واتساب).",
   },
+  {
+    key: "whatsappAi",
+    label: "المحادثات والمساعد الذكي ودعم العملاء",
+    hint: "صندوق المحادثات والرد الآلي ومسارات المحادثة والتذاكر (باقة الذكاء الاصطناعي من مراسلة واتساب).",
+  },
+  {
+    key: "crmPro",
+    label: "إدارة العملاء: الاحترافية",
+    hint: "ربط Zoho وHubSpot وأتمتة المبيعات وتحليل العملاء المحتملين والاشتراكات والمدفوعات وتقارير المبيعات.",
+  },
 ]
+
+// The settings this form writes itself; any other one is kept as it was.
+const MANAGED = new Set<string>([
+  ...ENTITLEMENT_SWITCHES.map(({ key }) => key),
+  ...BUSINESS_SWITCHES.map(({ key }) => key),
+  "businessEdition",
+  "minUsers",
+  "includedUsers",
+  "extraUserMonthlyHalalas",
+  "extraUserYearlyHalalas",
+  "aiConversations",
+  "maxChannels",
+  "maxAdPlatforms",
+  "maxStores",
+])
 
 function riyals(halalas: number | null): string {
   return halalas === null ? "" : String(halalas / 100)
@@ -261,6 +288,10 @@ export function PackageEditorDialog({
             : null,
         includedBranches: included,
         entitlements: {
+          // What this form does not show stays as it was (a setting left out would be lost).
+          ...Object.fromEntries(
+            Object.entries(initial?.entitlements ?? {}).filter(([key]) => !MANAGED.has(key))
+          ),
           ...Object.fromEntries(
             ENTITLEMENT_SWITCHES.filter(({ key }) => entitlements[key]).map(({ key }) => [
               key,
@@ -289,14 +320,14 @@ export function PackageEditorDialog({
                 ...(extraUserYearly.trim() === ""
                   ? {}
                   : { extraUserYearlyHalalas: Math.round((Number(extraUserYearly) || 0) * 100) }),
-                ...(aiConversations.trim() === ""
-                  ? {}
-                  : { aiConversations: Math.max(0, Math.floor(Number(aiConversations) || 0)) }),
                 ...(maxChannels.trim() === ""
                   ? {}
                   : { maxChannels: Math.max(0, Math.floor(Number(maxChannels) || 0)) }),
               }
             : {}),
+          ...(aiConversations.trim() === ""
+            ? {}
+            : { aiConversations: Math.max(0, Math.floor(Number(aiConversations) || 0)) }),
           ...(maxAdPlatforms.trim() === "" ? {} : { maxAdPlatforms: Number(maxAdPlatforms) }),
           ...(maxStores.trim() === "" ? {} : { maxStores: Number(maxStores) }),
         },
@@ -510,7 +541,6 @@ export function PackageEditorDialog({
                   {(
                     [
                       ["المستخدمون ضمن الباقة", includedUsers, setIncludedUsers, "بدون"],
-                      ["المحادثات الآلية شهريًا", aiConversations, setAiConversations, "بدون حد"],
                       [
                         "سعر المستخدم الإضافي شهريًا (ر.س)",
                         extraUserMonthly,
@@ -538,6 +568,21 @@ export function PackageEditorDialog({
                       />
                     </div>
                   ))}
+                </div>
+              ) : null}
+              {business || entitlements.whatsappAi ? (
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label className={FIELD_LABEL}>المحادثات الآلية شهريًا</label>
+                    <AppInput
+                      type="number"
+                      min={0}
+                      value={aiConversations}
+                      onChange={(event) => setAiConversations(event.target.value)}
+                      placeholder="بدون حد"
+                      className="h-11 rounded-[10px]"
+                    />
+                  </div>
                 </div>
               ) : null}
               <div className="grid grid-cols-2 gap-3 pt-1">

@@ -295,7 +295,7 @@ export function BusinessConnectPage() {
     <>
       <PageHeader
         title="مصادر البيانات"
-        description="من أين يقرأ مدار للأعمال: منصات الإعلان للإنفاق، ونظام عملائك وموقعك للعملاء والصفقات."
+        description="من أين تصل بيانات إدارة العملاء: منصات الإعلان للإنفاق، ونظام عملائك (مدار أو Zoho أو HubSpot) وموقعك ونماذج ميتا للعملاء والصفقات."
       />
 
       <Panel
@@ -345,12 +345,15 @@ export function BusinessConnectPage() {
 
       <MetaFormsPanel canManage={canManage} onRead={() => void setup.reload()} />
 
-      <CrmPanel
-        canManage={canManage}
-        interested={data.crmInterest}
-        onInterest={interest}
-        onChanged={() => void setup.reload()}
-      />
+      {/* Reached from التكاملات by #crm. */}
+      <div id="crm" className="scroll-mt-24">
+        <CrmPanel
+          canManage={canManage}
+          interested={data.crmInterest}
+          onInterest={interest}
+          onChanged={() => void setup.reload()}
+        />
+      </div>
 
       <Panel
         title="استيراد ملف من نظامك"

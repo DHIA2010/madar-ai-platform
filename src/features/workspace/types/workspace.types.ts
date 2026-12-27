@@ -73,6 +73,7 @@ export interface OrganizationSettings {
   loyaltyEnabled?: boolean
   menuEnabled?: boolean
   whatsappEnabled?: boolean
+  crmEnabled?: boolean
   // Set on approval of a subscription activation request -- the account-wide tier chosen at
   // request time.
   currentPlanTier?: "starter" | "growth" | "pro" | "enterprise"
@@ -103,6 +104,7 @@ export interface OrganizationSettings {
   // "business": signed up to Madar Business -- the app opens in that edition.
   edition?: string
   whatsappTrialEndsAt?: string
+  crmTrialEndsAt?: string
   customReportsTrialUsed?: boolean
   promotionsTrialUsed?: boolean
   invoicingTrialUsed?: boolean
@@ -111,6 +113,7 @@ export interface OrganizationSettings {
   loyaltyTrialUsed?: boolean
   menuTrialUsed?: boolean
   whatsappTrialUsed?: boolean
+  crmTrialUsed?: boolean
   madarCompleteTrialUsed?: boolean
 }
 

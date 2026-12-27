@@ -242,6 +242,25 @@ export const WHATSAPP_ADVANCED_FEATURES = [
   "إلغاء الاشتراك تلقائيًا لمن لا يرغب بالعروض",
 ]
 
+// The CRM app (one platform, 27 December 2026): Madar's own CRM, and from الاحترافية the outside
+// CRMs, automation, AI insights and billing.
+export const CRM_BASIC_FEATURES = [
+  "العملاء المحتملون ومسار المبيعات والصفقات",
+  "الشركات وجهات الاتصال وكل ما حدث مع كل عميل",
+  "المهام والمواعيد والتعليقات والمكالمات",
+  "استيراد العملاء من ملف، ونماذج الموقع ونماذج ميتا",
+  "معرفة مصدر كل عميل: الحملة والمنصة",
+  "فريق المبيعات وتوزيع العملاء",
+]
+export const CRM_PRO_FEATURES = [
+  "كل مزايا الأساسية",
+  "ربط Zoho وHubSpot",
+  "أتمتة المبيعات: متابعة ورسائل ومهام تلقائية",
+  "تحليل العملاء المحتملين بالذكاء الاصطناعي",
+  "الاشتراكات والمدفوعات لعملائك",
+  "تقارير المبيعات والفريق والأهداف",
+]
+
 const single = (name: string, monthly: number, features: string[]): DefaultPackage => ({
   ...tier("starter", name, monthly, features, { recommended: true, sellsBranches: false }),
 })
@@ -362,6 +381,24 @@ export function defaultPricingFor(application: PurchasableApplication): {
               recommended: true,
               sellsBranches: false,
               entitlements: { whatsappCampaigns: true },
+            }),
+            legacyPlanTier: null,
+          },
+        ],
+      }
+    case "crm":
+      return {
+        mode: "packages",
+        packages: [
+          {
+            ...tier("starter", "الأساسية", 199, CRM_BASIC_FEATURES, { sellsBranches: false }),
+            legacyPlanTier: null,
+          },
+          {
+            ...tier("growth", "الاحترافية", 399, CRM_PRO_FEATURES, {
+              recommended: true,
+              sellsBranches: false,
+              entitlements: { crmPro: true },
             }),
             legacyPlanTier: null,
           },

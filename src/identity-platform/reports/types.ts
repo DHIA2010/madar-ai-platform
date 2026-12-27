@@ -21,6 +21,7 @@ export type CatalogApplication =
   | "loyalty"
   | "menu"
   | "whatsapp"
+  | "crm"
 
 export type ReportAggregation = "sum" | "avg" | "count" | "min" | "max"
 export type ReportTimeGrouping = "day" | "week" | "month" | "quarter" | "year" | "none"

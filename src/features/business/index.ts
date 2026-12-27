@@ -8,7 +8,7 @@ export { BusinessCampaignsPage } from "./components/campaigns-page"
 export { BusinessChatFlowEditorPage, BusinessChatFlowsPage } from "./components/chat-flows-page"
 export { confirmAction, ConfirmHost } from "./components/confirm"
 export { BusinessConnectPage } from "./components/connect-page"
-export { CrmAccountCard } from "./components/crm-account-card"
+export { CrmAccountCard, CrmIntegrationsSection } from "./components/crm-account-card"
 export { BusinessCustomerPage } from "./components/customer-page"
 export { BusinessCustomersPage } from "./components/customers-page"
 export {

@@ -4,64 +4,61 @@ import { createContext, type ReactNode, useContext } from "react"
 
 import { ROUTES } from "@/constants/routes"
 
-import { businessService, type ChatApi, storeChatService } from "./business.service"
+import { useEntitlements } from "@/features/applications"
 
-// The inbox and the conversation flows are one set of screens for two products: Madar Business,
-// and the WhatsApp app's AI package in Madar One (a store: its AI reads Salla and Zid orders, the
-// products and the bookings; it has no tickets, no potential customers, no other channels).
+import { businessService, type ChatApi } from "./business.service"
+
+// The inbox and the conversation flows (one platform, 27 December 2026): one set of screens for
+// every account with the WhatsApp app's AI package. What they offer follows the account's apps:
+// "add as a potential customer" and lead steps with the CRM app; tickets and the company's own
+// data sources come with the AI package itself (the support desk).
 export interface ChatEdition {
-  store: boolean
   api: ChatApi
-  // The permission to answer and to change settings and flows.
-  manage: "campaigns:manage" | "customers:edit"
+  // The CRM app is on: leads in the inbox, lead steps and sales templates in the flows.
+  crm: boolean
+  // The permissions that answer and change settings and flows (either one).
+  manage: Array<"customers:edit" | "campaigns:manage">
   routes: {
     inbox: string
     flows: string
     flowNew: string
     flowEdit: (id: string) => string
-    // Where more AI conversations or a bigger package are bought.
+    // Where the WhatsApp app's packages are.
     plans: string
     // Where 1,000 more AI conversations for this month are bought.
     morePack: string
   }
 }
 
-const BUSINESS: ChatEdition = {
-  store: false,
-  api: businessService,
-  manage: "campaigns:manage",
-  routes: {
-    inbox: ROUTES.businessInbox,
-    flows: ROUTES.businessChatFlows,
-    flowNew: ROUTES.businessChatFlowNew,
-    flowEdit: ROUTES.businessChatFlowEdit,
-    plans: ROUTES.businessPlans,
-    morePack: ROUTES.businessPlans,
-  },
+const ROUTES_OF: ChatEdition["routes"] = {
+  inbox: ROUTES.whatsappInbox,
+  flows: ROUTES.whatsappChatFlows,
+  flowNew: ROUTES.whatsappChatFlowNew,
+  flowEdit: ROUTES.whatsappChatFlowEdit,
+  plans: ROUTES.marketplaceDetails("whatsapp"),
+  // The pack's one price is read from its yearly field.
+  morePack: `${ROUTES.marketplaceBillingCheckout}?purpose=addon&addon=business_ai_pack&interval=yearly`,
 }
 
-const STORE: ChatEdition = {
-  store: true,
-  api: storeChatService,
-  manage: "customers:edit",
-  routes: {
-    inbox: ROUTES.whatsappInbox,
-    flows: ROUTES.whatsappChatFlows,
-    flowNew: ROUTES.whatsappChatFlowNew,
-    flowEdit: ROUTES.whatsappChatFlowEdit,
-    plans: ROUTES.marketplaceDetails("whatsapp"),
-    // The pack's one price is read from its yearly field.
-    morePack: `${ROUTES.marketplaceBillingCheckout}?purpose=addon&addon=business_ai_pack&interval=yearly`,
-  },
+const ChatEditionContext = createContext<boolean>(false)
+
+// The plan is read once, by the page's StoreChatEdition, and handed down.
+export function useChatEdition(): ChatEdition {
+  const crm = useContext(ChatEditionContext)
+  return {
+    api: businessService,
+    crm,
+    manage: ["customers:edit", "campaigns:manage"],
+    routes: ROUTES_OF,
+  }
 }
 
-const ChatEditionContext = createContext<ChatEdition>(BUSINESS)
-
-export function useChatEdition() {
-  return useContext(ChatEditionContext)
-}
-
-// Wraps a Madar One page: the screens inside talk to the store's addresses.
+// Wraps the inbox and flow pages: reads what the account has once for all of them.
 export function StoreChatEdition({ children }: { children: ReactNode }) {
-  return <ChatEditionContext.Provider value={STORE}>{children}</ChatEditionContext.Provider>
+  const entitlements = useEntitlements()
+  return (
+    <ChatEditionContext.Provider value={entitlements?.businessSales === true}>
+      {children}
+    </ChatEditionContext.Provider>
+  )
 }

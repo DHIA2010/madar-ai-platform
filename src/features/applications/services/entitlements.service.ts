@@ -21,6 +21,9 @@ export interface OrganizationEntitlements {
   businessSales?: boolean
   businessAds?: boolean
   businessAccounting?: boolean
+  // The WhatsApp app's AI package, and the CRM app's الاحترافية package.
+  whatsappAi?: boolean
+  crmPro?: boolean
   // null = no limit.
   maxAdPlatforms: number | null
   maxStores: number | null
@@ -35,6 +38,7 @@ export type BusinessPart =
   | "businessSales"
   | "businessAds"
   | "businessAccounting"
+  | "crmPro"
 
 const ENTITLEMENTS_ENDPOINT = ["", "v1", "entitlements"].join(String.fromCharCode(47))
 

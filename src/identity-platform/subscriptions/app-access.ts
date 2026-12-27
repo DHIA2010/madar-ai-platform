@@ -23,6 +23,8 @@ type GatedApplication =
   | "booking"
   | "loyalty"
   | "menu"
+  | "whatsapp"
+  | "crm"
 
 interface AccessRule {
   prefix: string
@@ -39,6 +41,11 @@ const RULES: AccessRule[] = [
   { prefix: "/v1/pos/settings", applications: ["pos", "ecommerce", "booking"] },
   { prefix: "/v1/pos/", applications: ["pos"] },
   { prefix: "/v1/zatca/", applications: ["pos", "ecommerce", "invoicing", "booking"] },
+  // WhatsApp campaigns: the WhatsApp app sells them, and the CRM's audiences use them.
+  {
+    prefix: "/v1/customers/campaigns",
+    applications: ["pos", "ecommerce", "invoicing", "booking", "whatsapp", "crm"],
+  },
   { prefix: "/v1/customers", applications: ["pos", "ecommerce", "invoicing", "booking"] },
   // Purchases need the product list and stock too; quotations and invoices pick products.
   { prefix: "/v1/products", applications: ["pos", "ecommerce", "procurement", "invoicing"] },
@@ -62,8 +69,8 @@ const RULES: AccessRule[] = [
   { prefix: "/v1/stores", applications: ["ecommerce"] },
   { prefix: "/v1/tracking/live-", applications: ["ecommerce"] },
   { prefix: "/v1/campaigns", applications: ["advertising"] },
-  // Madar Business reads the same ad accounts: it comes with the Ad Campaigns app.
-  { prefix: "/v1/business/", applications: ["advertising"] },
+  // /v1/business/* (the CRM, the support desk, the inbox) is checked per part in
+  // business-routes.ts: each opens with its own app or package.
   { prefix: "/v1/campaign-links", applications: ["advertising"] },
   { prefix: "/v1/channels/", applications: ["advertising", "ecommerce"] },
   { prefix: "/v1/integrations/", applications: ["advertising", "ecommerce"] },

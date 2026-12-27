@@ -51,6 +51,7 @@ const CATEGORY_ORDER: ApplicationCategoryId[] = [
   "loyalty",
   "menu",
   "whatsapp",
+  "crm",
 ]
 
 // Drives the marketplace's own category tabs/pills -- "procurement" is deliberately absent here:

@@ -1,7 +1,8 @@
-// Which part of Madar Business each page belongs to (the backend's subscriptions/
-// entitlements.ts and business-routes.ts hold the same split): the AI agent, customer support
-// on top of it, or one of the three modules. A page of a part the company has not bought is
-// shown closed, with what opens it.
+// Which part each CRM, support and inbox page belongs to (the backend's business-routes.ts and
+// subscriptions/entitlements.ts hold the same split). Since one platform (27 December 2026) each
+// part comes with a Madar One app: the CRM app (and its الاحترافية package), the WhatsApp app's
+// AI package, the Ad Campaigns app. A page of a part the account does not have is shown closed,
+// with the app that opens it.
 
 import { ROUTES } from "@/constants/routes"
 
@@ -12,64 +13,83 @@ import type { BusinessPart, OrganizationEntitlements } from "@/features/applicat
 const PAGE_PARTS: Array<[string, BusinessPart]> = [
   [ROUTES.businessChatFlows, "businessAgent"],
   [ROUTES.businessAutomationTickets, "businessSupport"],
-  [ROUTES.businessAutomation, "businessSales"],
+  [ROUTES.businessAutomation, "crmPro"],
   [ROUTES.businessInbox, "businessAgent"],
+  [ROUTES.whatsappInbox, "businessAgent"],
+  [ROUTES.whatsappChatFlows, "businessAgent"],
   [ROUTES.businessTickets, "businessSupport"],
   [ROUTES.businessLeads, "businessSales"],
-  [ROUTES.businessInsights, "businessSales"],
+  [ROUTES.businessInsights, "crmPro"],
   [ROUTES.businessPipeline, "businessSales"],
   [ROUTES.businessDeals, "businessSales"],
   [ROUTES.businessCustomers, "businessSales"],
   [ROUTES.businessAgenda, "businessSales"],
   [ROUTES.businessTeam, "businessSales"],
+  [ROUTES.businessInvoices, "businessSales"],
+  [ROUTES.businessConnect, "businessSales"],
+  [ROUTES.businessSubscriptions, "crmPro"],
+  [ROUTES.businessPayments, "crmPro"],
+  [ROUTES.businessReports, "crmPro"],
   [ROUTES.businessCampaigns, "businessAds"],
   [ROUTES.businessAnalytics, "businessAds"],
-  [ROUTES.businessReports, "businessAds"],
-  [ROUTES.businessWhatsApp, "businessAds"],
   [ROUTES.businessSearch, "businessAds"],
-  [ROUTES.campaigns, "businessAds"],
-  [ROUTES.websiteAnalytics, "businessAds"],
-  [ROUTES.businessSubscriptions, "businessAccounting"],
-  [ROUTES.businessPayments, "businessAccounting"],
-  [ROUTES.businessInvoices, "businessAccounting"],
-  [ROUTES.quotations, "businessAccounting"],
-  [ROUTES.salesInvoices, "businessAccounting"],
-  [ROUTES.accounting, "businessAccounting"],
-  [ROUTES.expenses, "businessAccounting"],
 ]
 
 export function partOfPage(pathname: string): BusinessPart | null {
   const path = pathname.length > 1 ? pathname.replace(/\/$/, "") : pathname
+  // The performance page (/business) is the CRM's.
+  if (path === ROUTES.business) return "businessSales"
   return PAGE_PARTS.find(([page]) => path === page || path.startsWith(`${page}/`))?.[1] ?? null
 }
 
-// Whether the company's package and modules open that part. Unknown until the plan is read:
-// nothing is called closed before then.
+// Whether the account's apps open that part. Unknown until the plan is read: nothing is called
+// closed before then.
 export const opensPart = (
   entitlements: OrganizationEntitlements | null | undefined,
   part: BusinessPart | null
 ) => part === null || !entitlements || entitlements[part] === true
 
+// The app (its marketplace page) that opens each part.
+const PART_APP: Record<BusinessPart, string> = {
+  businessAgent: "whatsapp",
+  businessSupport: "whatsapp",
+  businessSales: "crm",
+  crmPro: "crm",
+  businessAds: "advertising-campaigns",
+  businessAccounting: "invoicing",
+}
+export const partApp = (part: BusinessPart) => ROUTES.marketplaceDetails(PART_APP[part])
+
 // What each part is called, and what opens it.
-export const PART_WORDS: Record<BusinessPart, { title: string; text: string }> = {
+export const PART_WORDS: Record<BusinessPart, { title: string; text: string; cta: string }> = {
   businessAgent: {
-    title: "هذه الصفحة ضمن باقات المساعد الذكي",
-    text: "المحادثات ورد المساعد الذكي ومسارات المحادثة تأتي مع أي باقة من باقات المساعد الذكي.",
+    title: "هذه الصفحة ضمن باقة «الذكاء الاصطناعي» من مراسلة واتساب",
+    text: "المحادثات ورد المساعد الذكي ومسارات المحادثة تأتي مع باقة «الذكاء الاصطناعي» من تطبيق مراسلة واتساب.",
+    cta: "عرض باقات مراسلة واتساب",
   },
   businessSupport: {
-    title: "هذه الصفحة ضمن باقة المساعد الذكي «الاحترافية»",
-    text: "التذاكر وإدارة دعم العملاء وأتمتة التذاكر ومصادر البيانات تأتي مع باقة المساعد الذكي «الاحترافية» وما فوقها.",
+    title: "هذه الصفحة ضمن باقة «الذكاء الاصطناعي» من مراسلة واتساب",
+    text: "التذاكر ودعم العملاء وأتمتة التذاكر ومصادر البيانات تأتي مع باقة «الذكاء الاصطناعي» من تطبيق مراسلة واتساب.",
+    cta: "عرض باقات مراسلة واتساب",
   },
   businessSales: {
-    title: "هذه الصفحة ضمن وحدة المبيعات",
-    text: "العملاء المحتملون ومسار المبيعات والصفقات والمهام وأتمتة المبيعات تأتي مع وحدة المبيعات. أضيفوها لباقتكم من صفحة الباقات.",
+    title: "هذه الصفحة ضمن تطبيق إدارة العملاء (CRM)",
+    text: "العملاء المحتملون ومسار المبيعات والصفقات والشركات والمهام تأتي مع تطبيق إدارة العملاء.",
+    cta: "عرض تطبيق إدارة العملاء",
+  },
+  crmPro: {
+    title: "هذه الصفحة ضمن باقة «الاحترافية» من إدارة العملاء",
+    text: "ربط Zoho وHubSpot وأتمتة المبيعات وتحليل العملاء المحتملين والاشتراكات والمدفوعات وتقارير المبيعات تأتي مع باقة «الاحترافية».",
+    cta: "عرض باقات إدارة العملاء",
   },
   businessAds: {
-    title: "هذه الصفحة ضمن وحدة الإعلانات والتسويق",
-    text: "أداء الحملات وإدارتها وحملات واتساب والتقارير وتحليلات الموقع تأتي مع وحدة الإعلانات والتسويق. أضيفوها لباقتكم من صفحة الباقات.",
+    title: "هذه الصفحة ضمن تطبيق الحملات الإعلانية",
+    text: "أداء الحملات مقابل العملاء المحتملين وبحث قوقل تأتي مع تطبيق الحملات الإعلانية.",
+    cta: "عرض تطبيق الحملات الإعلانية",
   },
   businessAccounting: {
-    title: "هذه الصفحة ضمن وحدة المحاسبة",
-    text: "عروض الأسعار وفواتير المبيعات والاشتراكات والمدفوعات والمحاسبة والمصروفات تأتي مع وحدة المحاسبة. أضيفوها لباقتكم من صفحة الباقات.",
+    title: "هذه الصفحة ضمن تطبيق الفواتير",
+    text: "عروض الأسعار وفواتير المبيعات تأتي مع تطبيق الفواتير.",
+    cta: "عرض تطبيق الفواتير",
   },
 }

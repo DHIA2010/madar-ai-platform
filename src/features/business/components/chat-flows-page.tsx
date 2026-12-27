@@ -94,8 +94,8 @@ const STEP: Record<ChatFlowStepType, { label: string; hint: string; icon: ReactN
   },
 }
 const STEP_TYPES = Object.keys(STEP) as ChatFlowStepType[]
-// A Madar One store has no support tickets and no potential customers.
-const STORE_STEP_TYPES = STEP_TYPES.filter((type) => type !== "ticket" && type !== "lead")
+// Without the CRM app there are no potential customers to add.
+const NO_CRM_STEP_TYPES = STEP_TYPES.filter((type) => type !== "lead")
 const START: Record<ChatFlowInput["trigger"]["type"], string> = {
   new_chat: "أول رسالة في محادثة جديدة",
   keyword: "رسالة فيها كلمة محددة",
@@ -420,6 +420,18 @@ const STORE_TEMPLATES: typeof TEMPLATES = [
   },
 ]
 
+// Every account's ready-made flows: the store's (orders, products, bookings), the support one
+// (a ticket), and with the CRM app the sales ones (they add the person as a potential customer).
+// Madar Business's own "where is my order" (from a data source) is the store's now.
+function templatesFor(crm: boolean): typeof TEMPLATES {
+  const sales = TEMPLATES.filter((entry) => entry.key === "menu" || entry.key === "quote").map(
+    (entry) =>
+      entry.key === "menu" ? { ...entry, key: "sales-menu", title: "قائمة ترحيب للمبيعات" } : entry
+  )
+  const support = TEMPLATES.filter((entry) => entry.key === "problem")
+  return [...STORE_TEMPLATES, ...support, ...(crm ? sales : [])]
+}
+
 const BLANK: ChatFlowInput = { name: "", trigger: { type: "new_chat" }, steps: [] }
 
 function StepFields({
@@ -454,12 +466,8 @@ function StepFields({
       ? (sources.find((source) => source.id === entry.sourceId)?.fields ?? [])
       : []
   )
-  const { store } = useChatEdition()
   const places = [
-    ...new Set([
-      ...(store ? [] : [TICKET_NUMBER]),
-      ...[...answered, ...fetched].map((name) => `{${name}}`),
-    ]),
+    ...new Set([TICKET_NUMBER, ...[...answered, ...fetched].map((name) => `{${name}}`)]),
   ]
   // Where a choice or a jump may lead: any other step, by its place in the flow.
   const targets = [
@@ -478,11 +486,7 @@ function StepFields({
       return (
         <Field
           label="نص الرسالة"
-          hint={
-            store
-              ? "اضغطوا ما تريدون إدراجه: يظهر للعميل مكانه ما أجاب به، أو ما جاء من متجركم."
-              : "اضغطوا ما تريدون إدراجه: يظهر للعميل مكانه رقم تذكرته، أو ما أجاب به، أو ما جاء من نظامكم."
-          }
+          hint="اضغطوا ما تريدون إدراجه: يظهر للعميل مكانه رقم تذكرته، أو ما أجاب به، أو ما جاء من متجركم أو نظامكم."
         >
           <AppTextarea
             rows={3}
@@ -632,9 +636,8 @@ function StepFields({
       if (sources.length === 0) {
         return (
           <p className="text-xs leading-6 text-muted-foreground">
-            {store
-              ? "لا توجد بيانات يجلبها المسار بعد: اربطوا متجر سلة أو زد، أو أضيفوا منتجاتكم، أو فعّلوا خدمات الحجوزات."
-              : "لا توجد مصادر بيانات بعد. أضيفوا مصدرًا من صفحة «مسارات المحادثة» (قسم «مصادر البيانات»)، ثم عودوا إلى هذه الخطوة."}
+            لا توجد بيانات يجلبها المسار بعد: اربطوا متجر سلة أو زد، أو أضيفوا منتجاتكم، أو فعّلوا
+            خدمات الحجوزات، أو أضيفوا مصدرًا من نظامكم في قسم «مصادر البيانات».
           </p>
         )
       }
@@ -772,7 +775,7 @@ function FlowEditor({
   sources: DataSource[]
   onClose: () => void
 }) {
-  const { api, store } = useChatEdition()
+  const { api, crm } = useChatEdition()
   const [draft, setDraft] = useState<ChatFlowInput>(initial)
   const [words, setWords] = useState(
     initial.trigger.type === "keyword" ? initial.trigger.words.join("، ") : ""
@@ -1007,7 +1010,7 @@ function FlowEditor({
                 </button>
               </div>
               <div className="grid gap-1.5 sm:grid-cols-2">
-                {(store ? STORE_STEP_TYPES : STEP_TYPES).map((type) => (
+                {(crm ? STEP_TYPES : NO_CRM_STEP_TYPES).map((type) => (
                   <button
                     key={type}
                     type="button"
@@ -1052,12 +1055,9 @@ function FlowEditor({
 export function BusinessChatFlowEditorPage({ id }: { id?: string }) {
   const router = useRouter()
   const template = useSearchParams().get("template")
-  const { api, store, routes } = useChatEdition()
-  // The team's names, for a ticket's owner (Madar Business only).
-  const names = useLoad(
-    () => (store ? Promise.resolve({ items: [] as string[] }) : businessService.teamNames()),
-    [store]
-  )
+  const { api, crm, routes } = useChatEdition()
+  // The team's names, for a ticket's owner.
+  const names = useLoad(() => businessService.teamNames().catch(() => ({ items: [] })), [])
   const sources = useLoad(() => api.dataSources(), [api])
   const existing = useLoad(() => (id ? api.chatFlow(id) : Promise.resolve(null)), [api, id])
   const [start, setStart] = useState<ChatFlowInput | null>(null)
@@ -1068,13 +1068,13 @@ export function BusinessChatFlowEditorPage({ id }: { id?: string }) {
       setStart(
         flow
           ? { name: flow.name, trigger: flow.trigger, steps: flow.steps }
-          : ((store ? STORE_TEMPLATES : TEMPLATES)
+          : (templatesFor(crm)
               .find((entry) => entry.key === template)
               ?.build() ?? BLANK)
       )
     }, 0)
     return () => clearTimeout(timer)
-  }, [start, id, existing.data, template, store])
+  }, [start, id, existing.data, template, crm])
   const back = () => router.push(routes.flows)
   if (id && existing.error) {
     return (
@@ -1100,7 +1100,7 @@ export function BusinessChatFlowEditorPage({ id }: { id?: string }) {
       editingId={id ?? null}
       wasEnabled={Boolean(id && existing.data?.enabled)}
       owners={names.data?.items ?? []}
-      sources={sources.data?.items ?? []}
+      sources={[...(sources.data?.items ?? []), ...(sources.data?.builtIn ?? [])]}
       onClose={back}
     />
   )
@@ -1108,12 +1108,12 @@ export function BusinessChatFlowEditorPage({ id }: { id?: string }) {
 
 export function BusinessChatFlowsPage() {
   const { can } = usePermissions()
-  const { api, store, routes, manage } = useChatEdition()
-  const canManage = can(manage)
+  const { api, crm, routes, manage } = useChatEdition()
+  const canManage = manage.some((permission) => can(permission))
   const router = useRouter()
   const list = useLoad(() => api.chatFlows(), [api])
   const sources = useLoad(() => api.dataSources(), [api])
-  const templates = store ? STORE_TEMPLATES : TEMPLATES
+  const templates = templatesFor(crm)
   const items = list.data?.items ?? []
 
   async function toggle(flow: ChatFlow, on: boolean) {
@@ -1149,11 +1149,7 @@ export function BusinessChatFlowsPage() {
     <>
       <PageHeader
         title="مسارات المحادثة"
-        description={
-          store
-            ? "ارسموا خطوات الرد مرة واحدة: سؤال بخيارات، حالة طلب من سلة وزد، سعر منتج، مواعيد الحجز، تحويل لموظف. وتُنفَّذ في «المحادثات» مع كل عميل."
-            : "ارسموا خطوات الرد مرة واحدة: سؤال بخيارات، طلب معلومة، فتح تذكرة، تحويل لموظف. وتُنفَّذ في «المحادثات» مع كل عميل."
-        }
+        description="ارسموا خطوات الرد مرة واحدة: سؤال بخيارات، حالة طلب من سلة وزد، سعر منتج، مواعيد الحجز، فتح تذكرة، تحويل لموظف. وتُنفَّذ في «المحادثات» مع كل عميل."
       >
         {canManage ? (
           <AppButton icon={<Plus />} onClick={() => router.push(routes.flowNew)}>
@@ -1188,18 +1184,18 @@ export function BusinessChatFlowsPage() {
         </div>
       </Panel>
 
-      {store && sources.data ? (
+      {sources.data ? (
         <Panel
           title="ما يجلبه المسار من متجركم"
           hint="جاهز بدون إعداد: اختاروه في خطوة «جلب بيانات». المساعد الذكي يقرؤه أيضًا وحده."
         >
-          {sources.data.items.length === 0 ? (
+          {(sources.data.builtIn ?? []).length === 0 ? (
             <p className="text-xs leading-6 text-muted-foreground">
               لا شيء بعد: اربطوا متجر سلة أو زد، أو أضيفوا منتجاتكم، أو فعّلوا خدمات الحجوزات.
             </p>
           ) : (
             <div className="grid gap-3 sm:grid-cols-3">
-              {sources.data.items.map((source) => (
+              {(sources.data.builtIn ?? []).map((source) => (
                 <div key={source.id} className="rounded-2xl border border-border/70 p-3.5">
                   <p className="flex items-center gap-2 text-[13px] font-extrabold text-foreground">
                     <DatabaseZap className="size-4 text-primary" />
@@ -1212,7 +1208,7 @@ export function BusinessChatFlowsPage() {
           )}
         </Panel>
       ) : null}
-      {!store && sources.data ? (
+      {sources.data ? (
         <DataSourcesPanel
           sources={sources.data.items}
           canManage={canManage}

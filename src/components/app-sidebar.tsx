@@ -15,6 +15,7 @@ import {
   getActiveApplications,
   type ApplicationCategoryId,
   useEntitlements,
+  useEntitlementsState,
 } from "@/features/applications"
 import { usePermissions } from "@/features/authentication"
 import { useOrderAlerts } from "@/features/menu"
@@ -32,9 +33,12 @@ import {
   ArrowLeftRight,
   BadgePercent,
   BarChart3,
+  Bike,
   Blocks,
   BookOpenCheck,
   BookText,
+  Building2,
+  Cable,
   CalendarCheck,
   CalendarDays,
   ChartNoAxesCombined,
@@ -43,52 +47,61 @@ import {
   ClipboardList,
   Clock,
   CreditCard,
+  FileBarChart,
   FileSignature,
   FileText,
   Gauge,
   Gift,
   Globe,
   Grid2x2,
+  HandCoins,
+  Handshake,
   House,
+  Kanban,
   Landmark,
   LayoutDashboard,
   LayoutGrid,
+  LifeBuoy,
   List,
   ListChecks,
   ListTree,
   Lock,
   Megaphone,
   MessagesSquare,
-  Palette,
-  QrCode,
-  UtensilsCrossed,
   NotebookPen,
   PackageSearch,
+  Palette,
+  QrCode,
   Radio,
   ReceiptText,
   Repeat,
   RotateCcw,
   Scale,
+  Search,
   SendIcon,
   Settings2,
-  Star,
   ShieldCheck,
   Shirt,
   ShoppingBag,
-  Bike,
   Smartphone,
   Sparkles,
+  Star,
   Tags,
+  Target,
   TrendingUp,
   Truck,
   Tv,
+  UserRoundCheck,
   Users,
+  UtensilsCrossed,
   Wallet,
   Warehouse,
   WashingMachine,
-  Wrench,
   Workflow,
+  Wrench,
+  Zap,
 } from "lucide-react"
+import { useTicketAlerts } from "@/features/business/services/ticket-alerts"
 import { ScrollArea } from "./ui/scroll-area"
 import { useDeliveryOrderAlerts } from "@/features/delivery"
 import { usePlugins } from "@/features/plugins"
@@ -114,6 +127,10 @@ const ANY_APPLICATION: ApplicationCategoryId[] = [
   "booking",
   "loyalty",
   "menu",
+  // An account with only one of these still needs reports, its team and its settings (the
+  // WhatsApp number is connected from the settings).
+  "whatsapp",
+  "crm",
 ]
 
 // The sidebar component used in the app layout. It receives an `onHoverChange` prop to notify the parent layout when the sidebar is hovered or not.
@@ -146,6 +163,13 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
     activeApplications.includes("pos") &&
       can("pos:view") &&
       (enabledPlugins ?? []).some((plugin) => plugin.id === "delivery" && plugin.enabled)
+  )
+
+  // New support tickets, watched from every page: the count beside «التذاكر» and a note on
+  // arrival (with the WhatsApp app's AI package, which brings the support desk).
+  const plan = useEntitlementsState()
+  const newTickets = useTicketAlerts(
+    plan.loaded && plan.entitlements?.businessSupport === true && can("customers:view")
   )
 
   const navMain = [
@@ -198,6 +222,17 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
       icon: <SendIcon className="text-indigo-500" />,
       permission: "campaigns:view",
       applications: ["advertising"],
+      items: [
+        { title: t("campaignsManage"), url: ROUTES.campaigns, icon: <SendIcon /> },
+        // The ad spend set against the leads and deals it brought (the CRM's numbers).
+        { title: t("campaignsLeads"), url: ROUTES.businessCampaigns, icon: <Target /> },
+        {
+          title: t("campaignsAnalysis"),
+          url: ROUTES.businessAnalytics,
+          icon: <ChartNoAxesCombined />,
+        },
+        { title: t("googleSearch"), url: ROUTES.businessSearch, icon: <Search /> },
+      ],
     },
     // "Link Builder" (ROUTES.campaignLinks) intentionally hidden from the nav: Zid/Salla orders
     // now carry their own marketing-source attribution, so manually building UTM links in Madar
@@ -505,16 +540,48 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
       ],
     },
     {
-      // The WhatsApp app's AI package: the store's conversations and its flows (the pages
-      // invite a store without the package to it).
+      // The CRM app (one platform, 27 December 2026): the sales flow from the first contact to the
+      // deal. Its الاحترافية pages say so on the page itself when the package doesn't have them.
+      title: t("crm"),
+      url: ROUTES.business,
+      icon: <Handshake className="text-indigo-600" />,
+      permission: "customers:view",
+      applications: ["crm"],
+      items: [
+        { title: t("crmOverview"), url: ROUTES.business, icon: <LayoutDashboard />, exact: true },
+        { title: t("crmLeads"), url: ROUTES.businessLeads, icon: <Users /> },
+        { title: t("crmPipeline"), url: ROUTES.businessPipeline, icon: <Kanban /> },
+        { title: t("crmDeals"), url: ROUTES.businessDeals, icon: <Handshake /> },
+        { title: t("crmCompanies"), url: ROUTES.businessCustomers, icon: <Building2 /> },
+        { title: t("crmAgenda"), url: ROUTES.businessAgenda, icon: <CalendarCheck /> },
+        { title: t("crmInsights"), url: ROUTES.businessInsights, icon: <Sparkles /> },
+        { title: t("crmTeam"), url: ROUTES.businessTeam, icon: <UserRoundCheck /> },
+        { title: t("crmAutomation"), url: ROUTES.businessAutomation, icon: <Zap />, exact: true },
+        { title: t("crmSubscriptions"), url: ROUTES.businessSubscriptions, icon: <Repeat /> },
+        { title: t("crmPayments"), url: ROUTES.businessPayments, icon: <HandCoins /> },
+        { title: t("crmReports"), url: ROUTES.businessReports, icon: <FileBarChart /> },
+        { title: t("whatsappCampaigns"), url: ROUTES.whatsappCampaigns, icon: <Megaphone /> },
+        { title: t("crmConnect"), url: ROUTES.businessConnect, icon: <Cable /> },
+      ],
+    },
+    {
+      // The WhatsApp app's AI package: the conversations (WhatsApp, Messenger, Instagram), the
+      // AI, the flows and the support desk (the pages invite an account without it).
       title: t("whatsappChat"),
       url: ROUTES.whatsappInbox,
       icon: <MessagesSquare className="text-emerald-600" />,
       permission: "customers:view",
       applications: ["whatsapp"],
+      badge: newTickets,
       items: [
         { title: t("whatsappInbox"), url: ROUTES.whatsappInbox, icon: <MessagesSquare /> },
+        { title: t("tickets"), url: ROUTES.businessTickets, icon: <LifeBuoy />, badge: newTickets },
         { title: t("whatsappFlows"), url: ROUTES.whatsappChatFlows, icon: <Workflow /> },
+        {
+          title: t("ticketAutomation"),
+          url: ROUTES.businessAutomationTickets,
+          icon: <Zap />,
+        },
       ],
     },
     {
@@ -610,7 +677,15 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
               lets the rail scroll sideways; as a block it stays the rail's width. */}
           <ScrollArea className="h-full [&_[data-slot=scroll-area-viewport]>div]:block!">
             <div className="flex min-h-full flex-col">
-              <NavMain items={navMain} />
+              <NavMain
+                items={navMain}
+                // One or two apps with their own pages (the CRM alone, the CRM with WhatsApp):
+                // their pages laid open under each app's name; more keep their dropdowns.
+                openSections={
+                  navMain.filter((item) => "items" in item && (item.items?.length ?? 0) > 0)
+                    .length <= 2
+                }
+              />
             </div>
           </ScrollArea>
         </SidebarContent>

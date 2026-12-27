@@ -106,6 +106,7 @@ async function signIn(email: string, orgName: string, product?: "business") {
 
 interface PricingEntry {
   application: string
+  visible?: boolean
   mode: string
   packages: Array<{
     id: string
@@ -135,7 +136,8 @@ describe("pricing: the marketplace shows and checkout charges exactly what staff
     const customer = await signIn("owner@shop.test", "Shop")
     const pricing = await call<PricingEntry[]>("GET", "/v1/pricing", customer.token)
     expect(pricing.status).toBe(200)
-    expect(pricing.body).toHaveLength(16)
+    // 16 apps and the bundle (the CRM app since one platform).
+    expect(pricing.body).toHaveLength(17)
 
     const advertising = pricing.body.find((entry) => entry.application === "advertising")!
     expect(advertising.mode).toBe("packages")
@@ -842,23 +844,16 @@ describe("platform settings", () => {
     expect(publicSettings.body.trialDays).toBe(14)
   })
 
-  it("sells Madar Business around its AI agent in five packages with its own 14-day trial, apart from Madar One", async () => {
+  it("sells every account Madar One's apps, the CRM among them, and Madar Business's packages to nobody", async () => {
     const staff = await signIn(STAFF_EMAIL, "Madar HQ")
     const shop = await signIn("owner@shop.test", "Shop")
+    // Signed up from the Madar Business page: an ordinary account (one platform).
     const company = await signIn("owner@company.test", "Company", "business")
-    // (pg-mem cannot merge JSON in SQL, so the settings are written whole.)
-    const before = await database.query<{ settings: Record<string, unknown> }>(
+    const settings = await database.query<{ settings: Record<string, unknown> | null }>(
       `select settings from organizations where id = $1`,
       [company.actor.organizationId]
     )
-    await database.query(`update organizations set settings = $2::jsonb where id = $1`, [
-      company.actor.organizationId,
-      JSON.stringify({ ...before.rows[0].settings, edition: "business" }),
-    ])
-    const ads = async (token: string | null, path = "/v1/pricing") =>
-      (await call<PricingEntry[]>("GET", path, token)).body.find(
-        (entry) => entry.application === "advertising"
-      )!.packages
+    expect(settings.rows[0]?.settings?.edition).toBeUndefined()
     const NAMES = [
       "المساعد الذكي - الأساسية",
       "المساعد الذكي - الاحترافية",
@@ -866,99 +861,73 @@ describe("platform settings", () => {
       "المنصة بدون المساعد الذكي",
       "مدار للأعمال الكاملة",
     ]
-
-    // Madar One never sees the packages -- signed in or on the public site.
-    const one = await ads(shop.token)
-    expect(one.length).toBeGreaterThan(0)
-    expect(one.some((pkg) => NAMES.includes(pkg.name))).toBe(false)
-    expect((await ads(null, "/v1/public/pricing")).some((pkg) => NAMES.includes(pkg.name))).toBe(
-      false
-    )
-
-    // Madar Business sees only its five. The one-price plan and the per-user packages sold
-    // before them are no longer offered.
-    const business = await ads(company.token)
-    expect(business.map((pkg) => pkg.name)).toEqual(NAMES)
-    expect(business.map((pkg) => [pkg.monthlyPriceHalalas, pkg.yearlyPriceHalalas])).toEqual([
-      [79_000, 790_000],
-      [120_000, 1_200_000],
-      [170_000, 1_700_000],
-      [29_000, 290_000],
-      [210_000, 2_100_000],
-    ])
-    const [starter, professional, , base, complete] = business
-    // A Madar One account cannot ask for them by the address, nor buy one.
+    const catalog = async (token: string | null, path = "/v1/pricing") =>
+      (await call<PricingEntry[]>("GET", path, token)).body
+    // The CRM app starts hidden: not on the public prices, not sold, until Madar Admin shows it.
     expect(
-      (await ads(shop.token, "/v1/pricing?edition=business")).some((pkg) =>
-        NAMES.includes(pkg.name)
-      )
+      (await catalog(null, "/v1/public/pricing")).some((entry) => entry.application === "crm")
     ).toBe(false)
-    const outsider = await call<{ code?: string }>(
+    const hidden = (await catalog(company.token)).find((entry) => entry.application === "crm")!
+    expect(hidden.visible).toBe(false)
+    const early = await call<{ code: string }>(
       "POST",
       "/v1/billing/moyasar/checkout",
-      shop.token,
-      { application: "advertising", packageId: starter.id, interval: "monthly" }
+      company.token,
+      { application: "crm", packageId: hidden.packages[0].id, interval: "yearly" }
     )
-    expect(outsider.status).toBe(409)
-    // Madar Admin sees every package, the retired ones among them (the one-price plan and the
-    // three per-user packages).
-    expect((await ads(staff.token, "/v1/platform-admin/pricing")).length).toBe(one.length + 9)
-
-    const checkout = (packageId: string, interval: string, more: Record<string, unknown> = {}) =>
-      call<{ amount: number; code?: string }>(
-        "POST",
-        "/v1/billing/moyasar/checkout",
-        company.token,
-        { application: "advertising", packageId, interval, ...more }
-      )
-    // The AI agent alone, a year and a month.
-    expect((await checkout(starter.id, "yearly")).body.amount).toBe(790_000)
-    expect((await checkout(professional.id, "monthly")).body.amount).toBe(120_000)
-    // With modules (2,000 a year each) and one more user (600 a year).
+    expect(early).toMatchObject({ status: 409, body: { code: "PACKAGE_NOT_PURCHASABLE" } })
     expect(
       (
-        await checkout(professional.id, "yearly", {
-          addons: ["business_sales", "business_accounting"],
-          seats: 1,
+        await call("PUT", "/v1/platform-admin/pricing/crm/visibility", staff.token, {
+          visible: true,
         })
-      ).body.amount
-    ).toBe(1_200_000 + 400_000 + 60_000)
-    // Without the AI agent: the first module comes to 4,900, and one is needed.
-    expect((await checkout(base.id, "yearly", { addons: ["business_sales"] })).body.amount).toBe(
-      490_000
-    )
-    expect(await checkout(base.id, "yearly")).toMatchObject({
-      status: 409,
-      body: { code: "MODULE_REQUIRED" },
-    })
-    // Everything: 21,000 a year.
-    expect((await checkout(complete.id, "yearly")).body.amount).toBe(2_100_000)
-    // Not through Madar One's cheaper Ad Campaigns packages.
-    const cheap = await checkout(one[0].id, "yearly")
-    expect(cheap.status).toBe(409)
-    expect(cheap.body.code).toBe("PACKAGE_NOT_PURCHASABLE")
-
-    // Its free trial is 14 days, whatever the platform's own trial length is.
-    expect(
-      (await call("PATCH", "/v1/platform-admin/settings", staff.token, { trialDays: 7 })).status
+      ).status
     ).toBe(200)
-    const trialOf = async (who: typeof shop) => {
-      const trial = await call<{ settings: Record<string, string> }>(
-        "POST",
-        `/v1/organizations/${who.actor.organizationId}/application-trials`,
-        who.token,
-        { application: "advertising" }
-      )
-      expect(trial.status).toBe(201)
-      return Math.round(
-        (new Date(trial.body.settings.advertisingTrialEndsAt).getTime() - Date.now()) / 86_400_000
-      )
+    for (const [token, path] of [
+      [shop.token, "/v1/pricing"],
+      [company.token, "/v1/pricing"],
+      [null, "/v1/public/pricing"],
+    ] as const) {
+      const all = await catalog(token, path)
+      const ads = all.find((entry) => entry.application === "advertising")!.packages
+      expect(ads.length).toBeGreaterThan(0)
+      expect(ads.some((pkg) => NAMES.includes(pkg.name))).toBe(false)
+      // The CRM app: two packages, by the year.
+      const crm = all.find((entry) => entry.application === "crm")!
+      expect(
+        crm.packages.map((pkg) => [pkg.name, pkg.monthlyPriceHalalas, pkg.yearlyPriceHalalas])
+      ).toEqual([
+        ["الأساسية", null, 199_000],
+        ["الاحترافية", null, 399_000],
+      ])
+      if (token) expect(crm.packages[1].entitlements).toMatchObject({ crmPro: true })
     }
-    expect(await trialOf(company)).toBe(14)
-    expect(await trialOf(shop)).toBe(7)
+    // Madar Admin sees every package, Madar Business's (stopped) among them.
+    const adminAds = (await catalog(staff.token, "/v1/platform-admin/pricing")).find(
+      (entry) => entry.application === "advertising"
+    )!.packages
+    const business = adminAds.filter((pkg) => NAMES.includes(pkg.name))
+    expect(business).toHaveLength(5)
+    expect(business.every((pkg) => !pkg.isActive)).toBe(true)
+
+    // Nobody buys them; the company buys the CRM like anyone.
+    const checkout = (token: string, application: string, packageId: string) =>
+      call<{ amount: number; code?: string }>("POST", "/v1/billing/moyasar/checkout", token, {
+        application,
+        packageId,
+        interval: "yearly",
+      })
+    for (const who of [shop, company]) {
+      expect((await checkout(who.token, "advertising", business[0].id)).status).toBe(409)
+    }
+    const crm = (await catalog(company.token)).find((entry) => entry.application === "crm")!
+    const crmBuy = await checkout(company.token, "crm", crm.packages[1].id)
+    expect(crmBuy.body).toMatchObject({ amount: 399_000 })
+    const ads = (await catalog(company.token)).find((entry) => entry.application === "advertising")!
+    expect((await checkout(company.token, "advertising", ads.packages[0].id)).status).toBe(201)
   })
 
-  it("opens each part of Madar Business by its package and modules, and keeps the team to the package's users", async () => {
+  it("keeps an account on a Madar Business package to what it opens, and the team to its users", async () => {
     const staff = await signIn(STAFF_EMAIL, "Madar HQ")
     const company = await signIn("owner@seats.test", "Seats Co", "business")
     const org = company.actor.organizationId
@@ -970,9 +939,10 @@ describe("platform settings", () => {
       org,
       JSON.stringify({ ...before.rows[0].settings, edition: "business" }),
     ])
-    const packages = (await call<PricingEntry[]>("GET", "/v1/pricing", company.token)).body.find(
-      (entry) => entry.application === "advertising"
-    )!.packages
+    // Off sale since one platform: Madar Admin still has them and can put an account on one.
+    const packages = (
+      await call<PricingEntry[]>("GET", "/v1/platform-admin/pricing", staff.token)
+    ).body.find((entry) => entry.application === "advertising")!.packages
     const starter = packages.find((pkg) => pkg.name === "المساعد الذكي - الأساسية")!
     const professional = packages.find((pkg) => pkg.name === "المساعد الذكي - الاحترافية")!
     type Allowance = {
@@ -1059,8 +1029,9 @@ describe("platform settings", () => {
     expect(await closed("/v1/business/campaigns")).toMatchObject({
       details: { feature: "businessAds" },
     })
+    // Since one platform, payments are the CRM's الاحترافية.
     expect(await closed("/v1/business/payments")).toMatchObject({
-      details: { feature: "businessAccounting" },
+      details: { feature: "crmPro" },
     })
     expect(await closed("/v1/accounting/overview")).toMatchObject({
       code: "PLAN_FEATURE_NOT_INCLUDED",

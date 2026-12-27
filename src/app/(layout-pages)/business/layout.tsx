@@ -3,10 +3,10 @@ import type { ReactNode } from "react"
 import { BusinessArea } from "@/features/business"
 import { RouteAccessGuard } from "@/features/authentication/components"
 
-// Madar Business: open to anyone who may see the ad campaigns it is built on.
+// The CRM, the support desk and the ads-and-leads pages: each opens with its app (BusinessArea).
 export default function BusinessLayout({ children }: { children: ReactNode }) {
   return (
-    <RouteAccessGuard permission="campaigns:view">
+    <RouteAccessGuard permission="customers:view">
       <BusinessArea>{children}</BusinessArea>
     </RouteAccessGuard>
   )

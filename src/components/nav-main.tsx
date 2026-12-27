@@ -167,7 +167,55 @@ function ParentMenuItem({ item, pathname }: { item: NavWithChildren; pathname: s
   )
 }
 
-export function NavMain({ items }: { items: NavItem[] }) {
+// An app's pages laid open under its name, with no dropdown (a short menu: see NavMain).
+function SectionMenuItem({ item, pathname }: { item: NavWithChildren; pathname: string }) {
+  const isActive = (url: string) =>
+    pathname === url || pathname === `${url}/` || pathname.startsWith(url + "/")
+  const activeUrl =
+    item.items
+      .filter((sub) => isActive(sub.url))
+      .sort((left, right) => right.url.length - left.url.length)[0]?.url ?? null
+  return (
+    <>
+      <li
+        className="flex items-center gap-2 px-2.5 pt-4 pb-1.5 text-[11.5px] font-bold text-sidebar-foreground/55 group-data-[collapsible=icon]:hidden [&_svg]:size-3.5"
+        aria-hidden
+      >
+        {item.icon}
+        <span className="flex-1">{item.title}</span>
+        <NavBadge count={item.badge} />
+      </li>
+      {item.items.map((subItem) => {
+        const active = subItem.url === activeUrl
+        return (
+          <SidebarMenuItem key={`${item.title}-${subItem.title}`}>
+            <SidebarMenuButton asChild isActive={active} className={NAV_ITEM_CLASSNAME}>
+              <Link href={subItem.url}>
+                {subItem.icon}
+                <span className="flex-1">{subItem.title}</span>
+                <NavBadge count={subItem.badge} />
+                {active ? (
+                  <span className="-me-0.5 h-5 w-[3px] shrink-0 rounded-[2px] bg-sidebar-active-foreground" />
+                ) : null}
+              </Link>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        )
+      })}
+    </>
+  )
+}
+
+// `openSections`: each app's pages are laid open under its name instead of in a dropdown -- for a
+// short menu (an account with one or two such apps), where a single closed dropdown would hide
+// everything behind a click.
+export function NavMain({
+  items,
+  openSections = false,
+}: {
+  items: NavItem[]
+  openSections?: boolean
+}) {
   const pathname = usePathname()
   const locale = useLocale() as Locale
   const dir = localeDirection(locale)
@@ -191,7 +239,11 @@ export function NavMain({ items }: { items: NavItem[] }) {
     <SidebarMenu className="gap-px px-2 py-2.5" dir={dir}>
       {items.map((item) => {
         return hasChildren(item) ? (
-          <ParentMenuItem key={item.title} item={item} pathname={pathname} />
+          openSections ? (
+            <SectionMenuItem key={item.title} item={item} pathname={pathname} />
+          ) : (
+            <ParentMenuItem key={item.title} item={item} pathname={pathname} />
+          )
         ) : (
           <SidebarMenuItem key={item.title}>
             <SidebarMenuButton asChild isActive={isActive(item.url)} className={NAV_ITEM_CLASSNAME}>

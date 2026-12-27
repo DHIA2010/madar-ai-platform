@@ -148,6 +148,8 @@ export interface PackageEntitlements {
   businessSales?: boolean
   businessAds?: boolean
   businessAccounting?: boolean
+  whatsappAi?: boolean
+  crmPro?: boolean
   sellsModules?: boolean
   modulesOnly?: boolean
   includedUsers?: number

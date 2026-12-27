@@ -52,5 +52,10 @@ export function applicationsFromEntitlements(
     ...(entitlements.procurement ? (["procurement", "expenses"] as const) : []),
     ...(entitlements.customReports ? (["customReports"] as const) : []),
     ...(entitlements.invoicing ? (["invoicing"] as const) : []),
+    // The CRM: its own app, or what an account that was Madar Business already has.
+    ...(entitlements.businessSales ? (["crm"] as const) : []),
+    // The chats and the support desk (an account that was Madar Business has them without the
+    // WhatsApp app itself).
+    ...(entitlements.businessAgent ? (["whatsapp"] as const) : []),
   ]
 }

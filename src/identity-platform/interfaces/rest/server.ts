@@ -52,7 +52,6 @@ import { CrmProspectFinder } from "../../crm/prospects"
 import { handleAccountingRoute } from "./accounting-routes"
 import { handleBookingRoute, handlePublicBookingRoute } from "./booking-routes"
 import { handleLoyaltyRoute, handlePublicLoyaltyRoute } from "./loyalty-routes"
-import { handleWhatsAppAiRoute } from "./whatsapp-ai-routes"
 import { handleBusinessRoute, handlePublicBusinessRoute } from "./business-routes"
 import { handleMenuRoute, handlePublicMenuRoute } from "./menu-routes"
 import { handleHomeTargetRoute } from "./home-target-routes"
@@ -2092,9 +2091,10 @@ export function createIdentityApiServer(
     // step or by the AI.
     const sources = new BusinessDataSourcesService(container.infrastructure.database)
     business.dataSources = sources
-    // The same inbox serves Madar One stores with the WhatsApp app's AI package: there the AI
-    // reads the store's own orders, products and bookings (whatsapp/store-assistant.ts), and
-    // Madar Business's tickets, leads and data sources are not part of it.
+    // One inbox for every account (one platform, 27 December 2026). What it does follows what
+    // the account has: tickets with the support desk (the WhatsApp app's AI package), "add as a
+    // potential customer" with the CRM app; the AI reads the store's own orders, products and
+    // bookings (whatsapp/store-assistant.ts) and the company's records and data sources.
     const database = container.infrastructure.database
     const storeAssistant = new WhatsAppStoreAssistant(
       database,
@@ -2106,47 +2106,52 @@ export function createIdentityApiServer(
         : null
     )
     business.storeAssistant = storeAssistant
-    const isBusinessOrg = (organizationId: string) => business.isBusinessEdition(organizationId)
+    const has = async (organizationId: string, part: "businessSupport" | "businessSales") =>
+      (await loadOrganizationEntitlements(database, organizationId))[part]
     business.inbox = new BusinessInboxService(database, {
       tickets: tickets
         ? {
             incoming: async (organizationId, conversationId, plain) => {
-              if (await isBusinessOrg(organizationId)) {
+              if (await has(organizationId, "businessSupport")) {
                 await tickets.incoming(organizationId, conversationId, plain)
               }
             },
             answered: async (organizationId, conversationId) => {
-              if (await isBusinessOrg(organizationId)) {
+              if (await has(organizationId, "businessSupport")) {
                 await tickets.answered(organizationId, conversationId)
               }
             },
             byConversation: async (organizationId) =>
-              (await isBusinessOrg(organizationId))
+              (await has(organizationId, "businessSupport"))
                 ? tickets.byConversation(organizationId)
                 : new Map(),
           }
         : null,
       flows,
       sources: {
-        forAi: async (organizationId) =>
-          (await isBusinessOrg(organizationId))
-            ? sources.forAi(organizationId)
-            : storeAssistant.sources(organizationId),
+        // The store's own (built in) and the company's own system, when it has the support desk.
+        forAi: async (organizationId) => [
+          ...(await storeAssistant.sources(organizationId)),
+          ...((await has(organizationId, "businessSupport"))
+            ? await sources.forAi(organizationId)
+            : []),
+        ],
         run: async (organizationId, id, values, context) =>
-          (await isBusinessOrg(organizationId))
-            ? sources.run(organizationId, id, values, context)
-            : storeAssistant.run(organizationId, id, values, { phone: context.phone }),
+          id.startsWith("store:")
+            ? storeAssistant.run(organizationId, id, values, { phone: context.phone })
+            : sources.run(organizationId, id, values, context),
       },
       aiUsage: new BusinessAiUsageService(container.infrastructure.database),
       social: business.social,
       sendingContext: (organizationId) =>
         whatsAppMerchantConnections.sendingContext(organizationId),
-      // The inbox is open to Madar Business, and to a Madar One store with the AI package.
+      // The inbox is open to an account with the AI package (or that was Madar Business).
       isBusiness: async (organizationId) =>
-        (await isBusinessOrg(organizationId)) ||
-        (await loadOrganizationEntitlements(database, organizationId)).whatsappAi,
+        (await loadOrganizationEntitlements(database, organizationId)).businessAgent,
       captureLead: async (organizationId, person) =>
-        (await isBusinessOrg(organizationId)) ? business.captureChat(organizationId, person) : null,
+        (await has(organizationId, "businessSales"))
+          ? business.captureChat(organizationId, person)
+          : null,
       writer: container.config.anthropicApiKey
         ? new ClaudeReplyWriter(
             container.config.anthropicApiKey,
@@ -2154,15 +2159,23 @@ export function createIdentityApiServer(
           )
         : null,
       customerData: {
-        context: async (organizationId, person, kinds) =>
-          (await isBusinessOrg(organizationId))
-            ? business.customerData!.context(organizationId, person, kinds)
-            : storeAssistant.context(organizationId, person),
+        // The store's records always; the company's record in the kinds it chose.
+        context: async (organizationId, person, kinds) => {
+          const [store, company] = await Promise.all([
+            storeAssistant.context(organizationId, person),
+            kinds.length > 0
+              ? business.customerData!.context(organizationId, person, kinds)
+              : Promise.resolve({ known: false, text: "" }),
+          ])
+          return {
+            known: store.known || company.known,
+            text: [store.text, company.text].filter(Boolean).join("\n"),
+          }
+        },
         knows: async (organizationId, phone) =>
-          (await isBusinessOrg(organizationId))
-            ? business.customerData!.knows(organizationId, phone)
-            : storeAssistant.knows(organizationId, phone),
-        always: async (organizationId) => !(await isBusinessOrg(organizationId)),
+          (await storeAssistant.knows(organizationId, phone)) ||
+          (await business.customerData!.knows(organizationId, phone)),
+        always: async () => true,
       },
       // The code goes out from the company's own number only, with the template approved on
       // the company's own account: never from Madar's number.
@@ -4769,23 +4782,6 @@ export function createIdentityApiServer(
         return
       }
 
-      // The WhatsApp messaging app's AI package (Madar One): the inbox, its AI and the flows.
-      if (
-        await handleWhatsAppAiRoute({
-          method,
-          url,
-          actor,
-          service: businessService,
-          requireAi: whatsAppMessagingAccess
-            ? (organizationId) => whatsAppMessagingAccess.requireAi(organizationId)
-            : null,
-          send,
-          readJsonBody: () => readJsonBody(request),
-        })
-      ) {
-        return
-      }
-
       // Madar Business (business/): leads, deals and invoices against the ad spend.
       if (
         await handleBusinessRoute({
@@ -4864,21 +4860,15 @@ export function createIdentityApiServer(
         if (!pricingService) {
           return send(503, { code: "PRICING_UNAVAILABLE", message: "Pricing is unavailable." })
         }
-        // An offer past its last day isn't shown to customers. A Madar Business organization is
-        // shown its own plan, and nobody else is.
-        const business = await pricingService.isBusinessOrganization(actor.organizationId)
-        const listed = await pricingService.getCatalog({
-          includeInactive: false,
-          audience: business ? "business" : "one",
-        })
+        // An offer past its last day isn't shown to customers. One platform: every account sees
+        // Madar One's apps (Madar Business's old packages are shown to nobody).
+        const listed = await pricingService.getCatalog({ includeInactive: false, audience: "one" })
         // Madar One is sold by the year; a customer renewing a monthly subscription still sees
         // that app's monthly price.
-        const catalog = business
-          ? listed
-          : pricingService.yearlyOnly(
-              listed,
-              await pricingService.monthlyRenewals(actor.organizationId)
-            )
+        const catalog = pricingService.yearlyOnly(
+          listed,
+          await pricingService.monthlyRenewals(actor.organizationId)
+        )
         return send(
           200,
           catalog.map((entry) => ({
@@ -5456,9 +5446,14 @@ export function createIdentityApiServer(
       }
 
       if (reportsService) {
-        // Each product builds from its own records: Madar Business from its sales flow.
+        // The CRM's sales flow is a source with the CRM app.
         const inBusiness = async () =>
-          (await businessService?.isBusinessEdition(actor.organizationId)) ?? false
+          (
+            await loadOrganizationEntitlements(
+              container.infrastructure.database!,
+              actor.organizationId
+            )
+          ).businessSales
         if (method === "GET" && url.pathname === "/v1/reports/catalog") {
           return send(200, reportsService.getCatalogFor(await inBusiness()))
         }

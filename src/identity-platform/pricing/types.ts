@@ -50,6 +50,8 @@ export interface PackageEntitlements {
   businessSales?: boolean
   businessAds?: boolean
   businessAccounting?: boolean
+  // The CRM app's الاحترافية package (subscriptions/entitlements.ts).
+  crmPro?: boolean
   // The package is bought together with modules (add-ons paid in the same checkout).
   sellsModules?: boolean
   // The base package of a customer without the AI agent: bought with one module at least.

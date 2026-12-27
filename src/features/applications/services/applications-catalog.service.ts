@@ -9,6 +9,7 @@ import {
   FileBarChart,
   FileSignature,
   Gift,
+  Handshake,
   MessageCircle,
   Radio,
   ShoppingBag,
@@ -49,6 +50,7 @@ export const APPLICATION_SETTINGS_KEY: Record<ApplicationCategoryId, keyof Organ
   loyalty: "loyaltyEnabled",
   menu: "menuEnabled",
   whatsapp: "whatsappEnabled",
+  crm: "crmEnabled",
 }
 
 // Which application categories this organization currently has activated -- the single shared
@@ -104,6 +106,7 @@ export const APPLICATION_TRIAL_ENDS_AT_KEY: Record<
   loyalty: "loyaltyTrialEndsAt",
   menu: "menuTrialEndsAt",
   whatsapp: "whatsappTrialEndsAt",
+  crm: "crmTrialEndsAt",
 }
 
 export const APPLICATION_TRIAL_USED_KEY: Record<ApplicationCategoryId, keyof OrganizationSettings> =
@@ -123,6 +126,7 @@ export const APPLICATION_TRIAL_USED_KEY: Record<ApplicationCategoryId, keyof Org
     loyalty: "loyaltyTrialUsed",
     menu: "menuTrialUsed",
     whatsapp: "whatsappTrialUsed",
+    crm: "crmTrialUsed",
   }
 
 // Whether the org can still start a trial for this category -- never used before, and not
@@ -401,7 +405,26 @@ export const APPLICATION_CATALOG_DATA: ApplicationCatalogItem[] = [
     pricingModel: "paid",
     hasPriceLabel: true,
     featuresDisplay: "checklist",
-    featureCount: 7,
+    featureCount: 8,
+    hasPrimaryCta: true,
+    subscriptionStatus: "not_subscribed",
+  },
+  // The CRM (one platform, 27 December 2026): leads, the sales pipeline, deals, companies, and
+  // outside CRMs from its الاحترافية package -- its own subscription (crmEnabled), enforced per
+  // part by the backend's business-routes.ts.
+  {
+    id: "crm",
+    category: "crm",
+    tabCategory: "madarApps",
+    icon: Handshake,
+    accent: {
+      iconWrapperClassName: "bg-[#eef2ff] text-[#4f46e5]",
+      primaryButtonClassName: "bg-[#4f46e5] text-white hover:bg-[#4338ca]",
+    },
+    pricingModel: "paid",
+    hasPriceLabel: true,
+    featuresDisplay: "checklist",
+    featureCount: 6,
     hasPrimaryCta: true,
     subscriptionStatus: "not_subscribed",
   },

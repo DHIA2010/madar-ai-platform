@@ -468,7 +468,7 @@ export function BusinessTicketPage({ id }: { id: string }) {
               <div className="flex flex-wrap gap-x-4 gap-y-1 pt-1">
                 {data.conversationId ? (
                   <Link
-                    href={`${ROUTES.businessInbox}?chat=${data.conversationId}`}
+                    href={`${ROUTES.whatsappInbox}?chat=${data.conversationId}`}
                     className="font-semibold text-primary hover:underline"
                   >
                     فتح المحادثة

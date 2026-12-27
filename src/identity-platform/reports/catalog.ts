@@ -700,11 +700,10 @@ export const REPORT_CATALOG: CatalogDataSource[] = [
   },
 ]
 
-// The sources an organization may build with: Madar Business sees its own sales flow and its
-// ad numbers; Madar One never sees Madar Business's.
-export function sourceAllowed(application: CatalogApplication, business: boolean): boolean {
-  if (business) return application === "business" || application === "advertising"
-  return application !== "business"
+// The sources an organization may build with: the CRM's sales flow only with the CRM app (one
+// platform, 27 December 2026); every other source as before.
+export function sourceAllowed(application: CatalogApplication, crm: boolean): boolean {
+  return application !== "business" || crm
 }
 
 export function findDataSource(key: string): CatalogDataSource | undefined {

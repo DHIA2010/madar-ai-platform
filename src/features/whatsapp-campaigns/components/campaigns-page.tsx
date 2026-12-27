@@ -25,6 +25,7 @@ import { ROUTES } from "@/constants/routes"
 
 import { AppDateField, AppDialog, AppSearchableSelect } from "@/components/app"
 
+import { useEntitlements } from "@/features/applications"
 import { businessService, confirmAction } from "@/features/business"
 
 import {
@@ -1039,8 +1040,9 @@ function CampaignDialog({
   const { tx, ar, num } = useTx()
   const [name, setName] = useState("")
   const [offerId, setOfferId] = useState(offers[0]?.id ?? "")
-  const business = useBusinessShell().active
-  const [kind, setKind] = useState<AudienceKind>(business ? "biz_leads" : "all")
+  // The CRM's audiences (leads, a pipeline stage, an ad platform) with the CRM app.
+  const crm = useEntitlements()?.businessSales === true
+  const [kind, setKind] = useState<AudienceKind>("all")
   // Madar Business: one lead status, one pipeline stage, one ad platform (empty: all of them).
   const [leadStatus, setLeadStatus] = useState("")
   const [stage, setStage] = useState("")
@@ -1049,7 +1051,7 @@ function CampaignDialog({
   // company works in one (Zoho, ...), else Madar's three steps.
   const [stages, setStages] = useState(BIZ_STEPS)
   useEffect(() => {
-    if (!business) return
+    if (!crm) return
     let active = true
     businessService
       .crm()
@@ -1064,7 +1066,7 @@ function CampaignDialog({
     return () => {
       active = false
     }
-  }, [business])
+  }, [crm])
   const [days, setDays] = useState("30")
   const [minAmount, setMinAmount] = useState("500")
   const [minPoints, setMinPoints] = useState("100")
@@ -1220,7 +1222,7 @@ function CampaignDialog({
           <div>
             <span className={LABEL}>{tx("لمن؟", "Who gets it?")}</span>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {(business ? BIZ_AUDIENCES : AUDIENCES).map((entry) => (
+              {[...AUDIENCES, ...(crm ? BIZ_AUDIENCES : [])].map((entry) => (
                 <button
                   key={entry.kind}
                   type="button"

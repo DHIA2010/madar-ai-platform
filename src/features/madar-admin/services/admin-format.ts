@@ -26,6 +26,7 @@ export const APPLICATION_LABEL: Record<PurchasableApplication, string> = {
   loyalty: "الولاء",
   menu: "المنيو الإلكتروني",
   whatsapp: "مراسلة واتساب",
+  crm: "إدارة العملاء",
   madarComplete: "مدار الكامل",
 }
 

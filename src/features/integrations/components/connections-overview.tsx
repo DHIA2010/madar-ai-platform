@@ -31,9 +31,14 @@ import {
   RelativeTime,
 } from "@/components/app"
 
-import { type ApplicationCategoryId, getActiveApplications } from "@/features/applications"
+import {
+  type ApplicationCategoryId,
+  getActiveApplications,
+  useEntitlements,
+  usePricingCatalog,
+} from "@/features/applications"
 import { Can } from "@/features/authentication"
-import { CrmAccountCard, useBusinessShell } from "@/features/business"
+import { CrmAccountCard, CrmIntegrationsSection, useBusinessShell } from "@/features/business"
 import { useWorkspace } from "@/features/workspace"
 
 import { useConnectionsCenter } from "../hooks"
@@ -277,6 +282,10 @@ export function ConnectionsOverview() {
   // Madar Business has no stores: an account that also has them in Madar One sees its ad
   // platforms only here.
   const inBusiness = useBusinessShell().active
+  const hasCrm = useEntitlements()?.businessSales === true
+  // The CRM app is shown in التطبيقات (Madar Admin hides it until it is sold).
+  const crmOnSale =
+    usePricingCatalog()?.find((entry) => entry.application === "crm")?.visible === true
   const activeApplicationsKey = getActiveApplications(currentOrganization?.settings)
     .filter((application) => !(inBusiness && application === "ecommerce"))
     .join(",")
@@ -534,8 +543,11 @@ export function ConnectionsOverview() {
         ))}
       </div>
 
+      {/* The CRM: Madar's own, Zoho or HubSpot (the CRM app). */}
+      {hasCrm || crmOnSale ? <CrmIntegrationsSection hasCrm={hasCrm} /> : null}
+
       {/* Platform cards */}
-      {categoryFilteredRecords.length > 0 || inBusiness ? (
+      {categoryFilteredRecords.length > 0 || hasCrm ? (
         <div className="mb-3.5 grid gap-3.5 empty:hidden sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
           {categoryFilteredRecords.map((record) => {
             const statusMeta = connectionStatusMeta(record.connection.status, t)
@@ -596,8 +608,8 @@ export function ConnectionsOverview() {
               </div>
             )
           })}
-          {/* Madar Business: the company's CRM sits with its other linked accounts. */}
-          {inBusiness ? <CrmAccountCard /> : null}
+          {/* The CRM app: the company's CRM (Madar's own, Zoho, HubSpot) with its other accounts. */}
+          {hasCrm ? <CrmAccountCard /> : null}
         </div>
       ) : null}
 

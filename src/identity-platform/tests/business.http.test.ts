@@ -2680,7 +2680,7 @@ describe("Madar Business", () => {
     expect((await run("lead-sources", other.token)).body.rows).toEqual([])
   })
 
-  it("lets Madar Business build custom reports from its own sales flow, and nobody else's", async () => {
+  it("lets an account with the CRM build custom reports from its sales flow, and nobody else", async () => {
     const { token } = await signIn("owner@builder.test", "Builder Co")
     const shop = await signIn("owner@builder-shop.test", "Builder Shop", true, false)
     await call("POST", "/v1/business/sample", token, {})
@@ -2688,7 +2688,7 @@ describe("Madar Business", () => {
     const sourcesOf = async (as: string) =>
       (await call<Source[]>("GET", "/v1/reports/catalog", as)).body.map((source) => source.key)
 
-    // Madar Business builds from its sales flow (and its ad numbers); Madar One never sees it.
+    // With the CRM, the sales flow is a source beside the others (one platform); without it, not.
     const mine = await sourcesOf(token)
     expect(mine).toEqual(
       expect.arrayContaining([
@@ -2699,7 +2699,7 @@ describe("Madar Business", () => {
         "biz_activities",
       ])
     )
-    expect(mine).not.toContain("sales")
+    expect(mine).toContain("sales")
     const theirs = await sourcesOf(shop.token)
     expect(theirs).toContain("sales")
     expect(theirs.some((key) => key.startsWith("biz_"))).toBe(false)

@@ -72,6 +72,26 @@
       "whatsappChat": "WhatsApp chats",
       "whatsappInbox": "Conversations",
       "whatsappFlows": "Chat flows",
+      "campaignsManage": "Manage campaigns",
+      "campaignsLeads": "Campaigns and leads",
+      "campaignsAnalysis": "Detailed analysis",
+      "googleSearch": "Google Search",
+      "crm": "CRM",
+      "crmOverview": "Sales overview",
+      "crmLeads": "Leads",
+      "crmPipeline": "Pipeline",
+      "crmDeals": "Deals",
+      "crmCompanies": "Companies",
+      "crmAgenda": "Tasks and appointments",
+      "crmInsights": "Lead insights",
+      "crmTeam": "Sales team",
+      "crmAutomation": "Sales automation",
+      "crmSubscriptions": "Subscriptions",
+      "crmPayments": "Payments",
+      "crmReports": "Sales reports",
+      "crmConnect": "CRM and lead sources",
+      "tickets": "Tickets",
+      "ticketAutomation": "Ticket automation",
       "reports": "Reports",
       "ai": "AI",
       "integrations": "Integrations",
@@ -1016,10 +1036,24 @@
           "An Apple Wallet card with balance and near-the-store alerts"
         ]
       },
+      "crm": {
+        "name": "CRM",
+        "shortDescription": "Your leads, deals and sales team in one place, with Zoho and HubSpot connections.",
+        "detailDescription": "A CRM inside Madar: every lead from your website, Meta forms, WhatsApp or an imported file, with the campaign it came from. Move it through the pipeline until it becomes a deal, log calls, meetings and tasks, and assign leads to your team. The professional package adds Zoho and HubSpot, follow-up automation, AI lead insights, subscriptions and payments for your customers, and sales reports.",
+        "priceLabel": "From 1,990 SAR / year",
+        "features": [
+          "Leads, pipeline and deals",
+          "Companies, contacts and each customer's history",
+          "Tasks, appointments and the sales team",
+          "Website forms, Meta forms and file import",
+          "Zoho and HubSpot (professional)",
+          "Automation, AI lead insights and reports (professional)"
+        ]
+      },
       "whatsapp": {
         "name": "WhatsApp Messaging",
         "shortDescription": "Your invoices, reports and offers reach customers on WhatsApp from your own business number.",
-        "detailDescription": "Connect your business WhatsApp number once and Madar sends each customer their invoice automatically after every sale, and sends you the custom daily report and the ads report. The advanced package adds WhatsApp campaigns to send your offers to customers, with audiences, scheduling and results. The AI package adds one inbox for all your chats and an AI assistant that answers customers from their Salla and Zid orders, your products and booking times, with chat flows. Meta bills your business WhatsApp account for the messages themselves.",
+        "detailDescription": "Connect your business WhatsApp number once and Madar sends each customer their invoice automatically after every sale, and sends you the custom daily report and the ads report. The advanced package adds WhatsApp campaigns to send your offers to customers, with audiences, scheduling and results. The AI package adds one inbox for all your chats and an AI assistant that answers customers from their Salla and Zid orders, your products and booking times, with chat flows and a full support desk: tickets, their automation, Messenger and Instagram. Meta bills your business WhatsApp account for the messages themselves.",
         "priceLabel": "From 790 SAR / year",
         "features": [
           "Invoice sent automatically after every sale",
@@ -1028,7 +1062,8 @@
           "WhatsApp campaigns to your customers (advanced)",
           "Audiences, scheduling and results (advanced)",
           "Chat inbox and an AI assistant answering from orders and products (AI)",
-          "Chat flows, free booking times and the booking link (AI)"
+          "Chat flows, free booking times and the booking link (AI)",
+          "Tickets, customer support, Messenger and Instagram (AI)"
         ]
       },
       "menu": {

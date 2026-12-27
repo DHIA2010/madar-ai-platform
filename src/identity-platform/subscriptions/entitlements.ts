@@ -33,20 +33,27 @@ export type EntitlementSwitch =
   | "businessSales"
   | "businessAds"
   | "businessAccounting"
+  | "crmPro"
 
-// The parts of Madar Business a package or a module opens (migration 250).
+// The parts behind the CRM, the support desk and the AI agent (migration 250). Since one platform
+// (27 December 2026) they come with Madar One's apps: the CRM app opens businessSales (and
+// crmPro in its الاحترافية package), the WhatsApp app's AI package opens businessAgent and
+// businessSupport, the Ad Campaigns app opens businessAds. An account that signed up to Madar
+// Business before keeps what it had.
 export type BusinessPart =
   | "businessAgent"
   | "businessSupport"
   | "businessSales"
   | "businessAds"
   | "businessAccounting"
+  | "crmPro"
 export const BUSINESS_PARTS: BusinessPart[] = [
   "businessAgent",
   "businessSupport",
   "businessSales",
   "businessAds",
   "businessAccounting",
+  "crmPro",
 ]
 // How many conversations the AI answers in a month of a free trial.
 export const TRIAL_AI_CONVERSATIONS = 100
@@ -71,6 +78,9 @@ export interface OrganizationEntitlements {
   businessSales: boolean
   businessAds: boolean
   businessAccounting: boolean
+  // The CRM app's الاحترافية package: outside CRMs, sales automation, AI lead insights,
+  // subscriptions and payments, the CRM reports.
+  crmPro: boolean
   // null = no limit.
   maxAdPlatforms: number | null
   maxStores: number | null
@@ -96,6 +106,7 @@ const SWITCHES: EntitlementSwitch[] = [
   "businessSales",
   "businessAds",
   "businessAccounting",
+  "crmPro",
 ]
 const LIVE = new Set(["active", "trial", "overdue"])
 // What a trial of each app unlocks: everything its own plans can include.
@@ -110,24 +121,29 @@ const TRIAL_GRANTS: Record<string, EntitlementSwitch[]> = {
     "invoicing",
     "whatsappCampaigns",
   ],
-  // A Madar Business trial shows the whole product, the AI agent first of all (it answers a
-  // small number of conversations: TRIAL_AI_CONVERSATIONS).
-  advertising: [
-    "customRoles",
-    "customReports",
-    "businessPro",
-    "businessAi",
-    "businessAgent",
-    "businessSupport",
-    "businessSales",
-    "businessAds",
-    "businessAccounting",
-  ],
+  // The ad campaigns (what its packages can include), with their leads-and-spend pages.
+  advertising: ["customRoles", "customReports", "businessAds"],
+  // A trial of the CRM app shows all of it.
+  crm: ["businessSales", "crmPro"],
   ecommerce: ["customRoles", "customReports"],
   booking: ["customRoles", "customReports"],
-  // A trial of the WhatsApp app shows its AI too, for a small number of conversations.
+  // A trial of the WhatsApp app shows its AI and the support desk too, for a small number of
+  // conversations.
   whatsapp: ["whatsappCampaigns", "whatsappAi"],
 }
+// What a Madar Business trial showed (an account that signed up to Madar Business before).
+const BUSINESS_TRIAL: EntitlementSwitch[] = [
+  "customRoles",
+  "customReports",
+  "businessPro",
+  "businessAi",
+  "businessAgent",
+  "businessSupport",
+  "businessSales",
+  "businessAds",
+  "businessAccounting",
+  "crmPro",
+]
 const LIMIT_SOURCES: Record<"maxAdPlatforms" | "maxStores", string[]> = {
   maxAdPlatforms: ["advertising", "madarComplete"],
   maxStores: ["ecommerce", "madarComplete"],
@@ -159,6 +175,25 @@ export async function loadOrganizationEntitlements(
     [organizationId]
   )
   const now = new Date().toISOString()
+  const organization = await db.query<{ settings: Record<string, unknown> | string | null }>(
+    "SELECT settings FROM organizations WHERE id = $1",
+    [organizationId]
+  )
+  const rawSettings = organization.rows[0]?.settings ?? null
+  let settings: Record<string, unknown> | null = null
+  try {
+    settings = typeof rawSettings === "string" ? JSON.parse(rawSettings) : rawSettings
+  } catch {
+    settings = null
+  }
+  const wasBusiness = settings?.edition === "business"
+  // Whether Madar Admin shows the CRM app (asked only when it matters).
+  const crmShown = async () =>
+    (
+      await db.query<{ is_visible: boolean }>(
+        "SELECT is_visible FROM platform_app_pricing WHERE application = 'crm'"
+      )
+    ).rows[0]?.is_visible === true
   const merged: OrganizationEntitlements = {
     invoiceReader: false,
     shiftCash: false,
@@ -175,6 +210,7 @@ export async function loadOrganizationEntitlements(
     businessSales: false,
     businessAds: false,
     businessAccounting: false,
+    crmPro: false,
     maxAdPlatforms: null,
     maxStores: null,
     aiConversations: null,
@@ -205,8 +241,10 @@ export async function loadOrganizationEntitlements(
     // before packages were chosen: it keeps everything Madar Business has.
     const byHand = !onTrial && !row.package_id && row.application === "advertising"
     const trialGrants = onTrial
-      ? (TRIAL_GRANTS[row.application] ?? [])
-      : byHand
+      ? row.application === "advertising" && wasBusiness
+        ? BUSINESS_TRIAL
+        : (TRIAL_GRANTS[row.application] ?? [])
+      : byHand && wasBusiness
         ? ([
             "customRoles",
             "customReports",
@@ -222,8 +260,27 @@ export async function loadOrganizationEntitlements(
     // sold, decided 27 December 2026); a trial answers a few conversations.
     if (row.application === "whatsapp" && (onTrial || entitlements.whatsappAi)) {
       aiLimits.push(onTrial ? TRIAL_AI_CONVERSATIONS : (entitlements.aiConversations ?? Infinity))
+      // The AI package is the support desk too: the inbox with Messenger and Instagram, the
+      // conversation flows, tickets and their automations, data sources.
+      merged.businessAgent = true
+      merged.businessSupport = true
+      merged.businessAi = true
+      channelLimits.push(Infinity)
     }
-    if (row.application === "advertising") {
+    // The CRM app: Madar's own CRM and everything sales; its الاحترافية package says crmPro.
+    if (row.application === "crm") merged.businessSales = true
+    // Madar Complete is every app, the CRM's الاحترافية with them -- once the CRM is shown
+    // (Madar Admin hides an app until it is sold).
+    if (row.application === "madarComplete") {
+      merged.businessAds = true
+      if (await crmShown()) {
+        merged.businessSales = true
+        merged.crmPro = true
+      }
+    }
+    // Madar One's Ad Campaigns app: the pages that set leads against the ad spend.
+    if (row.application === "advertising" && !wasBusiness) merged.businessAds = true
+    if (row.application === "advertising" && wasBusiness) {
       // A Madar Business package sold before the packages around the AI agent says only
       // "professional" or not: it keeps what it had. Its CRM, invoices and accounting were in
       // every package; the rest came from الاحترافية up.
@@ -234,6 +291,7 @@ export async function loadOrganizationEntitlements(
       if (older) {
         merged.businessSales = true
         merged.businessAccounting = true
+        merged.crmPro = true
         if (entitlements.businessPro) {
           merged.businessAds = true
           merged.businessAgent = true
@@ -278,19 +336,8 @@ export async function loadOrganizationEntitlements(
   const onOtherPlan = liveAds.some(
     (row) => row.package_id && parseEntitlements(row.entitlements).businessEdition !== true
   )
-  if (adsRows.length === 0 || onOtherPlan) {
-    const organization = await db.query<{ settings: Record<string, unknown> | string | null }>(
-      "SELECT settings FROM organizations WHERE id = $1",
-      [organizationId]
-    )
-    const raw = organization.rows[0]?.settings ?? null
-    let settings: Record<string, unknown> | null = null
-    try {
-      settings = typeof raw === "string" ? JSON.parse(raw) : raw
-    } catch {
-      settings = null
-    }
-    if (settings?.edition === "business" && (onOtherPlan || settings.advertisingEnabled === true)) {
+  if (wasBusiness && (adsRows.length === 0 || onOtherPlan)) {
+    if (settings && (onOtherPlan || settings.advertisingEnabled === true)) {
       const trialEnd = settings.advertisingTrialEndsAt
       const onTrial = !onOtherPlan && typeof trialEnd === "string" && trialEnd !== ""
       merged.customRoles = true
@@ -318,6 +365,9 @@ export async function loadOrganizationEntitlements(
   // Accounting brings its invoices and quotations; anything of Madar Business beyond the bare
   // account counts as "professional" where older code still asks that.
   if (merged.businessAccounting) merged.invoicing = true
+  // An account that was Madar Business had the automation, insights, subscriptions and payments
+  // in its Sales and Accounting modules: they are the CRM's الاحترافية now.
+  if (wasBusiness && (merged.businessSales || merged.businessAccounting)) merged.crmPro = true
   if (BUSINESS_PARTS.some((part) => merged[part])) merged.businessPro = true
   const aiBest = aiLimits.length > 0 ? Math.max(...aiLimits) : Infinity
   merged.aiConversations = Number.isFinite(aiBest) ? aiBest : null
@@ -347,6 +397,7 @@ const SWITCH_LABEL: Record<EntitlementSwitch, string> = {
   businessSales: "the Sales module",
   businessAds: "the Ads and marketing module",
   businessAccounting: "the Accounting module",
+  crmPro: "the CRM app's professional package",
 }
 
 export function planFeatureNotIncluded(feature: string, message: string): IdentityError {

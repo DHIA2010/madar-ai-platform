@@ -17,6 +17,7 @@ export type AiChatScopeCategory = Exclude<
   | "loyalty"
   | "menu"
   | "whatsapp"
+  | "crm"
 >
 
 export type ChatMessageRole = "user" | "assistant" | "system_notice"

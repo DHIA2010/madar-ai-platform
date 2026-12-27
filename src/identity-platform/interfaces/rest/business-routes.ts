@@ -190,33 +190,42 @@ export async function handlePublicBusinessRoute(input: {
   return false
 }
 
-// Which part of Madar Business each group of routes belongs to (subscriptions/entitlements.ts):
-// the AI agent, customer support on top of it, or one of the three modules. A group that
-// serves two parts opens with either. What is not listed is open to every package: the
-// overview, the setup, the account's own plans.
+// Which part each group of routes belongs to (subscriptions/entitlements.ts). Since one platform
+// (27 December 2026): businessSales and crmPro come with the CRM app, businessAgent and
+// businessSupport with the WhatsApp app's AI package, businessAds with the Ad Campaigns app. A
+// group that serves two parts opens with either. Every route is listed: nothing is open to an
+// account without one of its parts.
 const PART_OF: Array<[string, BusinessPart | BusinessPart[]]> = [
   ["/inbox", "businessAgent"],
   ["/chat-flows", "businessAgent"],
   ["/tickets", "businessSupport"],
   ["/data-sources", "businessSupport"],
-  ["/automations", ["businessSales", "businessSupport"]],
-  ["/leads", ["businessSales", "businessAgent"]],
-  ["/team", ["businessSales", "businessAgent"]],
+  ["/automations", ["crmPro", "businessSupport"]],
+  ["/team", ["businessSales", "businessSupport", "businessAgent"]],
+  ["/setup", ["businessSales", "businessSupport", "businessAds", "businessAgent"]],
+  ["/leads", "businessSales"],
   ["/pipeline", "businessSales"],
   ["/deals", "businessSales"],
-  ["/customers", ["businessSales", "businessAgent"]],
+  ["/customers", "businessSales"],
   ["/agenda", "businessSales"],
-  ["/insights", "businessSales"],
   ["/import", "businessSales"],
   ["/meta-leads", "businessSales"],
+  ["/activities", "businessSales"],
+  ["/crm", "businessSales"],
+  ["/sample", "businessSales"],
+  ["/crm-interest", "businessSales"],
+  ["/invoices", "businessSales"],
+  ["/quotes", "businessSales"],
+  ["/insights", "crmPro"],
+  ["/subscriptions", "crmPro"],
+  ["/plans", "crmPro"],
+  ["/payments", "crmPro"],
+  ["/overview", ["businessSales", "businessAds", "businessAgent"]],
   ["/campaigns", "businessAds"],
   ["/timeline", "businessAds"],
   ["/search", "businessAds"],
-  ["/reports", ["businessAds", "businessSales"]],
-  ["/subscriptions", "businessAccounting"],
-  ["/payments", "businessAccounting"],
-  ["/invoices", "businessAccounting"],
-  ["/quotes", "businessAccounting"],
+  ["/reports", ["crmPro", "businessAds"]],
+  ["/goals", ["businessSales", "businessAds"]],
 ]
 
 // Every /v1/business/* route. The subscription is checked before this (app-access.ts: it comes
@@ -241,18 +250,20 @@ export async function handleBusinessRoute(input: {
     return true
   }
   if (!service) return send(503, unavailable)
-  if (!actor.modulePermissions.includes("campaigns:view")) throw ERRORS.forbidden()
-  // Madar Business is its own product: a Madar One organization has no way into it.
-  if (!(await service.isBusinessEdition(actor.organizationId))) throw ERRORS.forbidden()
+  // Read with the customers' or the campaigns' permission, change with their edit permission
+  // (the roles a store has, and the ones an account that was Madar Business has).
+  const has = (permission: string) => (actor.modulePermissions as string[]).includes(permission)
+  if (!has("customers:view") && !has("campaigns:view")) throw ERRORS.forbidden()
   const requireManage = () => {
-    if (!actor.modulePermissions.includes("campaigns:manage")) throw ERRORS.forbidden()
+    if (!has("customers:edit") && !has("campaigns:manage")) throw ERRORS.forbidden()
   }
   const org = actor.organizationId
   const path = url.pathname.slice("/v1/business".length)
   const body = () => input.readJsonBody()
   // Each group of routes opens with the package or the module it belongs to.
   const part = PART_OF.find(([prefix]) => path === prefix || path.startsWith(`${prefix}/`))
-  if (part) await service.requirePlan(org, part[1])
+  if (!part) return send(404, { code: "NOT_FOUND", message: "Not found." })
+  await service.requirePlan(org, part[1])
 
   // The company's own Google Search Console.
   if (path.startsWith("/search")) {
@@ -313,8 +324,8 @@ export async function handleBusinessRoute(input: {
     requireManage()
     if (method === "POST" && path === "/crm/connect") {
       const { provider } = businessCrmConnectSchema.parse(await body())
-      // An outside CRM feeds the sales pages: it comes with the Sales module.
-      await service.requirePlan(org, "businessSales")
+      // An outside CRM (Zoho, HubSpot) comes with the CRM app's الاحترافية package.
+      await service.requirePlan(org, "crmPro")
       return send(200, await crm.start(org, actor.userId, provider, input.publicOrigin))
     }
     if (method === "POST" && path === "/crm/madar") return send(200, await crm.useMadar(org))
@@ -607,13 +618,13 @@ export async function handleBusinessRoute(input: {
     if (!service.insights) return send(503, unavailable)
     return send(200, {
       ...(await service.insights.report(org)),
-      aiInPlan: await service.planAllows(org, "businessAi"),
+      aiInPlan: await service.planAllows(org, "crmPro"),
     })
   }
   if (path === "/insights/run" && method === "POST") {
     if (!service.insights) return send(503, unavailable)
     requireManage()
-    await service.requirePlan(org, "businessAi")
+    await service.requirePlan(org, "crmPro")
     return send(200, await service.insights.start(org))
   }
 
@@ -778,7 +789,28 @@ export async function handleBusinessRoute(input: {
   if (path === "/data-sources" || path.startsWith("/data-sources/")) {
     if (!dataSources) return send(503, unavailable)
     if (method === "GET" && path === "/data-sources") {
-      return send(200, await dataSources.list(org))
+      // With the store's own, built in (whatsapp/store-assistant.ts): its products, an order,
+      // free times. Read only; a flow's «جلب بيانات» step picks from both.
+      const builtIn = service.storeAssistant ? await service.storeAssistant.sources(org) : []
+      return send(200, {
+        ...(await dataSources.list(org)),
+        builtIn: builtIn.map((source) => ({
+          id: source.id,
+          name: source.name,
+          purpose: source.purpose,
+          method: "GET",
+          url: "",
+          hasSecret: false,
+          inputs: source.inputs,
+          fields: source.fields,
+          aiEnabled: true,
+          knownOnly: source.knownOnly,
+          enabled: true,
+          lastOutcome: null,
+          lastDetail: null,
+          lastAt: null,
+        })),
+      })
     }
     requireManage()
     if (method === "POST" && path === "/data-sources") {

@@ -1,6 +1,9 @@
-import { BusinessPlansPage } from "@/features/business"
+import { redirect } from "next/navigation"
 
-// Madar Business's packages and prices.
+import { ROUTES } from "@/constants/routes"
+
+// One platform: every app and its packages are in التطبيقات (Madar Business's own plans page is
+// gone; an old link still opens).
 export default function Page() {
-  return <BusinessPlansPage />
+  redirect(ROUTES.marketplace)
 }

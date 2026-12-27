@@ -1,13 +1,9 @@
-import { Suspense } from "react"
+import { redirect } from "next/navigation"
 
-import { BusinessChatFlowEditorPage } from "@/features/business"
+import { ROUTES } from "@/constants/routes"
 
-// The builder, for the conversation flow with this id.
+// One platform: the flows live under «محادثات واتساب» (an old link still opens).
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  return (
-    <Suspense>
-      <BusinessChatFlowEditorPage id={id} />
-    </Suspense>
-  )
+  redirect(ROUTES.whatsappChatFlowEdit(id))
 }

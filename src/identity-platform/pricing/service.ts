@@ -51,6 +51,7 @@ export function parseEntitlements(value: unknown): PackageEntitlements {
     "businessSales",
     "businessAds",
     "businessAccounting",
+    "crmPro",
     "sellsModules",
     "modulesOnly",
     "perUser",
@@ -152,9 +153,11 @@ export class PricingService {
       const defaults = defaultPricingFor(application)
       await this.db.withTransaction(async () => {
         await this.db.query(
-          `INSERT INTO platform_app_pricing (application, pricing_mode) VALUES ($1, $2)
+          `INSERT INTO platform_app_pricing (application, pricing_mode, is_visible) VALUES ($1, $2, $3)
            ON CONFLICT (application) DO NOTHING`,
-          [application, defaults.mode]
+          // The CRM app starts hidden (the user's decision, 27 December 2026): Madar Admin shows
+          // it when it is ready to sell.
+          [application, defaults.mode, application !== "crm"]
         )
         for (const [index, pkg] of defaults.packages.entries()) {
           await this.db.query(
@@ -191,9 +194,8 @@ export class PricingService {
     this.seeded = true
   }
 
-  // Madar Business is sold apart from Madar One: its plan (a package marked businessEdition)
-  // is the only Ad Campaigns package Madar Business sees, and Madar One never sees it.
-  // `audience` says who is looking -- "all" for Madar Admin and for pricing a purchase.
+  // Madar Business's old packages (marked businessEdition) are shown to nobody since one
+  // platform; `audience` says who is looking -- "all" for Madar Admin and for pricing a purchase.
   async getCatalog(options: {
     includeInactive: boolean
     audience?: "one" | "business" | "all"
@@ -276,14 +278,18 @@ export class PricingService {
     ) {
       throw ERRORS.conflict("YEARLY_ONLY", "This package is sold by the year.")
     }
-    if (purchase.application !== "advertising") return
-    const business = await this.isBusinessOrganization(organizationId)
-    // Each product buys its own plans only.
+    // Madar Business's own packages are no longer sold (one platform, 27 December 2026): an
+    // account already on one may renew it; every account buys Madar One's apps.
     if (purchase.package.entitlements.businessEdition === true) {
-      if (!business) throw purchaseUnavailable("This plan is for Madar Business accounts.")
-      return
+      const current = await this.db.query<{ package_id: string | null }>(
+        `SELECT package_id FROM organization_subscriptions
+          WHERE organization_id = $1 AND application = $2`,
+        [organizationId, purchase.application]
+      )
+      if (current.rows[0]?.package_id !== purchase.package.id) {
+        throw purchaseUnavailable("This plan is no longer sold.")
+      }
     }
-    if (business) throw purchaseUnavailable("Madar Business is sold as its own plan.")
   }
 
   async getPackage(packageId: string): Promise<PlatformPackage> {

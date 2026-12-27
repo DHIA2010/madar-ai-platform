@@ -293,8 +293,8 @@ export class IdentityCommandHandlers {
       id: organizationId,
       ownerUserId: userId,
       name: command.organizationName,
-      // Madar Business's sign-up: the app opens in that edition (its own menu and look).
-      ...(command.product === "business" ? { settings: { edition: "business" } } : {}),
+      // One platform (27 December 2026): a sign-up from the Madar Business page is an ordinary
+      // account; "product" only says where the person came from (the lead and the email).
       now: timestamp,
     })
     const workspace = WorkspaceEntity.create({
@@ -1379,6 +1379,7 @@ export class IdentityCommandHandlers {
     loyalty: "loyaltyEnabled",
     menu: "menuEnabled",
     whatsapp: "whatsappEnabled",
+    crm: "crmEnabled",
   }
 
   async requestApplicationActivation(

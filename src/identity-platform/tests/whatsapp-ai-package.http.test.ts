@@ -2,7 +2,7 @@
 //
 // The WhatsApp messaging app's AI package in Madar One (migration 251, decided 27 December 2026):
 // a third package at 5,999 a year; Madar One sold by the year only (a monthly subscriber still
-// renews monthly); the store's inbox and flows under /v1/whatsapp/ai, open with the package only;
+// renews monthly); the inbox, flows and support desk open with the package only (one platform);
 // and the store assistant that reads Salla orders (the customer's own), products and free times.
 
 import { randomUUID } from "node:crypto"
@@ -195,10 +195,15 @@ describe("the WhatsApp app's AI package and yearly-only Madar One", () => {
     expect(renew).toMatchObject({ status: 201, body: { amount: 14900 } })
   })
 
-  it("opens the store's inbox and flows with the AI package only", async () => {
+  it("opens the inbox, the flows and the support desk with the AI package only", async () => {
     const shop = await signIn("owner@shop.test", "Shop")
-    const closed = await call<{ code: string }>("GET", "/v1/whatsapp/ai/inbox", shop.token)
-    expect(closed).toMatchObject({ status: 403, body: { code: "WHATSAPP_AI_REQUIRED" } })
+    const closed = await call<{ code: string; details?: { feature: string } }>(
+      "GET",
+      "/v1/business/inbox",
+      shop.token
+    )
+    expect(closed).toMatchObject({ status: 403, body: { code: "PLAN_FEATURE_NOT_INCLUDED" } })
+    expect((await call("GET", "/v1/business/tickets", shop.token)).status).toBe(403)
     const plan = await call<{ ai: boolean }>("GET", "/v1/whatsapp/messaging-plan", shop.token)
     expect(plan.body.ai).toBe(false)
 
@@ -206,23 +211,14 @@ describe("the WhatsApp app's AI package and yearly-only Madar One", () => {
     expect(
       (await call<{ ai: boolean }>("GET", "/v1/whatsapp/messaging-plan", shop.token)).body.ai
     ).toBe(true)
-    const inbox = await call<{ items: unknown[] }>("GET", "/v1/whatsapp/ai/inbox", shop.token)
+    const inbox = await call<{ items: unknown[] }>("GET", "/v1/business/inbox", shop.token)
     expect(inbox).toMatchObject({ status: 200, body: { items: [] } })
-    const settings = await call<{ enabled: boolean }>(
-      "GET",
-      "/v1/whatsapp/ai/inbox/settings",
-      shop.token
-    )
-    expect(settings.status).toBe(200)
+    expect((await call("GET", "/v1/business/inbox/settings", shop.token)).status).toBe(200)
+    // The support desk comes with it; the CRM does not.
+    expect((await call("GET", "/v1/business/tickets", shop.token)).status).toBe(200)
+    expect((await call("GET", "/v1/business/leads", shop.token)).status).toBe(403)
 
-    // A store has no tickets and no potential customers: a flow cannot open them.
-    const ticket = await call<{ code: string }>("POST", "/v1/whatsapp/ai/chat-flows", shop.token, {
-      name: "شكوى",
-      trigger: { type: "keyword", words: ["شكوى"] },
-      steps: [{ id: "a1", type: "ticket", subject: null, owner: null }],
-    })
-    expect(ticket).toMatchObject({ status: 409, body: { code: "WHATSAPP_FLOW_STEP" } })
-    const order = await call<{ id: string }>("POST", "/v1/whatsapp/ai/chat-flows", shop.token, {
+    const order = await call<{ id: string }>("POST", "/v1/business/chat-flows", shop.token, {
       name: "أين طلبي؟",
       trigger: { type: "keyword", words: ["طلبي"] },
       steps: [
@@ -240,29 +236,30 @@ describe("the WhatsApp app's AI package and yearly-only Madar One", () => {
     expect(order.status).toBe(201)
     const list = await call<{ items: Array<{ id: string }> }>(
       "GET",
-      "/v1/whatsapp/ai/chat-flows",
+      "/v1/business/chat-flows",
       shop.token
     )
     expect(list.body.items.map((flow) => flow.id)).toEqual([order.body.id])
 
-    // What a flow can fetch: nothing yet, then the products once there are some.
-    const none = await call<{ items: unknown[] }>("GET", "/v1/whatsapp/ai/data-sources", shop.token)
-    expect(none.body.items).toEqual([])
+    // What a flow can fetch: the store's own, built in, beside the company's own system.
+    const none = await call<{ items: unknown[]; builtIn: unknown[] }>(
+      "GET",
+      "/v1/business/data-sources",
+      shop.token
+    )
+    expect(none.body).toMatchObject({ items: [], builtIn: [] })
     await database.query(
       `insert into products (id, organization_id, product_type, name, status, sell_price,
          stock_quantity)
        values ($1, $2, 'simple', 'عطر عود', 'active', 100, 3)`,
       [randomUUID(), shop.actor.organizationId]
     )
-    const sources = await call<{ items: Array<{ id: string; enabled: boolean }> }>(
+    const sources = await call<{ builtIn: Array<{ id: string }> }>(
       "GET",
-      "/v1/whatsapp/ai/data-sources",
+      "/v1/business/data-sources",
       shop.token
     )
-    expect(sources.body.items.map((source) => source.id)).toEqual(["store:products"])
-
-    // Madar Business's own addresses stay closed to a Madar One store.
-    expect((await call("GET", "/v1/business/inbox", shop.token)).status).toBe(403)
+    expect(sources.body.builtIn.map((source) => source.id)).toEqual(["store:products"])
   })
 
   it("answers 500 AI conversations a month, and sells 1,000 more to an AI store only", async () => {
@@ -270,7 +267,7 @@ describe("the WhatsApp app's AI package and yearly-only Madar One", () => {
     await subscribe(shop.actor.organizationId)
     const settings = await call<{ aiUsage: { limit: number; used: number; packs: number } }>(
       "GET",
-      "/v1/whatsapp/ai/inbox/settings",
+      "/v1/business/inbox/settings",
       shop.token
     )
     expect(settings.body.aiUsage).toMatchObject({ limit: 500, used: 0, packs: 0 })

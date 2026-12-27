@@ -111,7 +111,7 @@ export class ReportsService {
   // Whether a KPI reads a source this organization may build with.
   kpiAllowed(dataSource: string, business: boolean) {
     const source = findDataSource(dataSource)
-    return source ? sourceAllowed(source.application, business) : !business
+    return source ? sourceAllowed(source.application, business) : true
   }
 
   // Scoped to one activated application's own data sources -- the generic query tools expose

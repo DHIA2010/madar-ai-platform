@@ -64,6 +64,7 @@ export interface OrganizationSettingsDto {
   loyaltyEnabled?: boolean
   menuEnabled?: boolean
   whatsappEnabled?: boolean
+  crmEnabled?: boolean
   // Set on approval of a subscription activation request (see SubscriptionActivationRequestDto
   // below) -- the account-wide tier chosen at request time.
   currentPlanTier?: "starter" | "growth" | "pro" | "enterprise"
@@ -96,6 +97,7 @@ export interface OrganizationSettingsDto {
   menuTrialEndsAt?: string
   edition?: string
   whatsappTrialEndsAt?: string
+  crmTrialEndsAt?: string
   customReportsTrialUsed?: boolean
   promotionsTrialUsed?: boolean
   invoicingTrialUsed?: boolean
@@ -104,6 +106,7 @@ export interface OrganizationSettingsDto {
   loyaltyTrialUsed?: boolean
   menuTrialUsed?: boolean
   whatsappTrialUsed?: boolean
+  crmTrialUsed?: boolean
   // The Madar Complete bundle's one trial has been taken (it opens every application at once).
   madarCompleteTrialUsed?: boolean
 }
@@ -124,6 +127,7 @@ export type SubscriptionApplication =
   | "loyalty"
   | "menu"
   | "whatsapp"
+  | "crm"
 // Everything purchasable: each application, plus the "Madar Complete" bundle.
 export type PurchasableApplication = SubscriptionApplication | "madarComplete"
 export type SubscriptionPlanTier = "starter" | "growth" | "pro" | "enterprise"

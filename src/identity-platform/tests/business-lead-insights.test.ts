@@ -289,32 +289,50 @@ describe("Madar Business lead insights", () => {
     expect(theirs.headline).toBeNull()
   })
 
-  it("keeps the model's part to the package that includes it", async () => {
+  it("keeps the model's part to the CRM's الاحترافية package", async () => {
     const { token, actor } = await signIn("owner@insights-plan.test", "Plan Co")
     const service = registeredBusinessLeadInsights()!
     service.analyst = new ScriptedAnalyst()
-    // On الاحترافية: the page opens, the model's run is refused.
-    const pro = await database.query<{ id: string }>(
-      `select id from platform_packages where name = 'الاحترافية' and application = 'advertising'`
-    )
+    // A Madar One account (one platform) on the CRM app's الأساسية: no insights at all.
+    await database.query(`update organizations set settings = '{}'::jsonb where id = $1`, [
+      actor.organizationId,
+    ])
+    await call("GET", "/v1/pricing", token)
+    const packageOf = async (name: string) =>
+      (
+        await database.query<{ id: string }>(
+          `select id from platform_packages where name = $1 and application = 'crm'`,
+          [name]
+        )
+      ).rows[0].id
+    const subscription = "7d0a8a52-3f0c-4a7a-9d43-0c7f1f2a9b01"
     await database.query(
       `insert into organization_subscriptions (id, organization_id, application, status,
          billing_interval, price_halalas, currency, source, started_at, current_period_end,
          package_id, package_name, extra_branches, seats)
-       values ($1, $2, 'advertising', 'active', 'monthly', 74700, 'SAR', 'admin', $3, $4, $5,
-         'الاحترافية', 0, 3)`,
+       values ($1, $2, 'crm', 'active', 'yearly', 199000, 'SAR', 'admin', $3, $4, $5,
+         'الأساسية', 0, 0)`,
       [
-        "7d0a8a52-3f0c-4a7a-9d43-0c7f1f2a9b01",
+        subscription,
         actor.organizationId,
         new Date(),
         new Date(Date.now() + 20 * 86_400_000),
-        pro.rows[0].id,
+        await packageOf("الأساسية"),
       ]
     )
+    const basic = await call<{ code?: string; details?: { feature: string } }>(
+      "GET",
+      "/v1/business/insights",
+      token
+    )
+    expect(basic).toMatchObject({ status: 403, body: { details: { feature: "crmPro" } } })
+    // On الاحترافية: the page opens with the model's run.
+    await database.query(`update organization_subscriptions set package_id = $2 where id = $1`, [
+      subscription,
+      await packageOf("الاحترافية"),
+    ])
     const page = await call<Report>("GET", "/v1/business/insights", token)
     expect(page.status).toBe(200)
-    expect(page.body).toMatchObject({ aiAvailable: true, aiInPlan: false })
-    const run = await call<{ code?: string }>("POST", "/v1/business/insights/run", token)
-    expect(run).toMatchObject({ status: 403, body: { code: "PLAN_FEATURE_NOT_INCLUDED" } })
+    expect(page.body).toMatchObject({ aiAvailable: true, aiInPlan: true })
   })
 })

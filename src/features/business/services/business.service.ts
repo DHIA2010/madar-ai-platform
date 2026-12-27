@@ -197,13 +197,15 @@ function chatApi(...base: string[]) {
       client.put<{ enabled: boolean }, ChatFlow>(at("chat-flows", id, "enabled"), { enabled }),
     deleteChatFlow: (id: string) => client.delete<{ deleted: boolean }>(at("chat-flows", id)),
     // What a flow's «جلب بيانات» step can ask (in a store: its products, orders, free times).
-    dataSources: () => client.get<{ items: DataSource[] }>(at("data-sources")),
+    // The company's own, and the store's built in (read only).
+    dataSources: () =>
+      client.get<{ items: DataSource[]; builtIn?: DataSource[] }>(at("data-sources")),
   }
 }
 
 export type ChatApi = ReturnType<typeof chatApi>
-export const storeChatService: ChatApi = chatApi("v1", "whatsapp", "ai")
-// Whether the store has the WhatsApp app's AI package (the backend's whatsapp/messaging-plan.ts).
+
+// Whether the account has the WhatsApp app's AI package (the backend's whatsapp/messaging-plan.ts).
 export const storeAiPlan = () =>
   client.get<{ ai?: boolean; subscribed: boolean }>(
     ["", "v1", "whatsapp", "messaging-plan"].join(SEPARATOR)

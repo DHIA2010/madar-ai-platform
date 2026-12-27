@@ -1,12 +1,17 @@
-import { Suspense } from "react"
+import { redirect } from "next/navigation"
 
-import { BusinessChatFlowEditorPage } from "@/features/business"
+import { ROUTES } from "@/constants/routes"
 
-// The builder, for a new conversation flow (blank, or from a ready-made one named in the address).
-export default function Page() {
-  return (
-    <Suspense>
-      <BusinessChatFlowEditorPage />
-    </Suspense>
-  )
+// One platform: the chats and the flows live under «محادثات واتساب» (an old link still opens).
+export default async function Page({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>
+}) {
+  const query = new URLSearchParams()
+  for (const [key, value] of Object.entries(await searchParams)) {
+    if (typeof value === "string") query.set(key, value)
+  }
+  const text = query.toString()
+  redirect(text ? `${ROUTES.whatsappChatFlowNew}?${text}` : ROUTES.whatsappChatFlowNew)
 }

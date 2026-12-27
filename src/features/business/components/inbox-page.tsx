@@ -251,7 +251,7 @@ function SettingsDialog({
   onClose: () => void
   onSaved: (next: InboxSettings) => void
 }) {
-  const { api, store } = useChatEdition()
+  const { api } = useChatEdition()
   const [enabled, setEnabled] = useState(settings.enabled)
   const [businessInfo, setBusinessInfo] = useState(settings.businessInfo)
   const [instructions, setInstructions] = useState(settings.instructions)
@@ -351,9 +351,7 @@ function SettingsDialog({
             maxLength={12000}
             onChange={(event) => setBusinessInfo(event.target.value)}
             placeholder={
-              store
-                ? "اكتبوا ما يسأل عنه العملاء عادة:\n- من أنتم وماذا تبيعون\n- مدة التوصيل وتكلفته والمدن\n- سياسة الاستبدال والاسترجاع\n- طرق الدفع وأوقات العمل\n- أسئلة متكررة وإجاباتها\n(الطلبات والمنتجات والمواعيد يقرؤها المساعد بنفسه من مدار)"
-                : "اكتبوا كل ما يسأل عنه العملاء عادة:\n- من أنتم وماذا تقدمون\n- الخدمات وأسعارها\n- أوقات العمل والعنوان\n- طرق الدفع والحجز\n- أسئلة متكررة وإجاباتها"
+              "اكتبوا ما يسأل عنه العملاء عادة:\n- من أنتم وماذا تقدمون أو تبيعون\n- الخدمات والأسعار، ومدة التوصيل وتكلفته\n- أوقات العمل والعنوان وطرق الدفع\n- سياسة الاستبدال والاسترجاع\n- أسئلة متكررة وإجاباتها\n(الطلبات والمنتجات والمواعيد يقرؤها المساعد بنفسه من مدار)"
             }
             className={area}
           />
@@ -373,54 +371,49 @@ function SettingsDialog({
             className={area}
           />
         </Field>
-        {store ? (
-          <div className="rounded-xl border border-border/70 p-3.5">
-            <p className="text-[13.5px] font-bold text-foreground">ما يقرؤه المساعد من مدار</p>
-            <ul className="mt-1.5 list-disc space-y-0.5 ps-5 text-xs leading-6 text-muted-foreground">
-              <li>طلبات العميل نفسه في سلة وزد وحالتها (بحسب رقم جواله فقط).</li>
-              <li>منتجاتكم وأسعارها والمتوفر منها، مع رابط المنتج أو رابط متجركم.</li>
-              <li>مواعيد العميل في الحجوزات، والمواعيد المتاحة ورابط الحجز.</li>
-            </ul>
+        <div className="rounded-xl border border-border/70 p-3.5">
+          <p className="text-[13.5px] font-bold text-foreground">ما يقرؤه المساعد من مدار</p>
+          <ul className="mt-1.5 list-disc space-y-0.5 ps-5 text-xs leading-6 text-muted-foreground">
+            <li>طلبات العميل نفسه في سلة وزد وحالتها (بحسب رقم جواله فقط).</li>
+            <li>منتجاتكم وأسعارها والمتوفر منها، مع رابط المنتج أو رابط متجركم.</li>
+            <li>مواعيد العميل في الحجوزات، والمواعيد المتاحة ورابط الحجز.</li>
+          </ul>
+        </div>
+
+        <div className="rounded-xl border border-border/70 p-3.5">
+          <p className="text-[13.5px] font-bold text-foreground">
+            بيانات العميل التي يقرؤها المساعد
+          </p>
+          <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+            حين يكتب لكم عميل، يقرأ المساعد سجل هذا العميل وحده (بحسب رقم جواله) ليجيبه عن اشتراكه
+            أو طلبه أو تذكرته. اختاروا ما يُسمح له بقراءته. لا يقرأ شيئًا ما لم تختاروه.
+          </p>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            {DATA_KINDS.map(([kind, label, hint]) => (
+              <label
+                key={kind}
+                className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/60 p-2.5"
+              >
+                <input
+                  type="checkbox"
+                  checked={dataKinds.includes(kind)}
+                  onChange={() => toggleKind(kind)}
+                  className="mt-0.5 size-4 accent-[var(--primary)]"
+                />
+                <span>
+                  <span className="block text-[12.5px] font-bold text-foreground">{label}</span>
+                  <span className="block text-[11px] leading-5 text-muted-foreground">{hint}</span>
+                </span>
+              </label>
+            ))}
           </div>
-        ) : (
-          <div className="rounded-xl border border-border/70 p-3.5">
-            <p className="text-[13.5px] font-bold text-foreground">
-              بيانات العميل التي يقرؤها المساعد
-            </p>
-            <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-              حين يكتب لكم عميل، يقرأ المساعد سجل هذا العميل وحده (بحسب رقم جواله) ليجيبه عن اشتراكه
-              أو طلبه أو تذكرته. اختاروا ما يُسمح له بقراءته. لا يقرأ شيئًا ما لم تختاروه.
-            </p>
-            <div className="mt-3 grid gap-2 sm:grid-cols-2">
-              {DATA_KINDS.map(([kind, label, hint]) => (
-                <label
-                  key={kind}
-                  className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/60 p-2.5"
-                >
-                  <input
-                    type="checkbox"
-                    checked={dataKinds.includes(kind)}
-                    onChange={() => toggleKind(kind)}
-                    className="mt-0.5 size-4 accent-[var(--primary)]"
-                  />
-                  <span>
-                    <span className="block text-[12.5px] font-bold text-foreground">{label}</span>
-                    <span className="block text-[11px] leading-5 text-muted-foreground">
-                      {hint}
-                    </span>
-                  </span>
-                </label>
-              ))}
-            </div>
-          </div>
-        )}
+        </div>
 
         <div className="rounded-xl border border-border/70 p-3.5">
           <label className="flex cursor-pointer items-start gap-3">
             <input
               type="checkbox"
               checked={verifyOtherNumber}
-              disabled={!store && dataKinds.length === 0}
               onChange={(event) => setVerifyOtherNumber(event.target.checked)}
               className="mt-1 size-4 accent-[var(--primary)]"
             />
@@ -741,7 +734,7 @@ function Thread({
   canManage: boolean
   onChanged: () => void
 }) {
-  const { api, store } = useChatEdition()
+  const { api, crm } = useChatEdition()
   const thread = useLoad(() => api.inboxThread(id), [api, id])
   // The flows an employee may start here: the ones that are switched on.
   const flowList = useLoad(() => api.chatFlows().catch(() => ({ items: [] })), [api])
@@ -828,7 +821,7 @@ function Thread({
             ) : (
               <span>{channelOf(data).word}</span>
             )}
-            {store ? null : data.leadId ? (
+            {!crm ? null : data.leadId ? (
               <Link
                 href={ROUTES.businessLead(data.leadId)}
                 className="font-semibold text-primary hover:underline"
@@ -855,7 +848,7 @@ function Thread({
                 التذكرة #{data.ticket.number}
               </Link>
             ) : null}
-            {canManage && !store && (!data.ticket || !LIVE_TICKET.includes(data.ticket.status)) ? (
+            {canManage && (!data.ticket || !LIVE_TICKET.includes(data.ticket.status)) ? (
               <button
                 type="button"
                 disabled={busy}
@@ -1120,8 +1113,8 @@ function savedFilters(): { filter: InboxFilter; channel: InboxChannelFilter } {
 export function BusinessInboxPage() {
   const { can } = usePermissions()
   const edition = useChatEdition()
-  const { api, store } = edition
-  const canManage = can(edition.manage)
+  const { api } = edition
+  const canManage = edition.manage.some((permission) => can(permission))
   const [filter, setFilter] = useState<InboxFilter>("all")
   const [channel, setChannel] = useState<InboxChannelFilter>("all")
   // What was chosen last time, read once the page is in the browser.
@@ -1164,11 +1157,8 @@ export function BusinessInboxPage() {
   }, [])
   const settings = useLoad(() => api.inboxSettings(), [api])
   const usage = settings.data?.aiUsage ?? null
-  // A store's conversations are WhatsApp only.
-  const list = useLoad(
-    () => api.inbox(filter, store ? "all" : channel),
-    [api, store, filter, channel]
-  )
+  // Every channel the account connected.
+  const list = useLoad(() => api.inbox(filter, channel), [api, filter, channel])
 
   const reload = list.reload
   useEffect(() => {
@@ -1184,11 +1174,7 @@ export function BusinessInboxPage() {
     <>
       <PageHeader
         title="المحادثات"
-        description={
-          store
-            ? "كل من يراسل متجركم على واتساب في مكان واحد. المساعد الذكي يرد من طلبات العميل ومنتجاتكم ومواعيده، ويحوّل لفريقكم متى لزم."
-            : "كل من يراسل منشأتكم على واتساب وماسنجر وإنستغرام في مكان واحد، بردّ فريقكم أو بالرد الآلي."
-        }
+        description="كل من يراسلكم على واتساب وماسنجر وإنستغرام في مكان واحد. المساعد الذكي يرد من طلبات العميل ومنتجاتكم ومواعيده ومعلوماتكم، ويحوّل لفريقكم متى لزم."
       >
         {settings.data ? (
           <Pill tone={settings.data.enabled ? "good" : "neutral"}>
@@ -1200,11 +1186,9 @@ export function BusinessInboxPage() {
             {formatNumber(usage.used)} / {formatNumber(usage.limit)} محادثة آلية هذا الشهر
           </Pill>
         ) : null}
-        {store ? null : (
-          <AppButton variant="outline" icon={<Plug />} onClick={() => setChannels(true)}>
-            القنوات
-          </AppButton>
-        )}
+        <AppButton variant="outline" icon={<Plug />} onClick={() => setChannels(true)}>
+          القنوات
+        </AppButton>
         {canManage ? (
           <AppButton
             variant="outline"
@@ -1235,9 +1219,7 @@ export function BusinessInboxPage() {
           </p>
           {canManage ? (
             <AppButton size="sm" variant={usage.reached ? "default" : "outline"} asChild>
-              <Link href={edition.routes.morePack}>
-                {store ? "شراء 1,000 محادثة إضافية" : "محادثات إضافية أو باقة أكبر"}
-              </Link>
+              <Link href={edition.routes.morePack}>شراء 1,000 محادثة إضافية</Link>
             </AppButton>
           ) : null}
         </div>
@@ -1251,33 +1233,29 @@ export function BusinessInboxPage() {
             </span>
             <p className="text-base font-extrabold text-foreground">اربطوا قناة أولًا</p>
             <p className="max-w-md text-sm leading-6 text-muted-foreground">
-              {store
-                ? "المحادثات تصل من رقم واتساب متجركم. بعد الربط تظهر هنا كل رسالة تصل، ويرد عليها المساعد الذكي."
-                : "المحادثات تصل من رقم واتساب منشأتكم، ومن صفحتكم على فيسبوك وحسابكم على إنستغرام. بعد الربط تظهر هنا كل رسالة تصل، ويمكن للمساعد الآلي الرد عليها."}
+              المحادثات تصل من رقم واتساب منشأتكم، ومن صفحتكم على فيسبوك وحسابكم على إنستغرام. بعد
+              الربط تظهر هنا كل رسالة تصل، ويرد عليها المساعد الذكي.
             </p>
             <div className="flex flex-wrap justify-center gap-2">
               <AppButton asChild>
                 <Link href={ROUTES.settingsWhatsApp}>ربط رقم واتساب</Link>
               </AppButton>
-              {store ? null : (
-                <AppButton variant="outline" onClick={() => setChannels(true)}>
-                  ربط ماسنجر وإنستغرام
-                </AppButton>
-              )}
+              <AppButton variant="outline" onClick={() => setChannels(true)}>
+                ربط ماسنجر وإنستغرام
+              </AppButton>
             </div>
           </div>
         </Panel>
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-1.5">
-            {(store
-              ? []
-              : ([
-                  ["all", "كل القنوات"],
-                  ["whatsapp", "واتساب"],
-                  ["messenger", "ماسنجر"],
-                  ["instagram", "إنستغرام"],
-                ] as const)
+            {(
+              [
+                ["all", "كل القنوات"],
+                ["whatsapp", "واتساب"],
+                ["messenger", "ماسنجر"],
+                ["instagram", "إنستغرام"],
+              ] as const
             ).map(([key, label]) => {
               const count = list.data?.channels?.[key]
               return (
@@ -1287,7 +1265,7 @@ export function BusinessInboxPage() {
                 </Chip>
               )
             })}
-            {store ? null : <span className="mx-1 h-5 w-px bg-border" aria-hidden />}
+            <span className="mx-1 h-5 w-px bg-border" aria-hidden />
             {(
               [
                 ["all", "الكل", counts?.all],
@@ -1356,7 +1334,7 @@ export function BusinessInboxPage() {
 
       <ChannelsDialog
         key={channels ? "channels-open" : "channels-closed"}
-        open={channels && !store}
+        open={channels}
         onClose={() => setChannels(false)}
         whatsapp={settings.data?.connected === true}
         canManage={canManage}

@@ -4,30 +4,28 @@ import { useEffect } from "react"
 
 import { useWorkspace } from "@/features/workspace"
 
-// Madar Business is its own product: only an organization that signed up to it (settings.edition
-// = "business") is in it. A Madar One organization never opens it, whatever address is typed.
+// One platform (27 December 2026): Madar Business is part of Madar One, so there is no separate
+// menu, look or door any more. The hook stays so older screens keep compiling; it always says
+// "Madar One". What used to be Business-only now follows the account's apps (the CRM app, the
+// WhatsApp app's AI package).
 
-// What an earlier build kept on the device to let any account open Madar Business by its address.
-const OLD_KEY = "madar-shell"
+// What earlier builds kept on the device.
+const OLD_KEYS = ["madar-shell", "madar-door"]
 
 export function useBusinessShell() {
   const { currentOrganization } = useWorkspace()
-  const edition = currentOrganization?.settings?.edition === "business"
 
   useEffect(() => {
     try {
-      window.localStorage.removeItem(OLD_KEY)
+      for (const key of OLD_KEYS) window.localStorage.removeItem(key)
     } catch {
       // A browser that keeps nothing has nothing to clear.
     }
   }, [])
 
   return {
-    // The Madar Business menu and look are on.
-    active: edition,
-    // The organization itself is a Madar Business one.
-    edition,
-    // The organization is known (before that, `edition` says nothing yet).
+    active: false,
+    edition: false,
     loaded: Boolean(currentOrganization),
   }
 }

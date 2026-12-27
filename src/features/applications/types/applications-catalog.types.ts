@@ -16,6 +16,7 @@ export type ApplicationCategoryId =
   | "loyalty"
   | "menu"
   | "whatsapp"
+  | "crm"
 
 export type ApplicationPricingModel = "free" | "paid"
 

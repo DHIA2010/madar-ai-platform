@@ -1,15 +1,15 @@
 "use client"
 
 import Link from "next/link"
-import { Bot, CalendarCheck, Loader2, PackageSearch, Truck } from "lucide-react"
+import { Bot, CalendarCheck, LifeBuoy, Loader2, PackageSearch, Truck } from "lucide-react"
 import type { ReactNode } from "react"
 
 import { ROUTES } from "@/constants/routes"
 
 import { AppButton } from "@/components/app"
 
-import { useLoad } from "../hooks/use-load"
-import { storeAiPlan } from "../services/business.service"
+import { useEntitlementsState } from "@/features/applications"
+
 import { StoreChatEdition } from "../services/chat-edition"
 import { BusinessChatFlowEditorPage, BusinessChatFlowsPage } from "./chat-flows-page"
 import { BusinessInboxPage } from "./inbox-page"
@@ -31,16 +31,17 @@ const POINTS = [
     text: "لعملاء الحجوزات: المواعيد المتاحة لكل خدمة ورابط الحجز.",
   },
   {
-    icon: Bot,
-    title: "على مدار الساعة",
-    text: "مسارات بالأزرار، ويحوّل المحادثة لموظف حين يلزم.",
+    icon: LifeBuoy,
+    title: "مكتب دعم كامل",
+    text: "التذاكر وأتمتتها، وواتساب وماسنجر وإنستغرام في صفحة واحدة، والتحويل لموظف حين يلزم.",
   },
 ]
 
-// The WhatsApp app's AI package in Madar One: shown inside it, or an invitation to it.
+// The WhatsApp app's AI package: shown inside it (or an account that was Madar Business), or an
+// invitation to it.
 function StoreAiGate({ children }: { children: ReactNode }) {
-  const plan = useLoad(() => storeAiPlan(), [])
-  if (!plan.data && !plan.error) {
+  const plan = useEntitlementsState()
+  if (!plan.loaded) {
     return (
       <p className="flex items-center justify-center gap-2 py-24 text-sm text-muted-foreground">
         <Loader2 className="size-4 animate-spin" />
@@ -48,7 +49,7 @@ function StoreAiGate({ children }: { children: ReactNode }) {
       </p>
     )
   }
-  if (plan.data?.ai) {
+  if (plan.entitlements?.businessAgent) {
     return (
       <StoreChatEdition>
         <div dir="rtl" className="biz-area mx-auto w-full max-w-[1440px] space-y-5 pb-8">
@@ -70,7 +71,8 @@ function StoreAiGate({ children }: { children: ReactNode }) {
       </h1>
       <p className="mt-3 max-w-2xl text-sm leading-7 text-muted-foreground">
         باقة «الذكاء الاصطناعي» من تطبيق «مراسلة واتساب»: كل محادثات متجرك في مكان واحد، ومساعد يرد
-        من طلبات العميل ومنتجاتك ومواعيده. فيها كل مزايا الباقة المتقدمة، و500 محادثة آلية كل شهر.
+        من طلبات العميل ومنتجاتك ومواعيده، مع مكتب دعم كامل بالتذاكر. فيها كل مزايا الباقة المتقدمة،
+        و500 محادثة آلية كل شهر.
       </p>
       <AppButton size="lg" className="mt-6" asChild>
         <Link href={ROUTES.marketplaceDetails("whatsapp")}>عرض الباقة والاشتراك</Link>
