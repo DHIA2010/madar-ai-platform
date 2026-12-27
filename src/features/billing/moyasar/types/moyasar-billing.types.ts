@@ -39,8 +39,11 @@ export interface MoyasarPurchase {
   // Set instead of buying a package: adds this many branches to the running subscription, for
   // what's left of its period.
   addBranches?: number
-  // A package sold per user: how many users to pay for.
+  // A package sold per user: how many users to pay for. A package with its own users
+  // included: how many more.
   seats?: number
+  // Modules bought with the package (add-on codes).
+  addons?: string[]
   // Set instead of buying a package: adds this many users to the running per-user subscription,
   // for what's left of its period.
   addSeats?: number

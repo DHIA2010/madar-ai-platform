@@ -372,6 +372,16 @@ export interface InboxSettings {
   // Where the code's template stands at Meta: APPROVED, PENDING, REJECTED, MISSING, NO_NUMBER,
   // UNKNOWN (null: this server sends no codes).
   codeTemplate: string | null
+  // The month's AI conversations against what the package answers (null: not counted).
+  aiUsage?: {
+    month: string
+    used: number
+    included: number | null
+    packs: number
+    // included + packs (null: no limit).
+    limit: number | null
+    reached: boolean
+  } | null
 }
 export type CustomerDataKind =
   | "profile"

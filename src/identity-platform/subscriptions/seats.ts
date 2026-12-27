@@ -1,6 +1,9 @@
 import { IdentityError } from "../application/errors/IdentityError"
 import type { PostgresDatabase } from "../infrastructure/postgres/database"
 import {
+  extraUserPrice,
+  includedUsers,
+  includesUsers,
   isPerUser,
   MAX_SEATS,
   minSeats,
@@ -120,7 +123,8 @@ export class SeatAllowanceService {
     if (!subscription?.packageId) return null
     if (!LIVE.has(effectiveSubscriptionStatus(subscription, new Date().toISOString()))) return null
     const pkg = await this.pricing.getPackage(subscription.packageId).catch(() => null)
-    return pkg && isPerUser(pkg) ? { subscription, pkg } : null
+    // Sold per user, or with its own users included and more of them sold on top.
+    return pkg && (isPerUser(pkg) || includesUsers(pkg)) ? { subscription, pkg } : null
   }
 
   async get(organizationId: string): Promise<SeatAllowance> {
@@ -143,9 +147,17 @@ export class SeatAllowanceService {
       }
     }
     const { subscription, pkg } = chosen
-    const seats = subscription.seats ?? minSeats(pkg)
+    // A package with its own users: they are covered, and the subscription keeps how many were
+    // added to them.
+    const own = includesUsers(pkg) ? (includedUsers(pkg) ?? 0) : null
+    const seats =
+      own !== null ? own + (subscription.seats ?? 0) : (subscription.seats ?? minSeats(pkg))
     const interval = subscription.billingInterval
-    const price = interval ? seatPrice(pkg, interval) : null
+    const price = interval
+      ? own !== null
+        ? extraUserPrice(pkg, interval)
+        : seatPrice(pkg, interval)
+      : null
     const now = new Date()
     const runningPaid =
       subscription.status === "active" &&
@@ -163,10 +175,10 @@ export class SeatAllowanceService {
         packageName: subscription.packageName,
         interval,
         currentPeriodEnd: subscription.currentPeriodEnd,
-        minUsers: minSeats(pkg),
+        minUsers: own ?? minSeats(pkg),
       },
       seatPriceHalalas: price,
-      discountPercent: seatDiscountPercent(seats),
+      discountPercent: own !== null ? 0 : seatDiscountPercent(seats),
       canBuySeats,
       proratedHalalasPerSeat: canBuySeats
         ? (this.topUp({ subscription, pkg }, 1, now)?.amountHalalas ?? null)
@@ -185,6 +197,17 @@ export class SeatAllowanceService {
   ): { amountHalalas: number; periodHalalas: number; interval: BillingInterval } | null {
     const { subscription, pkg } = chosen
     const interval = subscription.billingInterval
+    if (interval && includesUsers(pkg)) {
+      // Each added user at the package's price for one more, for what is left of the period.
+      const each = extraUserPrice(pkg, interval)
+      if (each === null || !subscription.currentPeriodEnd) return null
+      const share = shareLeft(subscription.currentPeriodEnd, interval, now)
+      return {
+        amountHalalas: Math.max(100, Math.round(each * count * share)),
+        periodHalalas: (subscription.priceHalalas ?? 0) + each * count,
+        interval,
+      }
+    }
     const price = interval ? seatPrice(pkg, interval) : null
     if (!interval || price === null || !subscription.currentPeriodEnd) return null
     const seats = (subscription.seats ?? minSeats(pkg)) + count
@@ -250,7 +273,11 @@ export class SeatAllowanceService {
     if (purchase.seats === null) return
     const usage = await this.usage(organizationId)
     const used = usage.members + usage.invitations
-    if (purchase.seats < used) {
+    // A package with its own users covers them plus the ones being added.
+    const covered = includesUsers(purchase.package)
+      ? (includedUsers(purchase.package) ?? 0) + purchase.seats
+      : purchase.seats
+    if (covered < used) {
       throw new IdentityError(
         "SEATS_BELOW_TEAM",
         409,

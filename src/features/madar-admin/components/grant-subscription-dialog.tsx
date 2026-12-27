@@ -15,11 +15,21 @@ import {
 } from "@/components/app"
 
 import { APPLICATION_LABEL, platformAdminService } from "../services"
-import type { AdminApplicationPricing, BillingInterval } from "../types/platform-admin.types"
+import type {
+  AdminAddonPrice,
+  AdminApplicationPricing,
+  BillingInterval,
+} from "../types/platform-admin.types"
 
 import type { PurchasableApplication } from "@/application/contracts"
 
 const NO_PACKAGE = "none"
+// Madar Business's modules, opened with a package.
+const BUSINESS_MODULES: Array<[AdminAddonPrice["code"], string]> = [
+  ["business_sales", "المبيعات"],
+  ["business_ads", "الإعلانات والتسويق"],
+  ["business_accounting", "المحاسبة"],
+]
 const FIELD_LABEL = "mb-1.5 block text-sm font-medium text-foreground"
 
 function riyalsInput(halalas: number | null): string {
@@ -45,6 +55,10 @@ export function GrantSubscriptionDialog({
   const [price, setPrice] = useState("")
   const [extraBranches, setExtraBranches] = useState("0")
   const [saving, setSaving] = useState(false)
+  // A Madar Business package: the modules opened with it, and users beyond its own.
+  const [modules, setModules] = useState<string[]>([])
+  const [extraUsers, setExtraUsers] = useState("0")
+  const [addonPrices, setAddonPrices] = useState<AdminAddonPrice[]>([])
 
   useEffect(() => {
     if (!customer || pricing) return
@@ -52,6 +66,10 @@ export function GrantSubscriptionDialog({
       .getPricing()
       .then(setPricing)
       .catch(() => toast.error("تعذر تحميل الباقات."))
+    platformAdminService
+      .listAddons()
+      .then(setAddonPrices)
+      .catch(() => undefined)
   }, [customer, pricing])
 
   const packages = useMemo(
@@ -65,11 +83,16 @@ export function GrantSubscriptionDialog({
     (selectedPackage.extraBranchMonthlyHalalas !== null ||
       selectedPackage.extraBranchYearlyHalalas !== null)
 
-  // The package's price plus its extra branches, for the chosen period.
+  const sellsModules = selectedPackage?.entitlements?.sellsModules === true
+  const includesUsers = (selectedPackage?.entitlements?.includedUsers ?? 0) > 0
+
+  // The package's price plus its extra branches, modules and users, for the chosen period.
   function prefillPrice(
     nextPackageId: string,
     nextInterval: BillingInterval,
-    branches = Number(extraBranches) || 0
+    branches = Number(extraBranches) || 0,
+    nextModules = modules,
+    nextUsers = Number(extraUsers) || 0
   ) {
     const pkg = packages.find((entry) => entry.id === nextPackageId)
     const base = pkg
@@ -82,7 +105,24 @@ export function GrantSubscriptionDialog({
         ? pkg.extraBranchYearlyHalalas
         : pkg.extraBranchMonthlyHalalas
       : null
-    setPrice(riyalsInput(base === null ? null : base + branches * (branchPrice ?? 0)))
+    const yearly = nextInterval === "yearly"
+    const modulesTotal = pkg?.entitlements?.sellsModules
+      ? nextModules.reduce((sum, code) => {
+          const row = addonPrices.find((entry) => entry.code === code)
+          return sum + (row ? (yearly ? row.yearlyPriceHalalas : row.monthlyPriceHalalas) : 0)
+        }, 0)
+      : 0
+    const userPrice =
+      (yearly
+        ? pkg?.entitlements?.extraUserYearlyHalalas
+        : pkg?.entitlements?.extraUserMonthlyHalalas) ?? 0
+    setPrice(
+      riyalsInput(
+        base === null
+          ? null
+          : base + branches * (branchPrice ?? 0) + modulesTotal + nextUsers * userPrice
+      )
+    )
   }
 
   async function handleGrant() {
@@ -100,10 +140,19 @@ export function GrantSubscriptionDialog({
         interval,
         priceHalalas: priceRiyals === null ? null : Math.round(priceRiyals * 100),
         extraBranches: sellsBranches ? Math.max(0, Math.floor(Number(extraBranches) || 0)) : 0,
+        ...(includesUsers ? { seats: Math.max(0, Math.floor(Number(extraUsers) || 0)) } : {}),
       })
+      // The modules run for the same period as the package.
+      if (sellsModules) {
+        for (const code of modules) {
+          await platformAdminService.grantAddon(customer.id, code, interval)
+        }
+      }
       toast.success(`تم تفعيل ${APPLICATION_LABEL[application]} لـ ${customer.name}.`)
       setPrice("")
       setPackageId(NO_PACKAGE)
+      setModules([])
+      setExtraUsers("0")
       onGranted()
       onClose()
     } catch {
@@ -229,6 +278,63 @@ export function GrantSubscriptionDialog({
             <p className="mt-1 text-xs text-muted-foreground">
               الباقة تشمل {selectedPackage?.includedBranches ?? 1} -- إجمالي الفروع:{" "}
               {(selectedPackage?.includedBranches ?? 1) + (Number(extraBranches) || 0)}
+            </p>
+          </div>
+        ) : null}
+
+        {sellsModules ? (
+          <div>
+            <label className={FIELD_LABEL}>الوحدات مع الباقة</label>
+            <div className="flex flex-wrap gap-2">
+              {BUSINESS_MODULES.map(([code, label]) => {
+                const on = modules.includes(code)
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => {
+                      const next = on
+                        ? modules.filter((entry) => entry !== code)
+                        : [...modules, code]
+                      setModules(next)
+                      prefillPrice(packageId, interval, undefined, next)
+                    }}
+                    className={
+                      on
+                        ? "rounded-[10px] border border-primary bg-primary/10 px-3.5 py-2 text-sm font-semibold text-primary"
+                        : "rounded-[10px] border border-border px-3.5 py-2 text-sm font-medium text-foreground"
+                    }
+                  >
+                    {label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        ) : null}
+        {includesUsers ? (
+          <div>
+            <label className={FIELD_LABEL}>مستخدمون إضافيون</label>
+            <AppInput
+              type="number"
+              min={0}
+              value={extraUsers}
+              onChange={(event) => {
+                setExtraUsers(event.target.value)
+                prefillPrice(
+                  packageId,
+                  interval,
+                  undefined,
+                  modules,
+                  Number(event.target.value) || 0
+                )
+              }}
+              className="h-11 rounded-[10px]"
+            />
+            <p className="mt-1 text-xs text-muted-foreground">
+              الباقة تشمل {selectedPackage?.entitlements?.includedUsers ?? 0} -- إجمالي المستخدمين:{" "}
+              {(selectedPackage?.entitlements?.includedUsers ?? 0) + (Number(extraUsers) || 0)}
             </p>
           </div>
         ) : null}

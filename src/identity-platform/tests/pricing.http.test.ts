@@ -116,7 +116,7 @@ interface PricingEntry {
     extraBranchMonthlyHalalas: number | null
     isActive: boolean
     legacyPlanTier: string | null
-    entitlements?: { perUser?: boolean; minUsers?: number }
+    entitlements?: { perUser?: boolean; minUsers?: number; businessEdition?: boolean }
   }>
 }
 
@@ -838,7 +838,7 @@ describe("platform settings", () => {
     expect(publicSettings.body.trialDays).toBe(14)
   })
 
-  it("sells Madar Business per user in three packages with its own 14-day trial, apart from Madar One", async () => {
+  it("sells Madar Business around its AI agent in five packages with its own 14-day trial, apart from Madar One", async () => {
     const staff = await signIn(STAFF_EMAIL, "Madar HQ")
     const shop = await signIn("owner@shop.test", "Shop")
     const company = await signIn("owner@company.test", "Company", "business")
@@ -855,7 +855,13 @@ describe("platform settings", () => {
       (await call<PricingEntry[]>("GET", path, token)).body.find(
         (entry) => entry.application === "advertising"
       )!.packages
-    const NAMES = ["الأساسية", "الاحترافية", "المؤسسات"]
+    const NAMES = [
+      "المساعد الذكي - الأساسية",
+      "المساعد الذكي - الاحترافية",
+      "المساعد الذكي - المؤسسات",
+      "المنصة بدون المساعد الذكي",
+      "مدار للأعمال الكاملة",
+    ]
 
     // Madar One never sees the packages -- signed in or on the public site.
     const one = await ads(shop.token)
@@ -865,23 +871,18 @@ describe("platform settings", () => {
       false
     )
 
-    // Madar Business sees only its three, each priced for one user, monthly and yearly. The
-    // one-price plan sold before them is no longer offered.
+    // Madar Business sees only its five. The one-price plan and the per-user packages sold
+    // before them are no longer offered.
     const business = await ads(company.token)
     expect(business.map((pkg) => pkg.name)).toEqual(NAMES)
-    expect(
-      business.map((pkg) => [
-        pkg.monthlyPriceHalalas,
-        pkg.yearlyPriceHalalas,
-        pkg.entitlements?.perUser,
-        pkg.entitlements?.minUsers,
-      ])
-    ).toEqual([
-      [9_900, 94_800, true, 1],
-      [24_900, 238_800, true, 3],
-      [44_900, 430_800, true, 5],
+    expect(business.map((pkg) => [pkg.monthlyPriceHalalas, pkg.yearlyPriceHalalas])).toEqual([
+      [79_000, 790_000],
+      [120_000, 1_200_000],
+      [170_000, 1_700_000],
+      [29_000, 290_000],
+      [210_000, 2_100_000],
     ])
-    const [basic, pro, enterprise] = business
+    const [starter, professional, , base, complete] = business
     // A Madar One account cannot ask for them by the address, nor buy one.
     expect(
       (await ads(shop.token, "/v1/pricing?edition=business")).some((pkg) =>
@@ -892,32 +893,42 @@ describe("platform settings", () => {
       "POST",
       "/v1/billing/moyasar/checkout",
       shop.token,
-      { application: "advertising", packageId: pro.id, interval: "monthly", seats: 3 }
+      { application: "advertising", packageId: starter.id, interval: "monthly" }
     )
     expect(outsider.status).toBe(409)
-    // Madar Admin sees every package, the retired plan among them.
-    expect((await ads(staff.token, "/v1/platform-admin/pricing")).length).toBe(one.length + 4)
+    // Madar Admin sees every package, the retired ones among them (the one-price plan and the
+    // three per-user packages).
+    expect((await ads(staff.token, "/v1/platform-admin/pricing")).length).toBe(one.length + 9)
 
-    const checkout = (packageId: string, interval: string, seats?: number) =>
+    const checkout = (packageId: string, interval: string, more: Record<string, unknown> = {}) =>
       call<{ amount: number; code?: string }>(
         "POST",
         "/v1/billing/moyasar/checkout",
         company.token,
-        { application: "advertising", packageId, interval, ...(seats ? { seats } : {}) }
+        { application: "advertising", packageId, interval, ...more }
       )
-    // The amount is the price of one user times the team.
-    expect((await checkout(basic.id, "monthly", 2)).body.amount).toBe(19_800)
-    expect((await checkout(pro.id, "monthly", 5)).body.amount).toBe(124_500)
-    expect((await checkout(pro.id, "yearly", 5)).body.amount).toBe(1_194_000)
-    // With no number of users given: the package's own minimum.
-    expect((await checkout(enterprise.id, "monthly")).body.amount).toBe(5 * 44_900)
-    // A team below the package's minimum is refused.
-    const small = await checkout(pro.id, "monthly", 2)
-    expect(small).toMatchObject({ status: 409, body: { code: "SEATS_OUT_OF_RANGE" } })
-    // A large team pays less for every user: 10% from 11 users, 20% from 26.
-    expect((await checkout(enterprise.id, "monthly", 10)).body.amount).toBe(449_000)
-    expect((await checkout(enterprise.id, "monthly", 11)).body.amount).toBe(444_510)
-    expect((await checkout(enterprise.id, "monthly", 30)).body.amount).toBe(1_077_600)
+    // The AI agent alone, a year and a month.
+    expect((await checkout(starter.id, "yearly")).body.amount).toBe(790_000)
+    expect((await checkout(professional.id, "monthly")).body.amount).toBe(120_000)
+    // With modules (2,000 a year each) and one more user (600 a year).
+    expect(
+      (
+        await checkout(professional.id, "yearly", {
+          addons: ["business_sales", "business_accounting"],
+          seats: 1,
+        })
+      ).body.amount
+    ).toBe(1_200_000 + 400_000 + 60_000)
+    // Without the AI agent: the first module comes to 4,900, and one is needed.
+    expect((await checkout(base.id, "yearly", { addons: ["business_sales"] })).body.amount).toBe(
+      490_000
+    )
+    expect(await checkout(base.id, "yearly")).toMatchObject({
+      status: 409,
+      body: { code: "MODULE_REQUIRED" },
+    })
+    // Everything: 21,000 a year.
+    expect((await checkout(complete.id, "yearly")).body.amount).toBe(2_100_000)
     // Not through Madar One's cheaper Ad Campaigns packages.
     const cheap = await checkout(one[0].id, "monthly")
     expect(cheap.status).toBe(409)
@@ -943,7 +954,7 @@ describe("platform settings", () => {
     expect(await trialOf(shop)).toBe(7)
   })
 
-  it("keeps a per-user subscription to the users paid for, and sells more in the middle of a period", async () => {
+  it("opens each part of Madar Business by its package and modules, and keeps the team to the package's users", async () => {
     const staff = await signIn(STAFF_EMAIL, "Madar HQ")
     const company = await signIn("owner@seats.test", "Seats Co", "business")
     const org = company.actor.organizationId
@@ -958,8 +969,8 @@ describe("platform settings", () => {
     const packages = (await call<PricingEntry[]>("GET", "/v1/pricing", company.token)).body.find(
       (entry) => entry.application === "advertising"
     )!.packages
-    const basic = packages.find((pkg) => pkg.name === "الأساسية")!
-    const pro = packages.find((pkg) => pkg.name === "الاحترافية")!
+    const starter = packages.find((pkg) => pkg.name === "المساعد الذكي - الأساسية")!
+    const professional = packages.find((pkg) => pkg.name === "المساعد الذكي - الاحترافية")!
     type Allowance = {
       enforced: boolean
       used: number
@@ -970,8 +981,12 @@ describe("platform settings", () => {
     }
     const allowance = async () =>
       (await call<Allowance>("GET", "/v1/seats/allowance", company.token)).body
-    type Plan = { businessPro: boolean; businessAi: boolean; customRoles: boolean }
+    type Plan = Record<string, boolean | number | null>
     const plan = async () => (await call<Plan>("GET", "/v1/entitlements", company.token)).body
+    const open = async (path: string) => (await call("GET", path, company.token)).status
+    const closed = async (path: string) =>
+      (await call<{ code?: string; details?: { feature?: string } }>("GET", path, company.token))
+        .body
     // People waiting on an invitation take a seat each.
     const waiting = async (email: string) =>
       database.query(
@@ -994,44 +1009,85 @@ describe("platform settings", () => {
         email,
         role: "viewer",
       })
-
-    // Nothing is counted against a company that has not bought a per-user package.
-    expect(await allowance()).toMatchObject({ enforced: false, seats: null })
-
-    // الاحترافية for 3 users, opened from Madar Admin (a deal paid outside checkout).
-    const grant = (packageId: string, seats: number) =>
+    const grant = (packageId: string, more: Record<string, unknown> = {}) =>
       call("POST", `/v1/platform-admin/customers/${org}/subscriptions`, staff.token, {
         application: "advertising",
         packageId,
-        interval: "monthly",
-        priceHalalas: 74_700,
-        seats,
+        interval: "yearly",
+        priceHalalas: 790_000,
+        ...more,
       })
-    expect((await grant(pro.id, 3)).status).toBeLessThan(300)
-    expect(await plan()).toMatchObject({ businessPro: true, businessAi: false, customRoles: false })
+    const addon = (code: string) =>
+      call("PUT", `/v1/platform-admin/customers/${org}/addons/${code}`, staff.token, {
+        interval: "yearly",
+      })
+
+    // Nothing is counted against a company that has not bought a package.
+    expect(await allowance()).toMatchObject({ enforced: false, seats: null })
+
+    // The first AI package, opened from Madar Admin (a deal paid outside checkout).
+    expect((await grant(starter.id)).status).toBeLessThan(300)
+    expect(await plan()).toMatchObject({
+      businessAgent: true,
+      businessAi: true,
+      businessSupport: false,
+      businessSales: false,
+      businessAds: false,
+      businessAccounting: false,
+      customRoles: false,
+      aiConversations: 500,
+    })
+    // The agent's own pages open; support, the modules and accounting are closed, by name.
+    expect(await open("/v1/business/inbox")).toBe(200)
+    expect(await open("/v1/business/chat-flows")).toBe(200)
+    expect(await open("/v1/business/overview")).toBe(200)
+    expect(await closed("/v1/business/tickets")).toMatchObject({
+      code: "PLAN_FEATURE_NOT_INCLUDED",
+      details: { feature: "businessSupport" },
+    })
+    expect(await closed("/v1/business/data-sources")).toMatchObject({
+      details: { feature: "businessSupport" },
+    })
+    expect(await closed("/v1/business/deals")).toMatchObject({
+      code: "PLAN_FEATURE_NOT_INCLUDED",
+      details: { feature: "businessSales" },
+    })
+    expect(await closed("/v1/business/campaigns")).toMatchObject({
+      details: { feature: "businessAds" },
+    })
+    expect(await closed("/v1/business/payments")).toMatchObject({
+      details: { feature: "businessAccounting" },
+    })
+    expect(await closed("/v1/accounting/overview")).toMatchObject({
+      code: "PLAN_FEATURE_NOT_INCLUDED",
+      details: { feature: "businessAccounting" },
+    })
+
+    // The Sales module, then Accounting, added on top.
+    expect((await addon("business_sales")).status).toBe(200)
+    expect(await open("/v1/business/deals")).toBe(200)
+    expect(await open("/v1/business/automations")).toBe(200)
+    expect((await closed("/v1/business/campaigns")).code).toBe("PLAN_FEATURE_NOT_INCLUDED")
+    expect((await addon("business_accounting")).status).toBe(200)
+    expect(await open("/v1/business/payments")).toBe(200)
+    // (Its own check passes: what it answers next is the accounting app's own business.)
+    expect(await open("/v1/accounting/overview")).not.toBe(403)
+    expect(await plan()).toMatchObject({ businessSales: true, businessAccounting: true })
+
+    // The package covers three users.
     await waiting("a@seats.test")
     await waiting("b@seats.test")
     await waiting("c@seats.test")
     const full = await allowance()
     expect(full).toMatchObject({ enforced: true, seats: 3, used: 3, canBuySeats: true })
-    // One more user for the whole month that is left costs one user's price (to the halala
-    // of the seconds since it was opened).
-    expect(full.proratedHalalasPerSeat).toBeGreaterThan(24_800)
-    expect(full.proratedHalalasPerSeat).toBeLessThanOrEqual(24_900)
-
+    // One more user for the whole year that is left costs 600 (to the halala of the seconds
+    // since it was opened).
+    expect(full.proratedHalalasPerSeat).toBeGreaterThan(59_900)
+    expect(full.proratedHalalasPerSeat).toBeLessThanOrEqual(60_000)
     // A fourth person is refused until a user is bought.
     const refused = await invite("d@seats.test")
     expect(refused).toMatchObject({ status: 409, body: { code: "SEAT_LIMIT_REACHED" } })
-    // Renewing for fewer users than the team has is refused too.
-    const fewer = await call<{ code?: string }>(
-      "POST",
-      "/v1/billing/moyasar/checkout",
-      company.token,
-      { application: "advertising", packageId: basic.id, interval: "monthly", seats: 2 }
-    )
-    expect(fewer).toMatchObject({ status: 409, body: { code: "SEATS_BELOW_TEAM" } })
-
-    // Two more users, charged for what is left of the month.
+    // Two more users, charged for what is left of the year.
     const more = await call<{ amount: number }>(
       "POST",
       "/v1/billing/moyasar/seats/checkout",
@@ -1039,37 +1095,24 @@ describe("platform settings", () => {
       { count: 2 }
     )
     expect(more.status).toBe(201)
-    expect(more.body.amount).toBeGreaterThan(2 * 24_800)
-    expect(more.body.amount).toBeLessThanOrEqual(2 * 24_900)
+    expect(more.body.amount).toBeGreaterThan(2 * 59_900)
+    expect(more.body.amount).toBeLessThanOrEqual(2 * 60_000)
 
-    // A package paid by card only: a transfer request carries no number of users.
-    const transfer = await call<{ code?: string }>(
-      "POST",
-      `/v1/organizations/${org}/subscription-requests`,
-      company.token,
-      {
-        application: "advertising",
-        packageId: pro.id,
-        interval: "monthly",
-        attachmentContentType: "image/png",
-        attachmentDataBase64: Buffer.from("receipt").toString("base64"),
-      }
-    )
-    expect([409, 503]).toContain(transfer.status)
-
-    // الأساسية is the CRM alone: what is beyond it is closed, by name.
-    expect((await grant(basic.id, 4)).status).toBeLessThan(300)
-    expect(await plan()).toMatchObject({ businessPro: false, businessAi: false })
-    expect(await allowance()).toMatchObject({ seats: 4, used: 3 })
-    const closed = await call<{ code?: string; details?: { feature?: string } }>(
+    // The second package: support opens, and seven users are covered (one more was added by
+    // Madar Admin).
+    expect((await grant(professional.id, { seats: 1 })).status).toBeLessThan(300)
+    expect(await open("/v1/business/tickets")).toBe(200)
+    expect(await open("/v1/business/data-sources")).toBe(200)
+    expect(await allowance()).toMatchObject({ seats: 8, used: 3 })
+    expect((await invite("d@seats.test")).body.code).not.toBe("SEAT_LIMIT_REACHED")
+    // A pack of AI conversations given by Madar Admin adds to the running month.
+    expect((await addon("business_ai_pack")).status).toBe(200)
+    const settings = await call<{ aiUsage: { limit: number; packs: number; used: number } }>(
       "GET",
-      "/v1/business/automations",
+      "/v1/business/inbox/settings",
       company.token
     )
-    expect(closed).toMatchObject({ status: 403, body: { code: "PLAN_FEATURE_NOT_INCLUDED" } })
-    expect((await call("GET", "/v1/business/leads", company.token)).status).toBe(200)
-    // With a seat free the invitation is no longer stopped by the subscription.
-    expect((await invite("d@seats.test")).body.code).not.toBe("SEAT_LIMIT_REACHED")
+    expect(settings.body.aiUsage).toMatchObject({ limit: 2500, packs: 1000, used: 0 })
 
     // A Madar Business account that pays for a plan from before its own packages (one of Madar
     // One's Ad Campaigns packages) keeps everything, and its team is not counted.
@@ -1077,20 +1120,18 @@ describe("platform settings", () => {
       await call<PricingEntry[]>("GET", "/v1/platform-admin/pricing", staff.token)
     ).body
       .find((entry) => entry.application === "advertising")!
-      .packages.find((pkg) => !pkg.entitlements?.perUser && pkg.isActive)!
-    expect(
-      (
-        await call("POST", `/v1/platform-admin/customers/${org}/subscriptions`, staff.token, {
-          application: "advertising",
-          packageId: older.id,
-          interval: "monthly",
-          priceHalalas: 0,
-        })
-      ).status
-    ).toBeLessThan(300)
-    expect(await plan()).toMatchObject({ businessPro: true, businessAi: true, customRoles: true })
+      .packages.find((pkg) => !pkg.entitlements?.businessEdition && pkg.isActive)!
+    expect((await grant(older.id, { priceHalalas: 0 })).status).toBeLessThan(300)
+    expect(await plan()).toMatchObject({
+      businessPro: true,
+      businessAi: true,
+      customRoles: true,
+      businessSupport: true,
+      businessAds: true,
+      aiConversations: null,
+    })
     expect(await allowance()).toMatchObject({ enforced: false })
-    expect((await call("GET", "/v1/business/automations", company.token)).status).toBe(200)
+    expect(await open("/v1/business/campaigns")).toBe(200)
   })
 
   it("starts a Madar Complete trial that opens every application, once", async () => {

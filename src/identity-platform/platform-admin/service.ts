@@ -15,7 +15,7 @@ import type { CouponService } from "../coupons/service"
 import type { BillingMaintenanceResult } from "../subscriptions/maintenance"
 import type { Coupon, CouponInput } from "../coupons/types"
 import type { PlatformSettings, PlatformSettingsRepository } from "../platform-settings/types"
-import { isPerUser, minSeats } from "../pricing/seats"
+import { includesUsers, isPerUser, minSeats } from "../pricing/seats"
 import type { PricingService } from "../pricing/service"
 import type { PackageInput, PlatformPackage, PricingMode } from "../pricing/types"
 import {
@@ -43,7 +43,14 @@ import {
   type PlatformAdminUtilization,
   type PlatformAdminUtilizationFilters,
 } from "./utilization"
-import { ADDON_CODES, ADDON_ERRORS, type AddonCode, AddonsService } from "../subscriptions/addons"
+import {
+  ADDON_CODES,
+  ADDON_ERRORS,
+  type AddonCode,
+  AddonsService,
+  AI_PACK_CODE,
+} from "../subscriptions/addons"
+import { addAiPack } from "../business/ai-usage"
 import type {
   CustomerStatus,
   Page,
@@ -532,7 +539,13 @@ export class PlatformAdminService {
           priceHalalas: input.priceHalalas,
           extraBranches: input.extraBranches,
           // A per-user package always says how many users it is for; any other package has none.
-          seats: pkg && isPerUser(pkg) ? (input.seats ?? minSeats(pkg)) : null,
+          // A package with its own users keeps how many were added to them (none unless said).
+          seats:
+            pkg && isPerUser(pkg)
+              ? (input.seats ?? minSeats(pkg))
+              : pkg && includesUsers(pkg)
+                ? (input.seats ?? 0)
+                : null,
           source: "admin",
           now,
         }
@@ -1195,6 +1208,17 @@ export class PlatformAdminService {
   ) {
     requirePlatformAdmin(actor)
     if (!(ADDON_CODES as readonly string[]).includes(code)) throw ADDON_ERRORS.unknown()
+    // A pack of AI conversations is not a period: it adds to the running month.
+    if (code === AI_PACK_CODE) {
+      await addAiPack(this.db, organizationId, "grant")
+      await this.auditPlatform(actor, "platform_admin.addon_granted", organizationId, { code })
+      return {
+        code,
+        interval,
+        currentPeriodEnd: new Date().toISOString(),
+        source: "grant" as const,
+      }
+    }
     const granted = await new AddonsService(this.db).extend(
       organizationId,
       code as AddonCode,

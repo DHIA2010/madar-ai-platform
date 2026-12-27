@@ -63,6 +63,7 @@ import {
   useEntitlementsState,
 } from "@/features/applications"
 import { usePermissions } from "@/features/authentication"
+import { opensPart, partOfPage } from "@/features/business/services/plan-parts"
 import { useTicketAlerts } from "@/features/business/services/ticket-alerts"
 import { useWorkspace } from "@/features/workspace"
 
@@ -81,8 +82,11 @@ export function BusinessSidebar({ onHoverChange, ...props }: BusinessSidebarProp
   // The new tickets, watched from every page: the count beside «التذاكر» and a note on arrival.
   const plan = useEntitlementsState()
   const newTickets = useTicketAlerts(
-    plan.loaded && plan.entitlements?.businessPro === true && can("campaigns:view")
+    plan.loaded && plan.entitlements?.businessSupport === true && can("campaigns:view")
   )
+  // A page of a part the company has not bought shows with a lock and leads to the packages.
+  const closed = (url: string) =>
+    plan.loaded && plan.entitlements !== null && !opensPart(plan.entitlements, partOfPage(url))
 
   // The edition's look rides on <html>, so dialogs and menus drawn outside the page wear it too.
   React.useEffect(() => {
@@ -250,11 +254,25 @@ export function BusinessSidebar({ onHoverChange, ...props }: BusinessSidebarProp
   ]
     .map((group) => ({
       ...group,
-      items: group.items.filter(
-        (item) =>
-          (!("permission" in item) || !item.permission || can(item.permission)) &&
-          (!("application" in item) || active.includes(item.application as ApplicationCategoryId))
-      ),
+      items: group.items
+        .filter(
+          (item) =>
+            (!("permission" in item) || !item.permission || can(item.permission)) &&
+            (!("application" in item) ||
+              active.includes(item.application as ApplicationCategoryId) ||
+              closed(item.url))
+        )
+        .map((item) =>
+          closed(item.url)
+            ? {
+                title: item.title,
+                // (Marked, so the packages page does not light every closed item as "here".)
+                url: `${ROUTES.businessPlans}?locked=1`,
+                exact: true,
+                icon: <Lock className="text-muted-foreground" />,
+              }
+            : item
+        ),
     }))
     .filter((group) => group.items.length > 0)
 

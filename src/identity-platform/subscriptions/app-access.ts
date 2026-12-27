@@ -1,6 +1,6 @@
 import { IdentityError } from "../application/errors/IdentityError"
 import type { PostgresDatabase } from "../infrastructure/postgres/database"
-import { loadOrganizationEntitlements } from "./entitlements"
+import { loadOrganizationEntitlements, planFeatureNotIncluded } from "./entitlements"
 
 // Server-side app access for POS, Ads and E-commerce: their routes answer only for an
 // organization subscribed to the app they belong to (organizations.settings `{app}Enabled`, with
@@ -111,6 +111,18 @@ export class ApplicationAccessService {
       [organizationId]
     )
     const settings = result.rows[0]?.settings ?? {}
+    // Madar Business reaches the ad campaigns' own screens through its Ads and marketing
+    // module (the rest of Madar Business has its own check, business-routes.ts).
+    if (
+      settings.edition === "business" &&
+      isOn(settings, "advertising") &&
+      (pathname === "/v1/campaigns" ||
+        pathname.startsWith("/v1/campaigns/") ||
+        pathname.startsWith("/v1/campaign-links"))
+    ) {
+      if ((await loadOrganizationEntitlements(this.db, organizationId)).businessAds) return
+      throw planFeatureNotIncluded("businessAds", "This is part of the Ads and marketing module.")
+    }
     if (applications.some((application) => isOn(settings, application))) return
     // Madar Business (an organization that signed up to that edition) comes with quotations,
     // invoices and accounting: they run on the same subscription as its ad campaigns. (Expenses
@@ -122,7 +134,9 @@ export class ApplicationAccessService {
         (application) => application === "invoicing" || application === "accounting"
       )
     ) {
-      return
+      // They are its Accounting module: in the packages that include it, or added to any.
+      if ((await loadOrganizationEntitlements(this.db, organizationId)).businessAccounting) return
+      throw planFeatureNotIncluded("businessAccounting", "This is part of the Accounting module.")
     }
     if (
       applications.includes("invoicing") &&

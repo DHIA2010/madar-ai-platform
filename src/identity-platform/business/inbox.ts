@@ -7,6 +7,7 @@ import { z } from "zod"
 import { IdentityError } from "../application/errors/IdentityError"
 import type { PostgresDatabase } from "../infrastructure/postgres/database"
 import { loadOrganizationEntitlements } from "../subscriptions/entitlements"
+import type { AiAllowance, AiTokens } from "./ai-usage"
 import type { GraphAuth } from "../whatsapp/cloud-api"
 import {
   downloadMedia,
@@ -157,6 +158,8 @@ export interface WrittenReply {
   askedNumber?: boolean
   // The AI wants one of the data sources asked before it answers.
   lookup?: { name: string; values: Record<string, string> } | null
+  // What writing it cost, in tokens (business/ai-usage.ts keeps it).
+  usage?: AiTokens | null
 }
 export interface ReplyWriter {
   write(request: ReplyRequest): Promise<WrittenReply>
@@ -289,7 +292,10 @@ ${
       max_tokens: 700,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
-      system,
+      // The instructions are the same for every reply of a company whose customer has nothing
+      // of their own in them: kept by the API for a few minutes and read back at a fraction
+      // of the price.
+      system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
       output_config: { effort: "low", format: betaZodOutputFormat(replySchema) },
       messages: [
         {
@@ -305,6 +311,13 @@ ${
     }
     const wanted = response.parsed_output.lookupName.trim()
     return {
+      usage: {
+        model: response.model ?? this.model,
+        inputTokens: response.usage?.input_tokens ?? 0,
+        outputTokens: response.usage?.output_tokens ?? 0,
+        cacheReadTokens: response.usage?.cache_read_input_tokens ?? 0,
+        cacheWriteTokens: response.usage?.cache_creation_input_tokens ?? 0,
+      },
       reply: response.parsed_output.reply.trim().slice(0, 3_500),
       handoff: response.parsed_output.handoff,
       askedNumber: response.parsed_output.askedNumber,
@@ -398,6 +411,18 @@ export interface InboxDeps {
       kinds: CustomerDataKind[]
     ): Promise<CustomerContext>
     knows(organizationId: string, phone: string): Promise<boolean>
+  } | null
+  // How much of the AI the company's package allows in a month, and what each reply cost
+  // (business/ai-usage.ts).
+  aiUsage?: {
+    canAnswer(organizationId: string, conversationId: string): Promise<boolean>
+    record(
+      organizationId: string,
+      conversationId: string,
+      kind: "reply" | "flow",
+      tokens: AiTokens | null
+    ): Promise<void>
+    allowance(organizationId: string): Promise<AiAllowance>
   } | null
   // The company's data sources (business/data-sources.ts): asked by a flow's step, and by the
   // AI when a customer's question needs one.
@@ -575,6 +600,10 @@ export class BusinessInboxService {
       social: Boolean(await this.deps.social?.context(organizationId).catch(() => null)),
       // The server can reach the AI.
       aiAvailable: this.deps.writer !== null,
+      // The month's AI conversations against what the package answers (null: not counted).
+      aiUsage: this.deps.aiUsage
+        ? await this.deps.aiUsage.allowance(organizationId).catch(() => null)
+        : null,
     }
   }
 
@@ -1517,6 +1546,10 @@ export class BusinessInboxService {
     )
     if (settings.rows[0]?.enabled !== true) return "off"
     if (!(await loadOrganizationEntitlements(this.db, organizationId)).businessAi) return "off"
+    // The month's AI conversations are used up: the flow goes on without the AI's line.
+    if (this.deps.aiUsage && !(await this.deps.aiUsage.canAnswer(organizationId, conversationId))) {
+      return "off"
+    }
     const row = await this.conversation(organizationId, conversationId)
     const recent = await this.db.query<Row>(
       `select direction, sender, body, media_kind, created_at from biz_messages
@@ -1542,6 +1575,7 @@ export class BusinessInboxService {
       })),
       channelName: CHANNEL_NAME[channelOf(row)],
     })
+    await this.deps.aiUsage?.record(organizationId, conversationId, "flow", written.usage ?? null)
     if (written.reply) {
       const externalId = await this.deliver(organizationId, row, written.reply)
       await this.push(organizationId, conversationId, {
@@ -1592,6 +1626,11 @@ export class BusinessInboxService {
     }
     // A picture or a voice note: a person looks at it.
     if (!plain) return handOver()
+    // The month's AI conversations are used up (the package's, and any pack bought): the AI
+    // starts no new conversation, and the team answers this one.
+    if (this.deps.aiUsage && !(await this.deps.aiUsage.canAnswer(organizationId, conversationId))) {
+      return handOver()
+    }
 
     const recent = await this.db.query<Row>(
       `select direction, sender, body, media_kind, created_at from biz_messages
@@ -1704,6 +1743,7 @@ export class BusinessInboxService {
           }
         : request
     )
+    await this.deps.aiUsage?.record(organizationId, conversationId, "reply", written.usage ?? null)
     // The AI wants the company's system asked first: asked once, and the reply is written from
     // what came back.
     const wanted = written.lookup
@@ -1726,6 +1766,12 @@ export class BusinessInboxService {
         ...request,
         lookupResult: { name: wanted.name, outcome: result.outcome, fields: result.fields },
       })
+      await this.deps.aiUsage?.record(
+        organizationId,
+        conversationId,
+        "reply",
+        written.usage ?? null
+      )
     }
     // Already waiting and nothing the AI can answer: the customer was told once, not again.
     if (waiting && written.handoff) return

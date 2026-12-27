@@ -37,6 +37,29 @@ export interface PackageEntitlements {
   businessPro?: boolean
   // Madar Business's AI replies in the inbox.
   businessAi?: boolean
+  // Madar Business's packages around its AI agent (migration 250). The agent itself: the
+  // conversations inbox and the conversation flows (the AI's replies are businessAi).
+  businessAgent?: boolean
+  // Customer support on top of the agent: tickets, their automations, and data sources.
+  businessSupport?: boolean
+  // The three modules, each also sold as an add-on on top of any package
+  // (subscriptions/addons.ts): sales (leads, pipeline, deals), ads and marketing, accounting.
+  businessSales?: boolean
+  businessAds?: boolean
+  businessAccounting?: boolean
+  // The package is bought together with modules (add-ons paid in the same checkout).
+  sellsModules?: boolean
+  // The base package of a customer without the AI agent: bought with one module at least.
+  modulesOnly?: boolean
+  // How many users the package's own price covers, and what each one beyond them costs for a
+  // period (the subscription keeps how many were added, as its seats).
+  includedUsers?: number
+  extraUserMonthlyHalalas?: number
+  extraUserYearlyHalalas?: number
+  // How many conversations the AI answers in a month (absent: no limit).
+  aiConversations?: number
+  // How many conversation channels can be connected (absent: all of them).
+  maxChannels?: number
   // Sold per user: the package's prices are for one user (pricing/seats.ts).
   perUser?: boolean
   // The fewest users a per-user package is sold for.
@@ -121,8 +144,12 @@ export interface ResolvedPurchase {
   extraBranches: number
   extraBranchesHalalas: number
   amountHalalas: number
-  // A package sold per user: how many users are being paid for (null for every other package).
+  // A package sold per user: how many users are being paid for. A package with its own users
+  // included: how many MORE are being paid for (0 or more). null for every other package.
   seats: number | null
+  // The modules bought in the same checkout (add-on codes), and what they add to the amount.
+  addons: string[]
+  addonsHalalas: number
   // Set when the package's offer is being bought: the years paid for now, and what one year
   // costs when the subscription renews after them.
   offerYears: number | null

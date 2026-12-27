@@ -26,6 +26,8 @@ export interface MoyasarPaymentRecord {
   // Users paid for: the whole team ("subscription" on a per-user package), or the ones added
   // ("seats"). null for anything else.
   seats: number | null
+  // The modules bought with the package in the same payment (add-on codes; empty = none).
+  addons: string[]
   // The years paid for when the package's multi-year offer was bought (null = one period).
   offerYears: number | null
   // The offer (pricing/offers.ts) this payment bought, whose included apps and add-ons are
@@ -51,8 +53,11 @@ export interface CreateCheckoutIntentInput {
   extraBranches?: number
   couponCode?: string | null
   offer?: boolean
-  // A package sold per user: how many users to pay for.
+  // A package sold per user: how many users to pay for. A package with its own users
+  // included: how many more.
   seats?: number | null
+  // Modules bought with the package (add-on codes).
+  addons?: string[] | null
 }
 
 // Adds users to the organization's running per-user subscription.

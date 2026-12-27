@@ -1145,6 +1145,7 @@ export function BusinessInboxPage() {
     window.setTimeout(() => setChannels(true), 0)
   }, [])
   const settings = useLoad(() => businessService.inboxSettings(), [])
+  const usage = settings.data?.aiUsage ?? null
   const list = useLoad(() => businessService.inbox(filter, channel), [filter, channel])
 
   const reload = list.reload
@@ -1168,6 +1169,11 @@ export function BusinessInboxPage() {
             {settings.data.enabled ? "الرد الآلي يعمل" : "الرد الآلي متوقف"}
           </Pill>
         ) : null}
+        {usage && usage.limit !== null ? (
+          <Pill tone={usage.reached ? "bad" : "neutral"}>
+            {formatNumber(usage.used)} / {formatNumber(usage.limit)} محادثة آلية هذا الشهر
+          </Pill>
+        ) : null}
         <AppButton variant="outline" icon={<Plug />} onClick={() => setChannels(true)}>
           القنوات
         </AppButton>
@@ -1182,6 +1188,30 @@ export function BusinessInboxPage() {
           </AppButton>
         ) : null}
       </PageHeader>
+
+      {/* The month's AI conversations, shown once most of them are used: when they run out
+          the team answers by hand until a pack is bought or the month ends. */}
+      {usage && usage.limit !== null && usage.used >= usage.limit * 0.8 ? (
+        <div
+          className={cn(
+            "flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3",
+            usage.reached
+              ? "border-rose-500/30 bg-rose-500/[0.06]"
+              : "border-amber-500/30 bg-amber-500/[0.06]"
+          )}
+        >
+          <p className="text-[13px] font-semibold leading-6 text-foreground">
+            {usage.reached
+              ? `انتهت محادثات المساعد الذكي لهذا الشهر (${formatNumber(usage.used)} من ${formatNumber(usage.limit)}). المحادثات الجديدة يرد عليها فريقكم حتى بداية الشهر القادم أو شراء محادثات إضافية.`
+              : `استخدمتم ${formatNumber(usage.used)} من ${formatNumber(usage.limit)} محادثة آلية هذا الشهر.`}
+          </p>
+          {canManage ? (
+            <AppButton size="sm" variant={usage.reached ? "default" : "outline"} asChild>
+              <Link href={ROUTES.businessPlans}>محادثات إضافية أو باقة أكبر</Link>
+            </AppButton>
+          ) : null}
+        </div>
+      ) : null}
 
       {settings.data && !settings.data.connected && !settings.data.social ? (
         <Panel>

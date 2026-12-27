@@ -6626,13 +6626,37 @@
         "back": "Back to the daily report",
         "unavailable": "This add-on isn't available right now.",
         "names": {
-          "whatsapp_daily_report": "WhatsApp daily report — Pro plan"
+          "whatsapp_daily_report": "WhatsApp daily report — Pro plan",
+          "business_sales": "Madar Business · Sales module",
+          "business_ads": "Madar Business · Ads and marketing module",
+          "business_accounting": "Madar Business · Accounting module",
+          "business_ai_pack": "Madar Business · 1,000 more AI conversations"
         },
         "features": {
           "whatsapp_daily_report": [
             "Up to 5 numbers receive the report",
             "Up to 3 reports a day",
             "A period you choose for each report"
+          ],
+          "business_sales": [
+            "Leads, the sales pipeline and deals",
+            "A page per customer, tasks and meetings",
+            "Sales automation and HubSpot or Zoho"
+          ],
+          "business_ads": [
+            "Ad performance down to the deal and revenue",
+            "WhatsApp campaigns and campaign management",
+            "Reports and website analytics"
+          ],
+          "business_accounting": [
+            "Quotations and sales invoices",
+            "Subscriptions and payments",
+            "Accounting and expenses"
+          ],
+          "business_ai_pack": [
+            "1,000 conversations answered by the AI agent",
+            "Added to the current month only",
+            "Works as soon as it is paid"
           ]
         },
         "interval": {

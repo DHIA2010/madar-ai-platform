@@ -29,7 +29,10 @@ async function isExpensesEnabledBySubscription(
   const settings = result.rows[0]?.settings ?? {}
   // Madar Business comes with expenses: they run on the same subscription as its ad campaigns
   // (subscriptions/app-access.ts holds the same rule for the routes).
-  if (settings.edition === "business" && advertisingOn(settings)) return true
+  // They are part of its Accounting module.
+  if (settings.edition === "business" && advertisingOn(settings)) {
+    return (await loadOrganizationEntitlements(db, organizationId)).businessAccounting
+  }
   if (settings.expensesEnabled !== true) {
     return false
   }

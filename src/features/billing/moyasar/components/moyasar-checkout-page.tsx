@@ -21,7 +21,9 @@ import { AppButton, AppInput } from "@/components/app"
 import {
   type CouponQuote,
   extraBranchPriceFor,
+  extraUserPriceFor,
   formatRiyals,
+  includedUsersOf,
   isPerUser,
   minUsersOf,
   priceFor,
@@ -37,6 +39,7 @@ import {
   type SeatAllowance,
   seatAllowanceService,
 } from "../services"
+import { type AddonOverview, addonsService, BUSINESS_MODULE_CODES } from "../services"
 import type { MoyasarPurchase } from "../types"
 import { MoyasarAddonCheckout } from "./moyasar-addon-checkout"
 import { MoyasarOfferCheckout } from "./moyasar-offer-checkout"
@@ -77,6 +80,12 @@ const WORKSPACE_APPLICATIONS: ReadonlySet<string> = new Set(["advertising", "eco
 
 const clampCount = (value: string | null, min: number, max = 100) =>
   Math.min(max, Math.max(min, Math.floor(Number(value) || min)))
+// Madar Business's modules, as the summary names them.
+const BUSINESS_MODULE_NAMES: Record<string, string> = {
+  business_sales: "وحدة المبيعات",
+  business_ads: "وحدة الإعلانات والتسويق",
+  business_accounting: "وحدة المحاسبة",
+}
 const MOST_USERS = 1000
 // A number of users, in words that agree with it.
 const usersWord = (count: number) =>
@@ -229,7 +238,36 @@ function PackageCheckoutPage() {
   const extraBranches = !addingBranches && branchPrice !== null ? extraCount : 0
   // A package sold per user: the team's size sets the amount.
   const perUser = !addingSeats && !addingBranches && (searchParams.has("seats") || isPerUser(pkg))
-  const seats = perUser ? Math.max(seatCount, pkg ? minUsersOf(pkg) : 1) : null
+  // A Madar Business package with its own users: modules bought with it, and users beyond its
+  // own. Both come from the packages page and are priced again by the server.
+  const moduleCodes = useMemo(
+    () =>
+      (searchParams.get("addons") ?? "")
+        .split(",")
+        .filter((code) => (BUSINESS_MODULE_CODES as readonly string[]).includes(code)),
+    [searchParams]
+  )
+  const extraUsers =
+    !addingSeats && !addingBranches && !perUser && includedUsersOf(pkg) !== null
+      ? clampCount(searchParams.get("extraUsers"), 0, MOST_USERS)
+      : null
+  const [addonPrices, setAddonPrices] = useState<AddonOverview[] | null>(null)
+  useEffect(() => {
+    if (moduleCodes.length === 0) return
+    let stale = false
+    addonsService
+      .list()
+      .then((next) => {
+        if (!stale) setAddonPrices(next)
+      })
+      .catch(() => {
+        if (!stale) setAddonPrices([])
+      })
+    return () => {
+      stale = true
+    }
+  }, [moduleCodes])
+  const seats = perUser ? Math.max(seatCount, pkg ? minUsersOf(pkg) : 1) : extraUsers
 
   const purchase = useMemo<MoyasarPurchase | null>(
     () =>
@@ -246,6 +284,7 @@ function PackageCheckoutPage() {
                 ? { addBranches: addCount }
                 : { extraBranches }),
             ...(seats !== null ? { seats } : {}),
+            ...(moduleCodes.length > 0 ? { addons: moduleCodes } : {}),
             ...(offer ? { offer: true } : {}),
           }
         : null,
@@ -262,6 +301,7 @@ function PackageCheckoutPage() {
       addSeatCount,
       seatAllowance?.subscription?.interval,
       seats,
+      moduleCodes,
     ]
   )
 
@@ -322,21 +362,40 @@ function PackageCheckoutPage() {
   }
 
   const basePrice = pkg ? priceFor(pkg, purchase.interval) : null
+  // The modules bought with the package, each at its price for the period.
+  const moduleLines = moduleCodes.map((code) => {
+    const price = addonPrices?.find((entry) => entry.code === code)
+    return {
+      code,
+      halalas: price
+        ? purchase.interval === "yearly"
+          ? price.yearlyPriceHalalas
+          : price.monthlyPriceHalalas
+        : null,
+    }
+  })
+  const extraUserPrice = extraUserPriceFor(pkg, purchase.interval)
   const amount = addingSeats
     ? (seatAllowance?.add?.amountHalalas ?? null)
-    : seats !== null
-      ? basePrice === null
+    : extraUsers !== null
+      ? basePrice === null || moduleLines.some((line) => line.halalas === null)
         ? null
-        : seatsTotal(basePrice, seats)
-      : addingBranches
-        ? allowance?.proratedHalalasPerBranch != null
-          ? allowance.proratedHalalasPerBranch * addCount
-          : null
-        : offer
-          ? offer.priceHalalas + extraBranches * (branchPrice ?? 0) * offer.years
-          : basePrice === null
-            ? null
-            : basePrice + extraBranches * (branchPrice ?? 0)
+        : basePrice +
+          extraUsers * (extraUserPrice ?? 0) +
+          moduleLines.reduce((sum, line) => sum + (line.halalas ?? 0), 0)
+      : seats !== null
+        ? basePrice === null
+          ? null
+          : seatsTotal(basePrice, seats)
+        : addingBranches
+          ? allowance?.proratedHalalasPerBranch != null
+            ? allowance.proratedHalalasPerBranch * addCount
+            : null
+          : offer
+            ? offer.priceHalalas + extraBranches * (branchPrice ?? 0) * offer.years
+            : basePrice === null
+              ? null
+              : basePrice + extraBranches * (branchPrice ?? 0)
   const longDay = (instant: string) =>
     new Intl.DateTimeFormat(locale === "ar" ? "ar-SA-u-nu-latn-ca-gregory" : "en-US", {
       day: "numeric",
@@ -419,6 +478,34 @@ function PackageCheckoutPage() {
                   ? "يمكن إضافة المستخدمين لاشتراك مدفوع جارٍ فقط. جدّدوا الاشتراك بعدد المستخدمين الذي تريدون."
                   : "…"}
             </p>
+          </div>
+        ) : extraUsers !== null && pkg && basePrice !== null ? (
+          <div className="mb-5 rounded-[12px] border border-[#e1e7f0] p-4">
+            <p className="mb-2.5 text-[13px] font-bold text-[#0b1738]">تفاصيل الاشتراك</p>
+            <ul className="space-y-1.5 text-[12.5px] text-[#475467]">
+              <li className="flex justify-between gap-3">
+                <span>
+                  {pkg.name} ({usersWord(includedUsersOf(pkg) ?? 0)})
+                </span>
+                <span className="font-semibold tabular-nums">{formatRiyals(basePrice)} ر.س</span>
+              </li>
+              {moduleLines.map((line) => (
+                <li key={line.code} className="flex justify-between gap-3">
+                  <span>{BUSINESS_MODULE_NAMES[line.code] ?? line.code}</span>
+                  <span className="font-semibold tabular-nums">
+                    {line.halalas === null ? "…" : `${formatRiyals(line.halalas)} ر.س`}
+                  </span>
+                </li>
+              ))}
+              {extraUsers > 0 && extraUserPrice !== null ? (
+                <li className="flex justify-between gap-3">
+                  <span>مستخدمون إضافيون: {extraUsers}</span>
+                  <span className="font-semibold tabular-nums">
+                    {formatRiyals(extraUsers * extraUserPrice)} ر.س
+                  </span>
+                </li>
+              ) : null}
+            </ul>
           </div>
         ) : seats !== null && pkg && basePrice !== null ? (
           <div className="mb-5 rounded-[12px] border border-[#e1e7f0] p-4">

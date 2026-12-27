@@ -11,7 +11,10 @@ export const createCheckoutIntentSchema = z.object({
   // Buy the package's multi-year offer (yearly only; not combinable with a coupon).
   offer: z.boolean().default(false),
   // A package sold per user: how many users to pay for (the package's minimum when omitted).
-  seats: z.number().int().min(1).max(1000).nullish(),
+  // A package with its own users included: how many more (0 = none).
+  seats: z.number().int().min(0).max(1000).nullish(),
+  // Modules bought with the package (add-on codes).
+  addons: z.array(z.string().trim().min(1).max(64)).max(10).nullish(),
 })
 
 export const createSeatCheckoutSchema = z.object({

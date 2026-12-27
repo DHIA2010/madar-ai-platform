@@ -136,6 +136,18 @@ export const platformAdminService = {
     )
   },
 
+  // Gives a customer one period of a paid add-on (a Madar Business module, or its AI pack).
+  grantAddon(
+    organizationId: string,
+    code: string,
+    interval: "monthly" | "yearly"
+  ): Promise<unknown> {
+    return client.put(
+      `${ENDPOINT}/customers/${encodeURIComponent(organizationId)}/addons/${encodeURIComponent(code)}`,
+      { interval }
+    )
+  },
+
   listSubscriptions(
     filters: AdminSubscriptionFilters,
     page: number,

@@ -47,7 +47,7 @@ export const grantSubscriptionSchema = z.object({
   // Branches beyond the one included; omitted keeps what the subscription has.
   extraBranches: z.number().int().min(0).max(500).optional(),
   // A package sold per user: the users granted; omitted keeps what the subscription has.
-  seats: z.number().int().min(1).max(1000).optional(),
+  seats: z.number().int().min(0).max(1000).optional(),
 })
 
 // A paid add-on's price (subscriptions/addons.ts), in halalas.

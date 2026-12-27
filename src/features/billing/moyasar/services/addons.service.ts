@@ -5,7 +5,21 @@ import { createSessionManager } from "@/infrastructure/identity"
 // Paid add-ons bought on their own, independent of any app package (backend:
 // subscriptions/addons.ts) -- their prices, and the organization's own while it runs.
 
-export type AddonCode = "whatsapp_daily_report"
+export type AddonCode =
+  | "whatsapp_daily_report"
+  // Madar Business's modules, bought on top of a package, and its pack of AI conversations.
+  | "business_sales"
+  | "business_ads"
+  | "business_accounting"
+  | "business_ai_pack"
+
+// The modules a Madar Business package is bought with.
+export const BUSINESS_MODULE_CODES = [
+  "business_sales",
+  "business_ads",
+  "business_accounting",
+] as const
+export type BusinessModuleCode = (typeof BUSINESS_MODULE_CODES)[number]
 
 export interface AddonOverview {
   code: AddonCode

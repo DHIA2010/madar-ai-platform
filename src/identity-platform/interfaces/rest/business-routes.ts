@@ -1,4 +1,5 @@
 import type { AuthenticatedActor } from "../../application/dto/identity-dtos"
+import type { BusinessPart } from "../../subscriptions/entitlements"
 import { ERRORS } from "../../application/errors/IdentityError"
 import { automationEnabledSchema, automationInputSchema } from "../../business/automation"
 import { BUSINESS_CAPTURE_JS } from "../../business/capture-script"
@@ -189,17 +190,33 @@ export async function handlePublicBusinessRoute(input: {
   return false
 }
 
-// The parts of Madar Business that are beyond its CRM.
-const PRO_PATHS = [
-  "/campaigns",
-  "/timeline",
-  "/search",
-  "/inbox",
-  "/automations",
-  "/insights",
-  "/tickets",
-  "/chat-flows",
-  "/data-sources",
+// Which part of Madar Business each group of routes belongs to (subscriptions/entitlements.ts):
+// the AI agent, customer support on top of it, or one of the three modules. A group that
+// serves two parts opens with either. What is not listed is open to every package: the
+// overview, the setup, the account's own plans.
+const PART_OF: Array<[string, BusinessPart | BusinessPart[]]> = [
+  ["/inbox", "businessAgent"],
+  ["/chat-flows", "businessAgent"],
+  ["/tickets", "businessSupport"],
+  ["/data-sources", "businessSupport"],
+  ["/automations", ["businessSales", "businessSupport"]],
+  ["/leads", ["businessSales", "businessAgent"]],
+  ["/team", ["businessSales", "businessAgent"]],
+  ["/pipeline", "businessSales"],
+  ["/deals", "businessSales"],
+  ["/customers", ["businessSales", "businessAgent"]],
+  ["/agenda", "businessSales"],
+  ["/insights", "businessSales"],
+  ["/import", "businessSales"],
+  ["/meta-leads", "businessSales"],
+  ["/campaigns", "businessAds"],
+  ["/timeline", "businessAds"],
+  ["/search", "businessAds"],
+  ["/reports", ["businessAds", "businessSales"]],
+  ["/subscriptions", "businessAccounting"],
+  ["/payments", "businessAccounting"],
+  ["/invoices", "businessAccounting"],
+  ["/quotes", "businessAccounting"],
 ]
 
 // Every /v1/business/* route. The subscription is checked before this (app-access.ts: it comes
@@ -233,11 +250,9 @@ export async function handleBusinessRoute(input: {
   const org = actor.organizationId
   const path = url.pathname.slice("/v1/business".length)
   const body = () => input.readJsonBody()
-  // What is beyond the CRM comes with the packages from الاحترافية up: ad performance, the
-  // company's Google Search, the inbox and automation.
-  if (PRO_PATHS.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))) {
-    await service.requirePlan(org, "businessPro")
-  }
+  // Each group of routes opens with the package or the module it belongs to.
+  const part = PART_OF.find(([prefix]) => path === prefix || path.startsWith(`${prefix}/`))
+  if (part) await service.requirePlan(org, part[1])
 
   // The company's own Google Search Console.
   if (path.startsWith("/search")) {
@@ -298,8 +313,8 @@ export async function handleBusinessRoute(input: {
     requireManage()
     if (method === "POST" && path === "/crm/connect") {
       const { provider } = businessCrmConnectSchema.parse(await body())
-      // An outside CRM is connected from الاحترافية up; Madar's own CRM is in every package.
-      await service.requirePlan(org, "businessPro")
+      // An outside CRM feeds the sales pages: it comes with the Sales module.
+      await service.requirePlan(org, "businessSales")
       return send(200, await crm.start(org, actor.userId, provider, input.publicOrigin))
     }
     if (method === "POST" && path === "/crm/madar") return send(200, await crm.useMadar(org))

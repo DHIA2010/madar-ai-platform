@@ -27,6 +27,13 @@ type EntitlementSwitch =
   | "businessPro"
   | "businessAi"
   | "perUser"
+  | "businessAgent"
+  | "businessSupport"
+  | "businessSales"
+  | "businessAds"
+  | "businessAccounting"
+  | "sellsModules"
+  | "modulesOnly"
 
 // What only a Madar Business package has (shown when the package is one of its own).
 const BUSINESS_SWITCHES: Array<{ key: EntitlementSwitch; label: string; hint: string }> = [
@@ -44,6 +51,41 @@ const BUSINESS_SWITCHES: Array<{ key: EntitlementSwitch; label: string; hint: st
     key: "businessAi",
     label: "رد الذكاء الاصطناعي",
     hint: "الرد الآلي على العملاء في المحادثات.",
+  },
+  {
+    key: "businessAgent",
+    label: "المساعد الذكي: المحادثات ومسارات المحادثة",
+    hint: "صندوق المحادثات ومسارات المحادثة. فعّلوا معه «رد الذكاء الاصطناعي».",
+  },
+  {
+    key: "businessSupport",
+    label: "دعم العملاء",
+    hint: "التذاكر وأتمتة التذاكر ومصادر البيانات.",
+  },
+  {
+    key: "businessSales",
+    label: "وحدة المبيعات ضمن الباقة",
+    hint: "العملاء المحتملون ومسار المبيعات والصفقات. تُباع أيضًا كوحدة مضافة.",
+  },
+  {
+    key: "businessAds",
+    label: "وحدة الإعلانات والتسويق ضمن الباقة",
+    hint: "أداء الحملات وإدارتها وحملات واتساب والتقارير.",
+  },
+  {
+    key: "businessAccounting",
+    label: "وحدة المحاسبة ضمن الباقة",
+    hint: "الفواتير وعروض الأسعار والاشتراكات والمدفوعات والمحاسبة.",
+  },
+  {
+    key: "sellsModules",
+    label: "تُباع معها الوحدات",
+    hint: "يختار العميل الوحدات مع الباقة ويدفعها في العملية نفسها.",
+  },
+  {
+    key: "modulesOnly",
+    label: "باقة بدون المساعد الذكي",
+    hint: "الباقة الأساسية لمن يريد الوحدات فقط: لا تُشترى إلا مع وحدة واحدة على الأقل.",
   },
 ]
 
@@ -134,6 +176,20 @@ export function PackageEditorDialog({
   )
   const business = initial?.entitlements?.businessEdition === true
   const [minUsers, setMinUsers] = useState(String(initial?.entitlements?.minUsers ?? 1))
+  // A Madar Business package's own numbers (empty: not set). The user's price is in riyals.
+  const numberOf = (value: number | undefined, divide = 1) =>
+    value === undefined ? "" : String(value / divide)
+  const [includedUsers, setIncludedUsers] = useState(numberOf(initial?.entitlements?.includedUsers))
+  const [extraUserMonthly, setExtraUserMonthly] = useState(
+    numberOf(initial?.entitlements?.extraUserMonthlyHalalas, 100)
+  )
+  const [extraUserYearly, setExtraUserYearly] = useState(
+    numberOf(initial?.entitlements?.extraUserYearlyHalalas, 100)
+  )
+  const [aiConversations, setAiConversations] = useState(
+    numberOf(initial?.entitlements?.aiConversations)
+  )
+  const [maxChannels, setMaxChannels] = useState(numberOf(initial?.entitlements?.maxChannels))
   const [maxStores, setMaxStores] = useState(
     initial?.entitlements?.maxStores === undefined ? "" : String(initial.entitlements.maxStores)
   )
@@ -224,6 +280,21 @@ export function PackageEditorDialog({
                 ...(entitlements.perUser
                   ? { minUsers: Math.min(1000, Math.max(1, Math.floor(Number(minUsers) || 1))) }
                   : {}),
+                ...(includedUsers.trim() === ""
+                  ? {}
+                  : { includedUsers: Math.max(0, Math.floor(Number(includedUsers) || 0)) }),
+                ...(extraUserMonthly.trim() === ""
+                  ? {}
+                  : { extraUserMonthlyHalalas: Math.round((Number(extraUserMonthly) || 0) * 100) }),
+                ...(extraUserYearly.trim() === ""
+                  ? {}
+                  : { extraUserYearlyHalalas: Math.round((Number(extraUserYearly) || 0) * 100) }),
+                ...(aiConversations.trim() === ""
+                  ? {}
+                  : { aiConversations: Math.max(0, Math.floor(Number(aiConversations) || 0)) }),
+                ...(maxChannels.trim() === ""
+                  ? {}
+                  : { maxChannels: Math.max(0, Math.floor(Number(maxChannels) || 0)) }),
               }
             : {}),
           ...(maxAdPlatforms.trim() === "" ? {} : { maxAdPlatforms: Number(maxAdPlatforms) }),
@@ -432,6 +503,41 @@ export function PackageEditorDialog({
                     onChange={(event) => setMinUsers(event.target.value)}
                     className="h-11 rounded-[10px]"
                   />
+                </div>
+              ) : null}
+              {business && !entitlements.perUser ? (
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  {(
+                    [
+                      ["المستخدمون ضمن الباقة", includedUsers, setIncludedUsers, "بدون"],
+                      ["المحادثات الآلية شهريًا", aiConversations, setAiConversations, "بدون حد"],
+                      [
+                        "سعر المستخدم الإضافي شهريًا (ر.س)",
+                        extraUserMonthly,
+                        setExtraUserMonthly,
+                        "لا يُباع",
+                      ],
+                      [
+                        "سعر المستخدم الإضافي سنويًا (ر.س)",
+                        extraUserYearly,
+                        setExtraUserYearly,
+                        "لا يُباع",
+                      ],
+                      ["عدد قنوات المحادثة", maxChannels, setMaxChannels, "كل القنوات"],
+                    ] as const
+                  ).map(([label, value, set, empty]) => (
+                    <div key={label}>
+                      <label className={FIELD_LABEL}>{label}</label>
+                      <AppInput
+                        type="number"
+                        min={0}
+                        value={value}
+                        onChange={(event) => set(event.target.value)}
+                        placeholder={empty}
+                        className="h-11 rounded-[10px]"
+                      />
+                    </div>
+                  ))}
                 </div>
               ) : null}
               <div className="grid grid-cols-2 gap-3 pt-1">

@@ -32,3 +32,26 @@ export function seatPrice(pkg: PlatformPackage, interval: BillingInterval): numb
 export function seatsTotal(unitHalalas: number, seats: number): number {
   return Math.round((unitHalalas * seats * (100 - seatDiscountPercent(seats))) / 100)
 }
+
+// A package with its own users included (Madar Business's AI agent packages): its price covers
+// that many, and each one beyond them is paid for. The subscription's seats are how many were
+// added, not the whole team.
+export const includedUsers = (pkg: Pick<PlatformPackage, "entitlements">): number | null =>
+  typeof pkg.entitlements.includedUsers === "number" && pkg.entitlements.includedUsers > 0
+    ? Math.floor(pkg.entitlements.includedUsers)
+    : null
+
+export const includesUsers = (pkg: Pick<PlatformPackage, "entitlements">) =>
+  !isPerUser(pkg) && includedUsers(pkg) !== null
+
+// What one user beyond the included ones costs for the period (null: not sold).
+export function extraUserPrice(
+  pkg: Pick<PlatformPackage, "entitlements">,
+  interval: BillingInterval
+): number | null {
+  const price =
+    interval === "yearly"
+      ? pkg.entitlements.extraUserYearlyHalalas
+      : pkg.entitlements.extraUserMonthlyHalalas
+  return typeof price === "number" && price > 0 ? Math.round(price) : null
+}

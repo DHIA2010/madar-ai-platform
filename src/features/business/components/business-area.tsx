@@ -19,19 +19,9 @@ import {
 } from "@/features/applications"
 import { useWorkspace } from "@/features/workspace"
 
-import { useBusinessShell } from "@/hooks/use-business-shell"
+import { opensPart, PART_WORDS, partOfPage } from "../services/plan-parts"
 
-// The pages that are beyond the CRM: in the packages from الاحترافية up.
-const PRO_PAGES = [
-  ROUTES.businessCampaigns,
-  ROUTES.businessAnalytics,
-  ROUTES.businessSearch,
-  ROUTES.businessInbox,
-  ROUTES.businessAutomation,
-  ROUTES.businessWhatsApp,
-  ROUTES.businessInsights,
-  ROUTES.businessTickets,
-]
+import { useBusinessShell } from "@/hooks/use-business-shell"
 
 // Wraps every Madar Business page. Only a Madar Business organization sees it; one that has not
 // started the Ad Campaigns app it runs on is shown the way in.
@@ -54,13 +44,15 @@ export function BusinessArea({ children }: { children: ReactNode }) {
   const ready = getActiveApplications(settings).includes("advertising")
   // Locked only once the package is known, and known not to include the page. Until it is
   // known such a page draws nothing: it would ask the server for what may be closed.
-  const beyond = PRO_PAGES.some((page) => pathname === page || pathname.startsWith(`${page}/`))
+  // The part of Madar Business this page belongs to (null: open to every package).
+  const part = partOfPage(pathname)
+  const beyond = part !== null
   const locked =
     ready &&
     beyond &&
     plan.loaded &&
     plan.entitlements !== null &&
-    plan.entitlements.businessPro !== true
+    !opensPart(plan.entitlements, part)
   if (ready && beyond && !plan.loaded) return null
   if (locked) {
     return (
@@ -72,11 +64,10 @@ export function BusinessArea({ children }: { children: ReactNode }) {
           <LockKeyhole className="size-7" />
         </span>
         <h1 className="mt-5 text-2xl font-extrabold tracking-tight text-foreground">
-          هذه الصفحة ضمن باقة «الاحترافية»
+          {part ? PART_WORDS[part].title : ""}
         </h1>
         <p className="mt-2 max-w-xl text-sm leading-7 text-muted-foreground">
-          باقتكم الحالية تشمل إدارة العملاء والصفقات. أداء الحملات الإعلانية، حملات واتساب،
-          المحادثات والتذاكر والأتمتة تأتي مع باقة «الاحترافية» وما فوقها.
+          {part ? PART_WORDS[part].text : ""}
         </p>
         <AppButton size="lg" className="mt-6" asChild>
           <Link href={ROUTES.businessPlans}>عرض الباقات</Link>

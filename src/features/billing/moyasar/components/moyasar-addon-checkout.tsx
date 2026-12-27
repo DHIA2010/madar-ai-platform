@@ -22,7 +22,13 @@ import { MoyasarPaymentPanel } from "./moyasar-payment-panel"
 import type { BillingInterval } from "@/application/contracts"
 import { type Locale, localeDirection } from "@/i18n/locales"
 
-const KNOWN_ADDONS: ReadonlySet<string> = new Set<AddonCode>(["whatsapp_daily_report"])
+const KNOWN_ADDONS: ReadonlySet<string> = new Set<AddonCode>([
+  "whatsapp_daily_report",
+  "business_sales",
+  "business_ads",
+  "business_accounting",
+  "business_ai_pack",
+])
 
 export function MoyasarAddonCheckout({
   code,
@@ -38,6 +44,12 @@ export function MoyasarAddonCheckout({
   const [addon, setAddon] = useState<AddonOverview | null | undefined>(undefined)
 
   const known = KNOWN_ADDONS.has(code)
+  // Madar Business's modules and its pack go back to its packages page; the pack is one
+  // price, not a period.
+  const business = code.startsWith("business_")
+  const oneOff = code === "business_ai_pack"
+  const backTo = business ? ROUTES.businessPlans : ROUTES.settingsDailyReport
+  const backLabel = business ? "العودة إلى الباقات" : t("back")
   useEffect(() => {
     if (!known) return
     addonsService
@@ -57,9 +69,9 @@ export function MoyasarAddonCheckout({
           <p className="mt-4 text-[15px] font-extrabold text-[#0b1738]">{t("unavailable")}</p>
           <AppButton
             className="mt-5 h-11 w-full rounded-[10px] text-[13.5px] font-bold"
-            onClick={() => router.push(ROUTES.settingsDailyReport)}
+            onClick={() => router.push(backTo)}
           >
-            {t("back")}
+            {backLabel}
           </AppButton>
         </div>
       </div>
@@ -77,11 +89,11 @@ export function MoyasarAddonCheckout({
     <div dir={localeDirection(locale)} className="mx-auto max-w-[32rem] p-6">
       <button
         type="button"
-        onClick={() => router.push(ROUTES.settingsDailyReport)}
+        onClick={() => router.push(backTo)}
         className="mb-4 flex items-center gap-1.5 text-[12.5px] font-semibold text-[#6b7b96] hover:text-[#0b1738]"
       >
         <ArrowLeft className="size-3.5 rtl:rotate-180" />
-        {t("back")}
+        {backLabel}
       </button>
 
       <div className="rounded-[16px] border border-[#e1e7f0] bg-white p-6 shadow-sm">
@@ -102,7 +114,12 @@ export function MoyasarAddonCheckout({
           </div>
         </div>
 
-        <div className="mb-5 grid grid-cols-2 gap-2.5">
+        {oneOff ? (
+          <p className="mb-5 rounded-[12px] border border-[#e1e7f0] p-3.5 text-[17px] font-extrabold text-[#0b1738]">
+            {addon ? `SAR ${formatRiyals(addon.yearlyPriceHalalas)}` : "…"}
+          </p>
+        ) : null}
+        <div className={cn("mb-5 grid grid-cols-2 gap-2.5", oneOff && "hidden")}>
           {(["monthly", "yearly"] as const).map((value) => {
             const price = priceFor(value)
             return (
@@ -132,7 +149,7 @@ export function MoyasarAddonCheckout({
           })}
         </div>
 
-        {addon?.active ? (
+        {addon?.active && !oneOff ? (
           <p className="mb-4 rounded-[10px] bg-[#f0fdf4] px-3.5 py-2.5 text-[12px] text-[#15803d]">
             {t("extends", {
               date: new Intl.DateTimeFormat(

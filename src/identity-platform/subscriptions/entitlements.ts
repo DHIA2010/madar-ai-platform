@@ -2,6 +2,7 @@ import { IdentityError } from "../application/errors/IdentityError"
 import type { PostgresDatabase } from "../infrastructure/postgres/database"
 import { parseEntitlements } from "../pricing/service"
 import type { PackageEntitlements } from "../pricing/types"
+import { BUSINESS_MODULES, isBusinessModule } from "./addons"
 import { effectiveSubscriptionStatus } from "./lifecycle"
 import type { StoredSubscriptionStatus } from "./types"
 
@@ -26,6 +27,28 @@ export type EntitlementSwitch =
   | "whatsappCampaigns"
   | "businessPro"
   | "businessAi"
+  | "businessAgent"
+  | "businessSupport"
+  | "businessSales"
+  | "businessAds"
+  | "businessAccounting"
+
+// The parts of Madar Business a package or a module opens (migration 250).
+export type BusinessPart =
+  | "businessAgent"
+  | "businessSupport"
+  | "businessSales"
+  | "businessAds"
+  | "businessAccounting"
+export const BUSINESS_PARTS: BusinessPart[] = [
+  "businessAgent",
+  "businessSupport",
+  "businessSales",
+  "businessAds",
+  "businessAccounting",
+]
+// How many conversations the AI answers in a month of a free trial.
+export const TRIAL_AI_CONVERSATIONS = 100
 
 export interface OrganizationEntitlements {
   invoiceReader: boolean
@@ -38,9 +61,20 @@ export interface OrganizationEntitlements {
   // Madar Business beyond the CRM, and its AI replies (see pricing/types.ts).
   businessPro: boolean
   businessAi: boolean
+  // Madar Business by its parts: the AI agent (inbox and conversation flows), customer support
+  // on top of it (tickets, their automations, data sources), and the three modules.
+  businessAgent: boolean
+  businessSupport: boolean
+  businessSales: boolean
+  businessAds: boolean
+  businessAccounting: boolean
   // null = no limit.
   maxAdPlatforms: number | null
   maxStores: number | null
+  // How many conversations the AI answers in a month (null = no limit).
+  aiConversations: number | null
+  // How many conversation channels can be connected (null = all).
+  maxChannels: number | null
 }
 
 const SWITCHES: EntitlementSwitch[] = [
@@ -53,6 +87,11 @@ const SWITCHES: EntitlementSwitch[] = [
   "whatsappCampaigns",
   "businessPro",
   "businessAi",
+  "businessAgent",
+  "businessSupport",
+  "businessSales",
+  "businessAds",
+  "businessAccounting",
 ]
 const LIVE = new Set(["active", "trial", "overdue"])
 // What a trial of each app unlocks: everything its own plans can include.
@@ -67,8 +106,19 @@ const TRIAL_GRANTS: Record<string, EntitlementSwitch[]> = {
     "invoicing",
     "whatsappCampaigns",
   ],
-  // A Madar Business trial is of its الاحترافية package: everything but the AI replies.
-  advertising: ["customRoles", "customReports", "businessPro"],
+  // A Madar Business trial shows the whole product, the AI agent first of all (it answers a
+  // small number of conversations: TRIAL_AI_CONVERSATIONS).
+  advertising: [
+    "customRoles",
+    "customReports",
+    "businessPro",
+    "businessAi",
+    "businessAgent",
+    "businessSupport",
+    "businessSales",
+    "businessAds",
+    "businessAccounting",
+  ],
   ecommerce: ["customRoles", "customReports"],
   booking: ["customRoles", "customReports"],
   whatsapp: ["whatsappCampaigns"],
@@ -114,13 +164,24 @@ export async function loadOrganizationEntitlements(
     whatsappCampaigns: false,
     businessPro: false,
     businessAi: false,
+    businessAgent: false,
+    businessSupport: false,
+    businessSales: false,
+    businessAds: false,
+    businessAccounting: false,
     maxAdPlatforms: null,
     maxStores: null,
+    aiConversations: null,
+    maxChannels: null,
   }
   const limits: Record<"maxAdPlatforms" | "maxStores", number[]> = {
     maxAdPlatforms: [],
     maxStores: [],
   }
+  // What each running Madar Business plan allows the AI and the channels (Infinity: no limit).
+  const aiLimits: number[] = []
+  const channelLimits: number[] = []
+  let businessRunning = false
   for (const row of result.rows) {
     const status = effectiveSubscriptionStatus(
       {
@@ -140,10 +201,45 @@ export async function loadOrganizationEntitlements(
     const trialGrants = onTrial
       ? (TRIAL_GRANTS[row.application] ?? [])
       : byHand
-        ? (["customRoles", "customReports", "businessPro", "businessAi"] as EntitlementSwitch[])
+        ? ([
+            "customRoles",
+            "customReports",
+            "businessPro",
+            "businessAi",
+            ...BUSINESS_PARTS,
+          ] as EntitlementSwitch[])
         : []
     for (const key of SWITCHES) {
       if (trialGrants.includes(key) || entitlements[key]) merged[key] = true
+    }
+    if (row.application === "advertising") {
+      // A Madar Business package sold before the packages around the AI agent says only
+      // "professional" or not: it keeps what it had. Its CRM, invoices and accounting were in
+      // every package; the rest came from الاحترافية up.
+      const older =
+        entitlements.businessEdition === true &&
+        !BUSINESS_PARTS.some((part) => entitlements[part]) &&
+        entitlements.modulesOnly !== true
+      if (older) {
+        merged.businessSales = true
+        merged.businessAccounting = true
+        if (entitlements.businessPro) {
+          merged.businessAds = true
+          merged.businessAgent = true
+          merged.businessSupport = true
+        }
+      }
+      if (onTrial || byHand || entitlements.businessEdition === true) businessRunning = true
+      aiLimits.push(
+        onTrial
+          ? TRIAL_AI_CONVERSATIONS
+          : byHand || older
+            ? Infinity
+            : (entitlements.aiConversations ?? (entitlements.businessAi ? Infinity : 0))
+      )
+      channelLimits.push(
+        onTrial || byHand || older ? Infinity : (entitlements.maxChannels ?? Infinity)
+      )
     }
     for (const key of ["maxAdPlatforms", "maxStores"] as const) {
       if (!LIMIT_SOURCES[key].includes(row.application)) continue
@@ -189,9 +285,33 @@ export async function loadOrganizationEntitlements(
       merged.customRoles = true
       merged.customReports = true
       merged.businessPro = true
-      if (!onTrial) merged.businessAi = true
+      merged.businessAi = true
+      for (const part of BUSINESS_PARTS) merged[part] = true
+      businessRunning = true
+      aiLimits.push(onTrial ? TRIAL_AI_CONVERSATIONS : Infinity)
+      channelLimits.push(Infinity)
     }
   }
+  // The modules bought on top of a running Madar Business package (subscriptions/addons.ts).
+  if (businessRunning) {
+    const modules = await db.query<{ addon_code: string; current_period_end: unknown }>(
+      `SELECT addon_code, current_period_end FROM organization_addons WHERE organization_id = $1`,
+      [organizationId]
+    )
+    for (const row of modules.rows) {
+      const end = toIso(row.current_period_end)
+      if (!end || end <= now || !isBusinessModule(row.addon_code)) continue
+      merged[BUSINESS_MODULES[row.addon_code]] = true
+    }
+  }
+  // Accounting brings its invoices and quotations; anything of Madar Business beyond the bare
+  // account counts as "professional" where older code still asks that.
+  if (merged.businessAccounting) merged.invoicing = true
+  if (BUSINESS_PARTS.some((part) => merged[part])) merged.businessPro = true
+  const aiBest = aiLimits.length > 0 ? Math.max(...aiLimits) : Infinity
+  merged.aiConversations = Number.isFinite(aiBest) ? aiBest : null
+  const channelBest = channelLimits.length > 0 ? Math.max(...channelLimits) : Infinity
+  merged.maxChannels = Number.isFinite(channelBest) ? channelBest : null
   for (const key of ["maxAdPlatforms", "maxStores"] as const) {
     const best = limits[key].length > 0 ? Math.max(...limits[key]) : Infinity
     merged[key] = Number.isFinite(best) ? best : null
@@ -210,6 +330,11 @@ const SWITCH_LABEL: Record<EntitlementSwitch, string> = {
   whatsappCampaigns: "WhatsApp campaigns",
   businessPro: "the Madar Business professional package",
   businessAi: "AI replies",
+  businessAgent: "the AI agent",
+  businessSupport: "tickets, automation and data sources",
+  businessSales: "the Sales module",
+  businessAds: "the Ads and marketing module",
+  businessAccounting: "the Accounting module",
 }
 
 export function planFeatureNotIncluded(feature: string, message: string): IdentityError {

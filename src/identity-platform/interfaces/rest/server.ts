@@ -94,6 +94,7 @@ import { BusinessCustomerDataService } from "../../business/customer-data"
 import { BusinessBillingService } from "../../business/billing"
 import { BusinessChatFlowsService } from "../../business/chat-flows"
 import { BusinessDataSourcesService } from "../../business/data-sources"
+import { BusinessAiUsageService } from "../../business/ai-usage"
 import { invoiceInputSchema, noteInputSchema } from "../../invoicing/schemas"
 import { BusinessTicketsService, ClaudeTicketReader } from "../../business/tickets"
 import { BusinessSocialService, SOCIAL_STATE_PREFIX } from "../../business/social"
@@ -2090,6 +2091,7 @@ export function createIdentityApiServer(
       tickets,
       flows,
       sources,
+      aiUsage: new BusinessAiUsageService(container.infrastructure.database),
       social: business.social,
       sendingContext: (organizationId) =>
         whatsAppMerchantConnections.sendingContext(organizationId),

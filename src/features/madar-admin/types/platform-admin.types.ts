@@ -121,6 +121,8 @@ export interface GrantSubscriptionInput {
   priceHalalas: number | null
   // Branches beyond the one included (packages that sell branches).
   extraBranches?: number
+  // Users: the whole team of a per-user package, or the ones beyond a package's own.
+  seats?: number
 }
 
 export type PricingMode = "packages" | "fixed" | "contact" | "free"
@@ -140,6 +142,19 @@ export interface PackageEntitlements {
   businessAi?: boolean
   perUser?: boolean
   minUsers?: number
+  // Madar Business's packages around its AI agent (the backend's pricing/types.ts).
+  businessAgent?: boolean
+  businessSupport?: boolean
+  businessSales?: boolean
+  businessAds?: boolean
+  businessAccounting?: boolean
+  sellsModules?: boolean
+  modulesOnly?: boolean
+  includedUsers?: number
+  extraUserMonthlyHalalas?: number
+  extraUserYearlyHalalas?: number
+  aiConversations?: number
+  maxChannels?: number
   maxAdPlatforms?: number
   maxStores?: number
 }
@@ -205,7 +220,12 @@ export interface PackageInput {
 
 // A paid add-on bought on its own, independent of any package (backend: subscriptions/addons.ts).
 export interface AdminAddonPrice {
-  code: "whatsapp_daily_report"
+  code:
+    | "whatsapp_daily_report"
+    | "business_sales"
+    | "business_ads"
+    | "business_accounting"
+    | "business_ai_pack"
   monthlyPriceHalalas: number
   yearlyPriceHalalas: number
   isActive: boolean

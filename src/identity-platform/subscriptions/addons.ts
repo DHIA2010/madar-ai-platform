@@ -6,7 +6,15 @@ import type { BillingInterval } from "./types"
 // (edited in Madar Admin), and per organization a period that each payment extends. The first is
 // the WhatsApp daily report's paid plan (whatsapp/daily-report.ts).
 
-export const ADDON_CODES = ["whatsapp_daily_report"] as const
+export const ADDON_CODES = [
+  "whatsapp_daily_report",
+  // Madar Business's modules, bought on top of a package (migration 250).
+  "business_sales",
+  "business_ads",
+  "business_accounting",
+  // 1,000 more AI conversations for the month it is bought in: not a period, a one-off.
+  "business_ai_pack",
+] as const
 export type AddonCode = (typeof ADDON_CODES)[number]
 
 export interface AddonPrice {
@@ -30,6 +38,18 @@ export interface AddonOverview extends AddonPrice {
 
 const toIso = (value: unknown) =>
   (value instanceof Date ? value : new Date(String(value))).toISOString()
+
+// Madar Business's modules, and the switch each one turns on (subscriptions/entitlements.ts).
+export const BUSINESS_MODULES = {
+  business_sales: "businessSales",
+  business_ads: "businessAds",
+  business_accounting: "businessAccounting",
+} as const
+export type BusinessModuleCode = keyof typeof BUSINESS_MODULES
+export const isBusinessModule = (code: string): code is BusinessModuleCode =>
+  Object.prototype.hasOwnProperty.call(BUSINESS_MODULES, code)
+export const AI_PACK_CODE = "business_ai_pack"
+export const AI_PACK_CONVERSATIONS = 1000
 
 const isAddonCode = (code: string): code is AddonCode =>
   (ADDON_CODES as readonly string[]).includes(code)

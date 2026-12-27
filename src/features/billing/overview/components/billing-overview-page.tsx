@@ -417,7 +417,15 @@ export function BillingOverviewPage() {
                         </p>
                         <p className={cn("truncate text-[12.5px]", MUTED)}>
                           {subscription.packageName ?? t(`sources.${subscription.source}`)}
-                          {subscription.seats ? ` · ${subscription.seats} مستخدمًا` : ""}
+                          {/* Madar Business: the users the subscription covers (a package with its
+                              own users keeps only the added ones on the subscription). */}
+                          {subscription.application === "advertising" &&
+                          seats?.enforced &&
+                          seats.seats !== null
+                            ? ` · ${seats.seats} مستخدمًا`
+                            : subscription.seats
+                              ? ` · ${subscription.seats} مستخدمًا`
+                              : ""}
                         </p>
                       </div>
                     </div>

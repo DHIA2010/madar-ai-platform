@@ -18,7 +18,8 @@ import type {
   PricingMode,
   ResolvedPurchase,
 } from "./types"
-import { isPerUser, MAX_SEATS, minSeats, seatsTotal } from "./seats"
+import { AddonsService, isBusinessModule } from "../subscriptions/addons"
+import { extraUserPrice, includesUsers, isPerUser, MAX_SEATS, minSeats, seatsTotal } from "./seats"
 
 // Only the known keys, with the right types -- anything else stored there is ignored.
 export function parseEntitlements(value: unknown): PackageEntitlements {
@@ -44,11 +45,27 @@ export function parseEntitlements(value: unknown): PackageEntitlements {
     "businessEdition",
     "businessPro",
     "businessAi",
+    "businessAgent",
+    "businessSupport",
+    "businessSales",
+    "businessAds",
+    "businessAccounting",
+    "sellsModules",
+    "modulesOnly",
     "perUser",
   ] as const) {
     if (raw[key] === true) entitlements[key] = true
   }
-  for (const key of ["maxAdPlatforms", "maxStores", "minUsers"] as const) {
+  for (const key of [
+    "maxAdPlatforms",
+    "maxStores",
+    "minUsers",
+    "includedUsers",
+    "extraUserMonthlyHalalas",
+    "extraUserYearlyHalalas",
+    "aiConversations",
+    "maxChannels",
+  ] as const) {
     const limit = Number(raw[key])
     if (raw[key] !== undefined && raw[key] !== null && Number.isInteger(limit) && limit >= 0) {
       entitlements[key] = limit
@@ -249,8 +266,11 @@ export class PricingService {
     extraBranches?: number
     // true = buy the package's multi-year offer instead of one ordinary period.
     offer?: boolean
-    // A package sold per user: how many users to pay for.
+    // A package sold per user: how many users to pay for. A package with its own users
+    // included: how many more.
     seats?: number | null
+    // Modules bought with the package (add-on codes).
+    addons?: string[] | null
   }): Promise<ResolvedPurchase> {
     const pricing = (await this.getCatalog({ includeInactive: false, audience: "all" })).find(
       (entry) => entry.application === input.application
@@ -267,6 +287,61 @@ export class PricingService {
     const amount = input.interval === "yearly" ? pkg.yearlyPriceHalalas : pkg.monthlyPriceHalalas
     if (amount === null) {
       throw purchaseUnavailable(`This package has no ${input.interval} price.`)
+    }
+    // Modules bought with a Madar Business package: each at its add-on price for the period.
+    const wanted = [...new Set(input.addons ?? [])]
+    if (wanted.length > 0 && pkg.entitlements.sellsModules !== true) {
+      throw purchaseUnavailable("This package isn't sold with modules.")
+    }
+    if (pkg.entitlements.modulesOnly === true && wanted.length === 0) {
+      throw new IdentityError(
+        "MODULE_REQUIRED",
+        409,
+        "business",
+        "Choose at least one module with this package."
+      )
+    }
+    let addonsHalalas = 0
+    if (wanted.length > 0) {
+      if (input.offer) throw purchaseUnavailable("This package has no offer available right now.")
+      const prices = await new AddonsService(this.db).prices()
+      for (const code of wanted) {
+        const price = prices.find((entry) => entry.code === code)
+        const each =
+          input.interval === "yearly" ? price?.yearlyPriceHalalas : price?.monthlyPriceHalalas
+        if (!price || !price.isActive || !isBusinessModule(code) || !each || each <= 0) {
+          throw purchaseUnavailable("One of the modules isn't on sale right now.")
+        }
+        addonsHalalas += each
+      }
+    }
+    if (includesUsers(pkg)) {
+      // The price covers the package's own users; each one beyond them is paid for.
+      const extra = Math.floor(input.seats ?? 0)
+      const each = extraUserPrice(pkg, input.interval)
+      if (!Number.isFinite(extra) || extra < 0 || extra > MAX_SEATS || (extra > 0 && !each)) {
+        throw new IdentityError(
+          "SEATS_OUT_OF_RANGE",
+          409,
+          "business",
+          "This package doesn't sell that many extra users.",
+          { minUsers: 0, maxUsers: MAX_SEATS }
+        )
+      }
+      if (input.offer) throw purchaseUnavailable("This package has no offer available right now.")
+      return {
+        application: input.application,
+        package: pkg,
+        interval: input.interval,
+        extraBranches: 0,
+        extraBranchesHalalas: 0,
+        amountHalalas: amount + extra * (each ?? 0) + addonsHalalas,
+        seats: extra,
+        addons: wanted,
+        addonsHalalas,
+        offerYears: null,
+        renewalHalalas: null,
+      }
     }
     if (isPerUser(pkg)) {
       // The price is for one user: the team's size sets the amount, and its discount.
@@ -289,6 +364,8 @@ export class PricingService {
         extraBranchesHalalas: 0,
         amountHalalas: seatsTotal(amount, seats),
         seats,
+        addons: [],
+        addonsHalalas: 0,
         offerYears: null,
         renewalHalalas: null,
       }
@@ -314,6 +391,8 @@ export class PricingService {
         extraBranchesHalalas: branchesPerYear * offer.years,
         amountHalalas: offer.priceHalalas + branchesPerYear * offer.years,
         seats: null,
+        addons: [],
+        addonsHalalas: 0,
         offerYears: offer.years,
         renewalHalalas: amount + branchesPerYear,
       }
@@ -327,6 +406,8 @@ export class PricingService {
       extraBranchesHalalas,
       amountHalalas: amount + extraBranchesHalalas,
       seats: null,
+      addons: [],
+      addonsHalalas: 0,
       offerYears: null,
       renewalHalalas: null,
     }

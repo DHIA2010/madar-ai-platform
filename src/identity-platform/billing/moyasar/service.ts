@@ -9,7 +9,7 @@ import { notify } from "../../notifications/service"
 import type { CouponService } from "../../coupons/service"
 import type { PlatformOffersService } from "../../pricing/offers"
 import type { PricingService } from "../../pricing/service"
-import { minSeats, seatPrice, seatsTotal } from "../../pricing/seats"
+import { extraUserPrice, includesUsers, minSeats, seatPrice, seatsTotal } from "../../pricing/seats"
 import { extraBranchPrice } from "../../pricing/service"
 import { activationSettingsPatch } from "../../subscriptions/activation"
 import { BranchAllowanceService } from "../../subscriptions/branches"
@@ -25,7 +25,11 @@ import {
   ADDON_ERRORS,
   type AddonCode,
   AddonsService,
+  AI_PACK_CODE,
+  isBusinessModule,
 } from "../../subscriptions/addons"
+import { addAiPack } from "../../business/ai-usage"
+import { effectiveSubscriptionStatus } from "../../subscriptions/lifecycle"
 import { PostgresOrganizationSubscriptionRepository } from "../../subscriptions/repository"
 
 import { MoyasarApiClient } from "./client"
@@ -108,6 +112,7 @@ export class MoyasarBillingService {
       billingInterval: purchase.interval,
       extraBranches: purchase.extraBranches,
       seats: purchase.seats,
+      addons: purchase.addons,
       offerYears: purchase.offerYears,
       coupon: quote
         ? {
@@ -293,6 +298,20 @@ export class MoyasarBillingService {
     input: CreateAddonCheckoutInput
   ): Promise<CreateCheckoutIntentResult> {
     if (!(ADDON_CODES as readonly string[]).includes(input.addonCode)) throw ADDON_ERRORS.unknown()
+    // Madar Business's modules and AI packs go on top of a running Madar Business package.
+    if (isBusinessModule(input.addonCode) || input.addonCode === AI_PACK_CODE) {
+      const running = await new PostgresOrganizationSubscriptionRepository(
+        this.db
+      ).findByOrganizationAndApplication(actor.organizationId, "advertising")
+      const live =
+        running &&
+        ["active", "overdue"].includes(
+          effectiveSubscriptionStatus(running, new Date().toISOString())
+        )
+      if (!live || !(await this.pricing.isBusinessOrganization(actor.organizationId))) {
+        throw ADDON_ERRORS.unavailable()
+      }
+    }
     const price = await new AddonsService(this.db).price(input.addonCode)
     const amount =
       input.interval === "yearly" ? price.yearlyPriceHalalas : price.monthlyPriceHalalas
@@ -384,7 +403,19 @@ export class MoyasarBillingService {
       if (!claimed) return (await this.repository.findById(payment.id)) ?? payment
       const resolved = claimed
 
-      if (isGenuinelyPaid && payment.purpose === "addon" && payment.addonCode) {
+      if (isGenuinelyPaid && payment.purpose === "addon" && payment.addonCode === AI_PACK_CODE) {
+        // Not a period: more AI conversations for the month it is bought in.
+        await addAiPack(this.db, payment.organizationId, "payment")
+        await writeAuditLog(this.db, {
+          action: "billing.ai_pack_purchased",
+          actorUserId: payment.requestedByUserId,
+          organizationId: payment.organizationId,
+          workspaceId: null,
+          entityType: "billing_moyasar_payment",
+          entityId: payment.id,
+          metadata: { moyasarPaymentId: moyasarPayment.id },
+        })
+      } else if (isGenuinelyPaid && payment.purpose === "addon" && payment.addonCode) {
         const addon = await new AddonsService(this.db).extend(
           payment.organizationId,
           payment.addonCode as AddonCode,
@@ -417,15 +448,26 @@ export class MoyasarBillingService {
           const pkg = existing.packageId
             ? await this.pricing.getPackage(existing.packageId).catch(() => null)
             : null
-          const had = existing.seats ?? (pkg ? minSeats(pkg) : 0)
-          const unit = pkg ? seatPrice(pkg, payment.billingInterval) : null
+          // A package with its own users keeps how many were added to them; a per-user
+          // package keeps the whole team.
+          const own = pkg ? includesUsers(pkg) : false
+          const had = existing.seats ?? (pkg && !own ? minSeats(pkg) : 0)
+          const unit = pkg
+            ? own
+              ? extraUserPrice(pkg, payment.billingInterval)
+              : seatPrice(pkg, payment.billingInterval)
+            : null
           await subscriptions.save(
             addSeats(
               { ...existing, seats: had },
               {
                 count: added,
                 priceHalalas:
-                  unit === null ? (existing.priceHalalas ?? 0) : seatsTotal(unit, had + added),
+                  unit === null
+                    ? (existing.priceHalalas ?? 0)
+                    : own
+                      ? (existing.priceHalalas ?? 0) + unit * added
+                      : seatsTotal(unit, had + added),
                 now: new Date().toISOString(),
               }
             )
@@ -529,6 +571,15 @@ export class MoyasarBillingService {
             }
           )
         )
+
+        // The modules bought with the package run for the same period.
+        if (payment.addons.length > 0) {
+          const addons = new AddonsService(this.db)
+          for (const code of payment.addons) {
+            if (!isBusinessModule(code)) continue
+            await addons.extend(payment.organizationId, code, payment.billingInterval, "payment")
+          }
+        }
 
         await this.applyOfferExtras(payment)
 

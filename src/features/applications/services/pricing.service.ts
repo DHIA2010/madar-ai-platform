@@ -27,6 +27,20 @@ export interface PricingPackage {
     businessPro?: boolean
     businessAi?: boolean
     customRoles?: boolean
+    customReports?: boolean
+    // Madar Business's packages around its AI agent (the backend's pricing/types.ts).
+    businessAgent?: boolean
+    businessSupport?: boolean
+    businessSales?: boolean
+    businessAds?: boolean
+    businessAccounting?: boolean
+    sellsModules?: boolean
+    modulesOnly?: boolean
+    includedUsers?: number
+    extraUserMonthlyHalalas?: number
+    extraUserYearlyHalalas?: number
+    aiConversations?: number
+    maxChannels?: number
   }
   // The package's multi-year offer, when Madar Admin has one running: its years for one price,
   // then the subscription renews at the normal yearly price.
@@ -151,6 +165,25 @@ export const seatDiscountPercent = (seats: number) =>
 // What that many users cost for one period, in halalas.
 export const seatsTotal = (unitHalalas: number, seats: number) =>
   Math.round((unitHalalas * seats * (100 - seatDiscountPercent(seats))) / 100)
+
+// ---- Packages with their own users included (Madar Business's AI agent packages) ----
+
+// How many users the package's own price covers (null: not such a package).
+export const includedUsersOf = (pkg: PricingPackage | undefined | null): number | null =>
+  pkg && !isPerUser(pkg) && (pkg.entitlements?.includedUsers ?? 0) > 0
+    ? (pkg.entitlements?.includedUsers ?? null)
+    : null
+// What each user beyond them costs for the period (null: not sold).
+export const extraUserPriceFor = (
+  pkg: PricingPackage | undefined | null,
+  interval: BillingInterval
+): number | null => {
+  const price =
+    interval === "yearly"
+      ? pkg?.entitlements?.extraUserYearlyHalalas
+      : pkg?.entitlements?.extraUserMonthlyHalalas
+  return typeof price === "number" && price > 0 ? price : null
+}
 
 export function formatRiyals(halalas: number): string {
   const riyals = halalas / 100
