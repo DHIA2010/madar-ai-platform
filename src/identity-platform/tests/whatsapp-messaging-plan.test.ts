@@ -103,6 +103,7 @@ describe("whatsapp messaging app", () => {
       autoSend: false,
       customReports: false,
       campaigns: false,
+      ai: false,
       addonUntil: null,
       graceUntil: null,
     })

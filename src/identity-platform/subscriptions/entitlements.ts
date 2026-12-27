@@ -25,6 +25,7 @@ export type EntitlementSwitch =
   | "customReports"
   | "invoicing"
   | "whatsappCampaigns"
+  | "whatsappAi"
   | "businessPro"
   | "businessAi"
   | "businessAgent"
@@ -58,6 +59,8 @@ export interface OrganizationEntitlements {
   customReports: boolean
   invoicing: boolean
   whatsappCampaigns: boolean
+  // The WhatsApp app's AI package (Madar One): the chat inbox, AI replies, conversation flows.
+  whatsappAi: boolean
   // Madar Business beyond the CRM, and its AI replies (see pricing/types.ts).
   businessPro: boolean
   businessAi: boolean
@@ -85,6 +88,7 @@ const SWITCHES: EntitlementSwitch[] = [
   "customReports",
   "invoicing",
   "whatsappCampaigns",
+  "whatsappAi",
   "businessPro",
   "businessAi",
   "businessAgent",
@@ -121,7 +125,8 @@ const TRIAL_GRANTS: Record<string, EntitlementSwitch[]> = {
   ],
   ecommerce: ["customRoles", "customReports"],
   booking: ["customRoles", "customReports"],
-  whatsapp: ["whatsappCampaigns"],
+  // A trial of the WhatsApp app shows its AI too, for a small number of conversations.
+  whatsapp: ["whatsappCampaigns", "whatsappAi"],
 }
 const LIMIT_SOURCES: Record<"maxAdPlatforms" | "maxStores", string[]> = {
   maxAdPlatforms: ["advertising", "madarComplete"],
@@ -162,6 +167,7 @@ export async function loadOrganizationEntitlements(
     customReports: false,
     invoicing: false,
     whatsappCampaigns: false,
+    whatsappAi: false,
     businessPro: false,
     businessAi: false,
     businessAgent: false,
@@ -211,6 +217,11 @@ export async function loadOrganizationEntitlements(
         : []
     for (const key of SWITCHES) {
       if (trialGrants.includes(key) || entitlements[key]) merged[key] = true
+    }
+    // The WhatsApp app's AI package answers its package's conversations a month (500 when
+    // sold, decided 27 December 2026); a trial answers a few conversations.
+    if (row.application === "whatsapp" && (onTrial || entitlements.whatsappAi)) {
+      aiLimits.push(onTrial ? TRIAL_AI_CONVERSATIONS : (entitlements.aiConversations ?? Infinity))
     }
     if (row.application === "advertising") {
       // A Madar Business package sold before the packages around the AI agent says only
@@ -328,6 +339,7 @@ const SWITCH_LABEL: Record<EntitlementSwitch, string> = {
   customReports: "custom reports",
   invoicing: "invoicing and quotations",
   whatsappCampaigns: "WhatsApp campaigns",
+  whatsappAi: "the WhatsApp app's AI chatting",
   businessPro: "the Madar Business professional package",
   businessAi: "AI replies",
   businessAgent: "the AI agent",

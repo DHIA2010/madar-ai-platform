@@ -1,0 +1,113 @@
+"use client"
+
+import Link from "next/link"
+import { Bot, CalendarCheck, Loader2, PackageSearch, Truck } from "lucide-react"
+import type { ReactNode } from "react"
+
+import { ROUTES } from "@/constants/routes"
+
+import { AppButton } from "@/components/app"
+
+import { useLoad } from "../hooks/use-load"
+import { storeAiPlan } from "../services/business.service"
+import { StoreChatEdition } from "../services/chat-edition"
+import { BusinessChatFlowEditorPage, BusinessChatFlowsPage } from "./chat-flows-page"
+import { BusinessInboxPage } from "./inbox-page"
+
+const POINTS = [
+  {
+    icon: Truck,
+    title: "وين طلبي؟",
+    text: "يرد بحالة طلب العميل من سلة وزد ورابط التتبع، ولا يعرض إلا طلباته هو.",
+  },
+  {
+    icon: PackageSearch,
+    title: "المنتجات والأسعار",
+    text: "يجيب عن السعر والمتوفر في المخزون ويرسل رابط المنتج أو المتجر.",
+  },
+  {
+    icon: CalendarCheck,
+    title: "المواعيد",
+    text: "لعملاء الحجوزات: المواعيد المتاحة لكل خدمة ورابط الحجز.",
+  },
+  {
+    icon: Bot,
+    title: "على مدار الساعة",
+    text: "مسارات بالأزرار، ويحوّل المحادثة لموظف حين يلزم.",
+  },
+]
+
+// The WhatsApp app's AI package in Madar One: shown inside it, or an invitation to it.
+function StoreAiGate({ children }: { children: ReactNode }) {
+  const plan = useLoad(() => storeAiPlan(), [])
+  if (!plan.data && !plan.error) {
+    return (
+      <p className="flex items-center justify-center gap-2 py-24 text-sm text-muted-foreground">
+        <Loader2 className="size-4 animate-spin" />
+        جارٍ التحميل…
+      </p>
+    )
+  }
+  if (plan.data?.ai) {
+    return (
+      <StoreChatEdition>
+        <div dir="rtl" className="biz-area mx-auto w-full max-w-[1440px] space-y-5 pb-8">
+          {children}
+        </div>
+      </StoreChatEdition>
+    )
+  }
+  return (
+    <div
+      dir="rtl"
+      className="biz-area mx-auto flex w-full max-w-4xl flex-col items-center py-10 text-center"
+    >
+      <span className="flex size-16 items-center justify-center rounded-2xl bg-emerald-500/10 text-emerald-600">
+        <Bot className="size-8" />
+      </span>
+      <h1 className="mt-5 text-2xl font-extrabold tracking-tight text-foreground md:text-3xl">
+        مساعد ذكي يرد على عملائك في واتساب
+      </h1>
+      <p className="mt-3 max-w-2xl text-sm leading-7 text-muted-foreground">
+        باقة «الذكاء الاصطناعي» من تطبيق «مراسلة واتساب»: كل محادثات متجرك في مكان واحد، ومساعد يرد
+        من طلبات العميل ومنتجاتك ومواعيده. فيها كل مزايا الباقة المتقدمة، و500 محادثة آلية كل شهر.
+      </p>
+      <AppButton size="lg" className="mt-6" asChild>
+        <Link href={ROUTES.marketplaceDetails("whatsapp")}>عرض الباقة والاشتراك</Link>
+      </AppButton>
+      <div className="mt-10 grid w-full gap-3 text-start sm:grid-cols-2 lg:grid-cols-4">
+        {POINTS.map((point) => (
+          <div key={point.title} className="rounded-2xl border border-border/70 bg-card p-4">
+            <point.icon className="size-5 text-primary" />
+            <p className="mt-3 text-sm font-bold text-foreground">{point.title}</p>
+            <p className="mt-1 text-xs leading-5 text-muted-foreground">{point.text}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+export function StoreInboxPage() {
+  return (
+    <StoreAiGate>
+      <BusinessInboxPage />
+    </StoreAiGate>
+  )
+}
+
+export function StoreChatFlowsPage() {
+  return (
+    <StoreAiGate>
+      <BusinessChatFlowsPage />
+    </StoreAiGate>
+  )
+}
+
+export function StoreChatFlowEditorPage({ id }: { id?: string }) {
+  return (
+    <StoreAiGate>
+      <BusinessChatFlowEditorPage id={id} />
+    </StoreAiGate>
+  )
+}

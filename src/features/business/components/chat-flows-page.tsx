@@ -29,7 +29,6 @@ import type { ReactNode } from "react"
 import { toast } from "sonner"
 
 import { cn } from "@/lib/utils"
-import { ROUTES } from "@/constants/routes"
 
 import { AppButton, AppInput, AppSwitch, AppTextarea } from "@/components/app"
 
@@ -37,6 +36,7 @@ import { usePermissions } from "@/features/authentication"
 
 import { useLoad } from "../hooks/use-load"
 import { businessService } from "../services/business.service"
+import { useChatEdition } from "../services/chat-edition"
 import type {
   ChatFlow,
   ChatFlowInput,
@@ -94,6 +94,8 @@ const STEP: Record<ChatFlowStepType, { label: string; hint: string; icon: ReactN
   },
 }
 const STEP_TYPES = Object.keys(STEP) as ChatFlowStepType[]
+// A Madar One store has no support tickets and no potential customers.
+const STORE_STEP_TYPES = STEP_TYPES.filter((type) => type !== "ticket" && type !== "lead")
 const START: Record<ChatFlowInput["trigger"]["type"], string> = {
   new_chat: "أول رسالة في محادثة جديدة",
   keyword: "رسالة فيها كلمة محددة",
@@ -264,6 +266,160 @@ const TEMPLATES: Array<{ key: string; title: string; text: string; build: () => 
   },
 ]
 
+// A store's ready-made flows (Madar One): its orders on Salla and Zid, its products, its bookings.
+// The «جلب بيانات» steps ask the built-in sources (the backend's whatsapp/store-assistant.ts).
+const STORE_TEMPLATES: typeof TEMPLATES = [
+  {
+    key: "menu",
+    title: "قائمة ترحيب",
+    text: "يرحّب بكل محادثة جديدة ويعرض: حالة طلب، سؤال عن منتج، أو التحدث مع موظف.",
+    build: () => {
+      const order = newId()
+      const product = newId()
+      const person = newId()
+      const none = newId()
+      return {
+        name: "قائمة الترحيب",
+        trigger: { type: "new_chat" },
+        steps: [
+          {
+            id: newId(),
+            type: "choice",
+            text: "أهلًا بكم. كيف نقدر نخدمكم؟",
+            saveAs: "نوع الطلب",
+            options: [
+              { label: "حالة طلبي", goto: order },
+              { label: "سؤال عن منتج", goto: product },
+              { label: "التحدث مع موظف", goto: person },
+            ],
+          },
+          { id: order, type: "ask", text: "اكتبوا رقم الطلب من فضلكم.", saveAs: "رقم الطلب" },
+          {
+            id: newId(),
+            type: "lookup",
+            sourceId: "store:order",
+            inputs: { order_number: "{رقم الطلب}" },
+            notFound: none,
+          },
+          { id: newId(), type: "ai", instruction: "أخبره بحالة طلبه ورابط التتبع إن وُجد." },
+          { id: newId(), type: "jump", goto: "end" },
+          {
+            id: none,
+            type: "message",
+            text: "لم نجد طلبًا بالرقم {رقم الطلب} على رقم جوالكم. تأكدوا من الرقم، أو اكتبوا سؤالكم وسنساعدكم.",
+          },
+          { id: newId(), type: "jump", goto: "end" },
+          {
+            id: product,
+            type: "message",
+            text: "اكتبوا اسم المنتج أو سؤالكم، ونرد عليكم حالًا.",
+          },
+          { id: newId(), type: "jump", goto: "end" },
+          { id: person, type: "handoff", text: "سيتواصل معكم أحد أفراد الفريق قريبًا." },
+        ],
+      }
+    },
+  },
+  {
+    key: "order",
+    title: "أين طلبي؟",
+    text: "يسأل عن رقم الطلب، يجلب حالته من سلة أو زد، ويرد المساعد منها. لا يعرض إلا طلبات العميل نفسه.",
+    build: () => {
+      const none = newId()
+      return {
+        name: "أين طلبي؟",
+        trigger: { type: "keyword", words: ["طلبي", "وين الطلب", "حالة الطلب", "الشحنة"] },
+        steps: [
+          { id: newId(), type: "ask", text: "اكتبوا رقم الطلب من فضلكم.", saveAs: "رقم الطلب" },
+          {
+            id: newId(),
+            type: "lookup",
+            sourceId: "store:order",
+            inputs: { order_number: "{رقم الطلب}" },
+            notFound: none,
+          },
+          { id: newId(), type: "ai", instruction: "أخبره بحالة طلبه ورابط التتبع إن وُجد." },
+          { id: newId(), type: "jump", goto: "end" },
+          {
+            id: none,
+            type: "handoff",
+            text: "لم نجد طلبًا بالرقم {رقم الطلب} على رقم جوالكم. سيتابع معكم أحد أفراد الفريق.",
+          },
+        ],
+      }
+    },
+  },
+  {
+    key: "product",
+    title: "سؤال عن منتج",
+    text: "يبحث عن المنتج في منتجاتكم: السعر والمتوفر منه ورابطه، ويرد المساعد منها.",
+    build: () => {
+      const none = newId()
+      return {
+        name: "سؤال عن منتج",
+        trigger: { type: "keyword", words: ["متوفر", "كم سعر", "السعر", "عندكم"] },
+        steps: [
+          {
+            id: newId(),
+            type: "ask",
+            text: "وش المنتج اللي تبحثون عنه؟",
+            saveAs: "المنتج",
+          },
+          {
+            id: newId(),
+            type: "lookup",
+            sourceId: "store:products",
+            inputs: { query: "{المنتج}" },
+            notFound: none,
+          },
+          {
+            id: newId(),
+            type: "ai",
+            instruction: "اعرض المنتج وسعره وهل هو متوفر، مع رابطه أو رابط المتجر.",
+          },
+          { id: newId(), type: "jump", goto: "end" },
+          {
+            id: none,
+            type: "handoff",
+            text: "ما لقينا منتجًا بهذا الاسم. سيرد عليكم أحد أفراد الفريق قريبًا.",
+          },
+        ],
+      }
+    },
+  },
+  {
+    key: "booking",
+    title: "حجز موعد",
+    text: "للحجوزات: يسأل عن الخدمة واليوم، يعرض المواعيد المتاحة ورابط الحجز.",
+    build: () => ({
+      name: "حجز موعد",
+      trigger: { type: "keyword", words: ["حجز", "موعد", "احجز", "متاح"] },
+      steps: [
+        { id: newId(), type: "ask", text: "وش الخدمة اللي تبون تحجزونها؟", saveAs: "الخدمة" },
+        {
+          id: newId(),
+          type: "choice",
+          text: "أي يوم يناسبكم؟",
+          saveAs: "اليوم",
+          options: [{ label: "اليوم" }, { label: "بكرة" }, { label: "بعد بكرة" }],
+        },
+        {
+          id: newId(),
+          type: "lookup",
+          sourceId: "store:booking",
+          inputs: { service: "{الخدمة}", date: "{اليوم}" },
+          notFound: null,
+        },
+        {
+          id: newId(),
+          type: "ai",
+          instruction: "اعرض المواعيد المتاحة في ذلك اليوم ورابط الحجز ليحجز بنفسه.",
+        },
+      ],
+    }),
+  },
+]
+
 const BLANK: ChatFlowInput = { name: "", trigger: { type: "new_chat" }, steps: [] }
 
 function StepFields({
@@ -298,8 +454,12 @@ function StepFields({
       ? (sources.find((source) => source.id === entry.sourceId)?.fields ?? [])
       : []
   )
+  const { store } = useChatEdition()
   const places = [
-    ...new Set([TICKET_NUMBER, ...[...answered, ...fetched].map((name) => `{${name}}`)]),
+    ...new Set([
+      ...(store ? [] : [TICKET_NUMBER]),
+      ...[...answered, ...fetched].map((name) => `{${name}}`),
+    ]),
   ]
   // Where a choice or a jump may lead: any other step, by its place in the flow.
   const targets = [
@@ -318,7 +478,11 @@ function StepFields({
       return (
         <Field
           label="نص الرسالة"
-          hint="اضغطوا ما تريدون إدراجه: يظهر للعميل مكانه رقم تذكرته، أو ما أجاب به، أو ما جاء من نظامكم."
+          hint={
+            store
+              ? "اضغطوا ما تريدون إدراجه: يظهر للعميل مكانه ما أجاب به، أو ما جاء من متجركم."
+              : "اضغطوا ما تريدون إدراجه: يظهر للعميل مكانه رقم تذكرته، أو ما أجاب به، أو ما جاء من نظامكم."
+          }
         >
           <AppTextarea
             rows={3}
@@ -468,8 +632,9 @@ function StepFields({
       if (sources.length === 0) {
         return (
           <p className="text-xs leading-6 text-muted-foreground">
-            لا توجد مصادر بيانات بعد. أضيفوا مصدرًا من صفحة «مسارات المحادثة» (قسم «مصادر
-            البيانات»)، ثم عودوا إلى هذه الخطوة.
+            {store
+              ? "لا توجد بيانات يجلبها المسار بعد: اربطوا متجر سلة أو زد، أو أضيفوا منتجاتكم، أو فعّلوا خدمات الحجوزات."
+              : "لا توجد مصادر بيانات بعد. أضيفوا مصدرًا من صفحة «مسارات المحادثة» (قسم «مصادر البيانات»)، ثم عودوا إلى هذه الخطوة."}
           </p>
         )
       }
@@ -607,6 +772,7 @@ function FlowEditor({
   sources: DataSource[]
   onClose: () => void
 }) {
+  const { api, store } = useChatEdition()
   const [draft, setDraft] = useState<ChatFlowInput>(initial)
   const [words, setWords] = useState(
     initial.trigger.type === "keyword" ? initial.trigger.words.join("، ") : ""
@@ -638,9 +804,9 @@ function FlowEditor({
     try {
       const input = { ...draft, name: draft.name.trim() }
       let saved = editingId
-        ? await businessService.updateChatFlow(editingId, input)
-        : await businessService.createChatFlow(input)
-      if (turnOn && !saved.enabled) saved = await businessService.setChatFlowEnabled(saved.id, true)
+        ? await api.updateChatFlow(editingId, input)
+        : await api.createChatFlow(input)
+      if (turnOn && !saved.enabled) saved = await api.setChatFlowEnabled(saved.id, true)
       toast.success(turnOn ? "حُفظ المسار وفُعّل" : "حُفظ المسار")
       onClose()
     } catch {
@@ -841,7 +1007,7 @@ function FlowEditor({
                 </button>
               </div>
               <div className="grid gap-1.5 sm:grid-cols-2">
-                {STEP_TYPES.map((type) => (
+                {(store ? STORE_STEP_TYPES : STEP_TYPES).map((type) => (
                   <button
                     key={type}
                     type="button"
@@ -886,9 +1052,14 @@ function FlowEditor({
 export function BusinessChatFlowEditorPage({ id }: { id?: string }) {
   const router = useRouter()
   const template = useSearchParams().get("template")
-  const names = useLoad(() => businessService.teamNames(), [])
-  const sources = useLoad(() => businessService.dataSources(), [])
-  const existing = useLoad(() => (id ? businessService.chatFlow(id) : Promise.resolve(null)), [id])
+  const { api, store, routes } = useChatEdition()
+  // The team's names, for a ticket's owner (Madar Business only).
+  const names = useLoad(
+    () => (store ? Promise.resolve({ items: [] as string[] }) : businessService.teamNames()),
+    [store]
+  )
+  const sources = useLoad(() => api.dataSources(), [api])
+  const existing = useLoad(() => (id ? api.chatFlow(id) : Promise.resolve(null)), [api, id])
   const [start, setStart] = useState<ChatFlowInput | null>(null)
   useEffect(() => {
     if (start || (id && !existing.data)) return
@@ -897,12 +1068,14 @@ export function BusinessChatFlowEditorPage({ id }: { id?: string }) {
       setStart(
         flow
           ? { name: flow.name, trigger: flow.trigger, steps: flow.steps }
-          : (TEMPLATES.find((entry) => entry.key === template)?.build() ?? BLANK)
+          : ((store ? STORE_TEMPLATES : TEMPLATES)
+              .find((entry) => entry.key === template)
+              ?.build() ?? BLANK)
       )
     }, 0)
     return () => clearTimeout(timer)
-  }, [start, id, existing.data, template])
-  const back = () => router.push(ROUTES.businessChatFlows)
+  }, [start, id, existing.data, template, store])
+  const back = () => router.push(routes.flows)
   if (id && existing.error) {
     return (
       <p className="py-20 text-center text-sm text-muted-foreground">
@@ -935,20 +1108,22 @@ export function BusinessChatFlowEditorPage({ id }: { id?: string }) {
 
 export function BusinessChatFlowsPage() {
   const { can } = usePermissions()
-  const canManage = can("campaigns:manage")
+  const { api, store, routes, manage } = useChatEdition()
+  const canManage = can(manage)
   const router = useRouter()
-  const list = useLoad(() => businessService.chatFlows(), [])
-  const sources = useLoad(() => businessService.dataSources(), [])
+  const list = useLoad(() => api.chatFlows(), [api])
+  const sources = useLoad(() => api.dataSources(), [api])
+  const templates = store ? STORE_TEMPLATES : TEMPLATES
   const items = list.data?.items ?? []
 
   async function toggle(flow: ChatFlow, on: boolean) {
     if (on && gapsOf(flow).length > 0) {
       toast.error(gapsOf(flow)[0])
-      router.push(ROUTES.businessChatFlowEdit(flow.id))
+      router.push(routes.flowEdit(flow.id))
       return
     }
     try {
-      await businessService.setChatFlowEnabled(flow.id, on)
+      await api.setChatFlowEnabled(flow.id, on)
       toast.success(on ? "فُعّل المسار" : "أُوقف المسار")
       await list.reload()
     } catch {
@@ -966,7 +1141,7 @@ export function BusinessChatFlowsPage() {
     ) {
       return
     }
-    await businessService.deleteChatFlow(flow.id).catch(() => toast.error("تعذّر الحذف."))
+    await api.deleteChatFlow(flow.id).catch(() => toast.error("تعذّر الحذف."))
     await list.reload()
   }
 
@@ -974,10 +1149,14 @@ export function BusinessChatFlowsPage() {
     <>
       <PageHeader
         title="مسارات المحادثة"
-        description="ارسموا خطوات الرد مرة واحدة: سؤال بخيارات، طلب معلومة، فتح تذكرة، تحويل لموظف. وتُنفَّذ في «المحادثات» مع كل عميل."
+        description={
+          store
+            ? "ارسموا خطوات الرد مرة واحدة: سؤال بخيارات، حالة طلب من سلة وزد، سعر منتج، مواعيد الحجز، تحويل لموظف. وتُنفَّذ في «المحادثات» مع كل عميل."
+            : "ارسموا خطوات الرد مرة واحدة: سؤال بخيارات، طلب معلومة، فتح تذكرة، تحويل لموظف. وتُنفَّذ في «المحادثات» مع كل عميل."
+        }
       >
         {canManage ? (
-          <AppButton icon={<Plus />} onClick={() => router.push(ROUTES.businessChatFlowNew)}>
+          <AppButton icon={<Plus />} onClick={() => router.push(routes.flowNew)}>
             مسار جديد
           </AppButton>
         ) : null}
@@ -985,7 +1164,7 @@ export function BusinessChatFlowsPage() {
 
       <Panel title="قوالب جاهزة" hint="ابدأوا بقالب ثم عدّلوا نصوصه وخياراته قبل تفعيله.">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {TEMPLATES.map((template) => (
+          {templates.map((template) => (
             <div
               key={template.key}
               className="flex flex-col rounded-2xl border border-border/70 bg-background p-3.5"
@@ -1000,9 +1179,7 @@ export function BusinessChatFlowsPage() {
                 variant="outline"
                 className="mt-3 w-full"
                 disabled={!canManage}
-                onClick={() =>
-                  router.push(`${ROUTES.businessChatFlowNew}?template=${template.key}`)
-                }
+                onClick={() => router.push(`${routes.flowNew}?template=${template.key}`)}
               >
                 استخدام القالب
               </AppButton>
@@ -1011,7 +1188,31 @@ export function BusinessChatFlowsPage() {
         </div>
       </Panel>
 
-      {sources.data ? (
+      {store && sources.data ? (
+        <Panel
+          title="ما يجلبه المسار من متجركم"
+          hint="جاهز بدون إعداد: اختاروه في خطوة «جلب بيانات». المساعد الذكي يقرؤه أيضًا وحده."
+        >
+          {sources.data.items.length === 0 ? (
+            <p className="text-xs leading-6 text-muted-foreground">
+              لا شيء بعد: اربطوا متجر سلة أو زد، أو أضيفوا منتجاتكم، أو فعّلوا خدمات الحجوزات.
+            </p>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-3">
+              {sources.data.items.map((source) => (
+                <div key={source.id} className="rounded-2xl border border-border/70 p-3.5">
+                  <p className="flex items-center gap-2 text-[13px] font-extrabold text-foreground">
+                    <DatabaseZap className="size-4 text-primary" />
+                    {source.name}
+                  </p>
+                  <p className="mt-1.5 text-xs leading-6 text-muted-foreground">{source.purpose}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </Panel>
+      ) : null}
+      {!store && sources.data ? (
         <DataSourcesPanel
           sources={sources.data.items}
           canManage={canManage}
@@ -1114,7 +1315,7 @@ export function BusinessChatFlowsPage() {
                   <AppButton
                     size="sm"
                     variant="outline"
-                    onClick={() => router.push(ROUTES.businessChatFlowEdit(flow.id))}
+                    onClick={() => router.push(routes.flowEdit(flow.id))}
                   >
                     تعديل
                   </AppButton>

@@ -232,6 +232,23 @@ export function PricingSection({ pricing }: { pricing: PublicApplicationPricing[
       (entry.mode === "free" || entry.mode === "contact" || entry.packages.length > 0)
   )
   const complete = pricing.find((entry) => entry.application === "madarComplete")
+  // Madar Complete's price: by the month where it is still sold that way, else by the year.
+  const completePackage = complete?.packages[0]
+  const completePrice = completePackage
+    ? completePackage.monthlyPriceHalalas
+      ? {
+          halalas: completePackage.monthlyPriceHalalas,
+          yearly: false,
+          branch: completePackage.extraBranchMonthlyHalalas ?? null,
+        }
+      : completePackage.yearlyPriceHalalas
+        ? {
+            halalas: completePackage.yearlyPriceHalalas,
+            yearly: true,
+            branch: completePackage.extraBranchYearlyHalalas ?? null,
+          }
+        : null
+    : null
 
   const [selectedApp, setSelectedApp] = useState(tabs[0]?.application ?? extras[0]?.application)
   const [interval, setBillingInterval] = useState<Interval>("monthly")
@@ -241,7 +258,10 @@ export function PricingSection({ pricing }: { pricing: PublicApplicationPricing[
   const packages = current ? offeredPackages(current) : []
   const hasYearly =
     current?.mode !== "free" && packages.some((pkg) => pkg.yearlyPriceHalalas !== null)
-  const activeInterval: Interval = hasYearly ? interval : "monthly"
+  // Most apps are sold by the year only now: the switch shows only where both periods are sold.
+  const hasMonthly =
+    current?.mode !== "free" && packages.some((pkg) => pkg.monthlyPriceHalalas !== null)
+  const activeInterval: Interval = !hasYearly ? "monthly" : !hasMonthly ? "yearly" : interval
   const single = packages.length <= 1
 
   // Picking an extra app shows its plan where the main plans are.
@@ -259,8 +279,7 @@ export function PricingSection({ pricing }: { pricing: PublicApplicationPricing[
             ادفع على قد احتياجك
           </h2>
           <p className="mt-5 text-lg leading-8 text-slate-600">
-            كل تطبيق باشتراكه، شهري أو سنوي، مع تجربة مجانية ٧ أيام للتطبيقات المدفوعة. الأسعار
-            بالريال السعودي.
+            كل تطبيق باشتراكه، مع تجربة مجانية ٧ أيام للتطبيقات المدفوعة. الأسعار بالريال السعودي.
           </p>
         </div>
 
@@ -294,7 +313,7 @@ export function PricingSection({ pricing }: { pricing: PublicApplicationPricing[
                 تعرض الآن: {APP_LABEL[current.application] ?? current.application}
               </p>
             ) : null}
-            {hasYearly ? (
+            {hasYearly && hasMonthly ? (
               <div className="flex items-center gap-1 rounded-full border border-slate-200 p-1 text-[14px] font-bold">
                 {(["monthly", "yearly"] as const).map((option) => (
                   <button
@@ -427,21 +446,21 @@ export function PricingSection({ pricing }: { pricing: PublicApplicationPricing[
                 </ul>
               </div>
               <div className="rounded-3xl bg-white/10 p-6 text-center backdrop-blur">
-                {complete.packages[0]?.monthlyPriceHalalas ? (
+                {completePrice ? (
                   <>
-                    <p className="text-5xl font-black">
-                      {sar(complete.packages[0].monthlyPriceHalalas)}
+                    <p className="text-5xl font-black">{sar(completePrice.halalas)}</p>
+                    <p className="mt-1 text-[15px] font-bold text-slate-200">
+                      ر.س / {completePrice.yearly ? "سنة" : "شهر"}
                     </p>
-                    <p className="mt-1 text-[15px] font-bold text-slate-200">ر.س / شهر</p>
-                    {complete.packages[0].yearlyPriceHalalas ? (
+                    {!completePrice.yearly && complete.packages[0]?.yearlyPriceHalalas ? (
                       <p className="mt-2 text-[14px] font-semibold text-[#99f6e4]">
                         أو {sar(complete.packages[0].yearlyPriceHalalas)} ر.س سنويًا
                       </p>
                     ) : null}
-                    {complete.packages[0].extraBranchMonthlyHalalas ? (
+                    {completePrice.branch ? (
                       <p className="mt-2 text-[13px] font-semibold text-slate-200">
-                        يشمل فرعاً واحداً · كل فرع إضافي{" "}
-                        {sar(complete.packages[0].extraBranchMonthlyHalalas)} ر.س / شهر
+                        يشمل فرعاً واحداً · كل فرع إضافي {sar(completePrice.branch)} ر.س /{" "}
+                        {completePrice.yearly ? "سنة" : "شهر"}
                       </p>
                     ) : null}
                   </>

@@ -486,8 +486,8 @@ export function WhatsAppCampaignsPage() {
           </h2>
           <p className={cn("text-[13px] leading-6", MUTED)}>
             {tx(
-              "أرسل عروضك لعملائك من رقم منشأتك، واختر الشريحة، وجدول الإرسال، وتابع من قرأ ومن نقر ومن اشترى. الباقة المتقدمة 149 ر.س شهريًا، ورسوم الرسائل تدفعها لـ Meta مباشرة.",
-              "Send your offers to customers from your business number, pick the audience, schedule it, and see who read, clicked and bought. The advanced package is 149 SAR a month; Meta bills you for the messages directly."
+              "أرسل عروضك لعملائك من رقم منشأتك، واختر الشريحة، وجدول الإرسال، وتابع من قرأ ومن نقر ومن اشترى. الباقة المتقدمة 1,490 ر.س سنويًا، ورسوم الرسائل تدفعها لـ Meta مباشرة.",
+              "Send your offers to customers from your business number, pick the audience, schedule it, and see who read, clicked and bought. The advanced package is 1,490 SAR a year; Meta bills you for the messages directly."
             )}
           </p>
           <Link href={ROUTES.marketplaceDetails("whatsapp")} className={PRIMARY}>

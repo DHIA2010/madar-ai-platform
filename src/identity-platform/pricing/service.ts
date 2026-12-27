@@ -42,6 +42,7 @@ export function parseEntitlements(value: unknown): PackageEntitlements {
     "customReports",
     "invoicing",
     "whatsappCampaigns",
+    "whatsappAi",
     "businessEdition",
     "businessPro",
     "businessAi",
@@ -236,9 +237,45 @@ export class PricingService {
     return result.rows[0]?.edition === "business"
   }
 
+  // Madar One is sold by the year (decided 27 December 2026): a package with a yearly price is
+  // not bought monthly any more, except by a customer renewing a monthly subscription of that
+  // app, who keeps it until they change. The applications that customer still renews monthly.
+  async monthlyRenewals(organizationId: string): Promise<Set<string>> {
+    const rows = await this.db.query<{ application: string }>(
+      `SELECT application FROM organization_subscriptions
+        WHERE organization_id = $1 AND billing_interval = 'monthly' AND status <> 'cancelled'`,
+      [organizationId]
+    )
+    return new Set(rows.rows.map((row) => row.application))
+  }
+
+  // The catalog as Madar One's customers see it: no monthly price on a package that has a
+  // yearly one (its branches too), save for the apps the customer renews monthly. Madar
+  // Business keeps both.
+  yearlyOnly(catalog: ApplicationPricing[], keepMonthly: Set<string> = new Set()) {
+    return catalog.map((entry) => ({
+      ...entry,
+      packages: entry.packages.map((pkg) =>
+        pkg.entitlements.businessEdition === true ||
+        pkg.yearlyPriceHalalas === null ||
+        keepMonthly.has(entry.application)
+          ? pkg
+          : { ...pkg, monthlyPriceHalalas: null, extraBranchMonthlyHalalas: null }
+      ),
+    }))
+  }
+
   // A Madar Business organization subscribes to Madar Business's plan, not to Madar One's
   // cheaper Ad Campaigns packages (the application underneath is the same).
   async assertPurchaseAllowed(organizationId: string, purchase: ResolvedPurchase) {
+    if (
+      purchase.interval === "monthly" &&
+      purchase.package.entitlements.businessEdition !== true &&
+      purchase.package.yearlyPriceHalalas !== null &&
+      !(await this.monthlyRenewals(organizationId)).has(purchase.application)
+    ) {
+      throw ERRORS.conflict("YEARLY_ONLY", "This package is sold by the year.")
+    }
     if (purchase.application !== "advertising") return
     const business = await this.isBusinessOrganization(organizationId)
     // Each product buys its own plans only.

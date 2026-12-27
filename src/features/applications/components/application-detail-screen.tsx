@@ -153,6 +153,25 @@ export function ApplicationDetailScreen({
                     >
                       {t("card.subscribeNow")}
                     </AppButton>
+                  ) : entry.category === "whatsapp" ? (
+                    // Moving up to another package (the AI one): it opens at once, and the year
+                    // paid for starts when the running one ends.
+                    <AppButton
+                      variant="outline"
+                      className="h-11 rounded-[10px] text-[13px] font-semibold"
+                      onClick={() =>
+                        setPendingRequest({
+                          applicationId: entry.id,
+                          category: entry.category,
+                          name: entry.name,
+                          icon: entry.icon,
+                          iconWrapperClassName: entry.accent.iconWrapperClassName,
+                          trialAvailable: false,
+                        })
+                      }
+                    >
+                      {t("card.changePackage")}
+                    </AppButton>
                   ) : null}
                 </div>
               ) : entry.subscriptionStatus === "pending_review" ? (

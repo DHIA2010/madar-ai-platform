@@ -139,10 +139,13 @@ describe("pricing: the marketplace shows and checkout charges exactly what staff
 
     const advertising = pricing.body.find((entry) => entry.application === "advertising")!
     expect(advertising.mode).toBe("packages")
-    expect(advertising.packages.map((pkg) => [pkg.name, pkg.monthlyPriceHalalas])).toEqual([
-      ["أساسي", 14900],
-      ["نمو", 29900],
-      ["احترافي", 54900],
+    // Madar One is sold by the year only (decided 27 December 2026): no monthly price is shown.
+    expect(
+      advertising.packages.map((pkg) => [pkg.name, pkg.monthlyPriceHalalas, pkg.yearlyPriceHalalas])
+    ).toEqual([
+      ["أساسي", null, 149000],
+      ["نمو", null, 299000],
+      ["احترافي", null, 549000],
     ])
     // POS: one branch included, each further branch an add-on; yearly is two months free.
     const pos = pricing.body.find((entry) => entry.application === "pos")!
@@ -155,15 +158,16 @@ describe("pricing: the marketplace shows and checkout charges exactly what staff
         pkg.extraBranchMonthlyHalalas,
       ])
     ).toEqual([
-      ["أساسي", 14900, 149000, 1, 9900],
-      ["نمو", 24900, 249000, 2, 9900],
-      ["احترافي", 39900, 399000, 3, 9900],
+      ["أساسي", null, 149000, 1, null],
+      ["نمو", null, 249000, 2, null],
+      ["احترافي", null, 399000, 3, null],
     ])
     const bundle = pricing.body.find((entry) => entry.application === "madarComplete")!
     expect(bundle.mode).toBe("fixed")
     expect(bundle.packages[0]).toMatchObject({
-      monthlyPriceHalalas: 89900,
-      extraBranchMonthlyHalalas: 9900,
+      monthlyPriceHalalas: null,
+      yearlyPriceHalalas: 899000,
+      extraBranchMonthlyHalalas: null,
     })
   })
 
@@ -254,14 +258,14 @@ describe("pricing: the marketplace shows and checkout charges exactly what staff
       .find((entry) => entry.application === "pos")!
       .packages.find((pkg) => pkg.legacyPlanTier === "growth")!
 
-    // Package + 2 branches x 99 (the same on every package).
+    // Package + 2 branches x 999 a year (the same on every package).
     const checkout = await call<{ amount: number }>(
       "POST",
       "/v1/billing/moyasar/checkout",
       customer.token,
-      { application: "pos", packageId: growth.id, interval: "monthly", extraBranches: 2 }
+      { application: "pos", packageId: growth.id, interval: "yearly", extraBranches: 2 }
     )
-    expect(checkout).toMatchObject({ status: 201, body: { amount: 24900 + 2 * 9900 } })
+    expect(checkout).toMatchObject({ status: 201, body: { amount: 249000 + 2 * 99900 } })
     // Ads sells the same add-on as workspaces, at the same price.
     const advertising = pricing.body.find((entry) => entry.application === "advertising")!
     const adsCheckout = await call<{ amount: number }>(
@@ -271,11 +275,11 @@ describe("pricing: the marketplace shows and checkout charges exactly what staff
       {
         application: "advertising",
         packageId: advertising.packages[0].id,
-        interval: "monthly",
+        interval: "yearly",
         extraBranches: 1,
       }
     )
-    expect(adsCheckout).toMatchObject({ status: 201, body: { amount: 14900 + 9900 } })
+    expect(adsCheckout).toMatchObject({ status: 201, body: { amount: 149000 + 99900 } })
 
     // No POS subscription: branches aren't limited.
     const free = await call<{ enforced: boolean }>("GET", "/v1/branches/allowance", customer.token)
@@ -930,7 +934,7 @@ describe("platform settings", () => {
     // Everything: 21,000 a year.
     expect((await checkout(complete.id, "yearly")).body.amount).toBe(2_100_000)
     // Not through Madar One's cheaper Ad Campaigns packages.
-    const cheap = await checkout(one[0].id, "monthly")
+    const cheap = await checkout(one[0].id, "yearly")
     expect(cheap.status).toBe(409)
     expect(cheap.body.code).toBe("PACKAGE_NOT_PURCHASABLE")
 

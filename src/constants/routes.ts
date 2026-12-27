@@ -174,6 +174,11 @@ export const ROUTES = {
   accountingSettings: "/accounting/settings",
   customers: "/customers",
   whatsappCampaigns: "/customers/campaigns",
+  // The WhatsApp app's AI package: the store's conversations and its flows.
+  whatsappInbox: "/whatsapp/inbox",
+  whatsappChatFlows: "/whatsapp/flows",
+  whatsappChatFlowNew: "/whatsapp/flows/new",
+  whatsappChatFlowEdit: (id: string) => `/whatsapp/flows/${id}`,
   suppliers: "/suppliers",
   suppliersVouchers: "/suppliers/vouchers",
   purchases: "/purchases",

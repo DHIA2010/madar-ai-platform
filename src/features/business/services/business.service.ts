@@ -147,7 +147,70 @@ export interface SubscriptionInput {
   notes: string
 }
 
+// The conversations inbox, its AI and the conversation flows: the same screens serve Madar
+// Business (/v1/business) and the WhatsApp app's AI package in Madar One (/v1/whatsapp/ai).
+function chatApi(...base: string[]) {
+  const at = (...parts: string[]) => ["", ...base, ...parts].join(SEPARATOR)
+  return {
+    inbox: (filter: InboxFilter, channel: InboxChannelFilter = "all") =>
+      client.get<{
+        counts: { all: number; waiting: number; unread: number }
+        // How many conversations each channel has.
+        channels?: Record<InboxChannelFilter, number>
+        items: InboxConversation[]
+      }>(withQuery(at("inbox"), { filter, channel: channel === "all" ? undefined : channel })),
+    inboxThread: (id: string) => client.get<InboxThread>(at("inbox", id)),
+    replyInbox: (id: string, text: string) =>
+      client.post<{ text: string }, InboxThread>(at("inbox", id, "reply"), { text }),
+    attachInbox: (
+      id: string,
+      input: { name: string; mime: string; data: string; caption?: string }
+    ) => client.post<typeof input, InboxThread>(at("inbox", id, "attach"), input),
+    inboxMedia: (id: string, messageId: string) =>
+      client.get<InboxMediaFile>(at("inbox", id, "media", messageId)),
+    setInboxAi: (id: string, on: boolean) =>
+      client.post<{ on: boolean }, InboxThread>(at("inbox", id, "ai"), { on }),
+    startInboxFlow: (id: string, flowId: string) =>
+      client.post<{ flowId: string }, InboxThread>(at("inbox", id, "flow"), { flowId }),
+    stopInboxFlow: (id: string) => client.delete<InboxThread>(at("inbox", id, "flow")),
+    inboxSettings: () => client.get<InboxSettings>(at("inbox", "settings")),
+    saveInboxSettings: (
+      input: Pick<
+        InboxSettings,
+        "enabled" | "businessInfo" | "instructions" | "dataKinds" | "verifyOtherNumber"
+      >
+    ) => client.put<typeof input, InboxSettings>(at("inbox", "settings"), input),
+    // The code's template goes to Meta for approval, on the company's own WhatsApp account.
+    submitCodeTemplate: () =>
+      client.post<Record<string, never>, { codeTemplate: string }>(
+        at("inbox", "settings", "code-template"),
+        {}
+      ),
+    // مسارات المحادثة: the flows.
+    chatFlows: () => client.get<{ items: ChatFlow[] }>(at("chat-flows")),
+    chatFlow: (id: string) => client.get<ChatFlow>(at("chat-flows", id)),
+    createChatFlow: (input: ChatFlowInput) =>
+      client.post<ChatFlowInput, ChatFlow>(at("chat-flows"), input),
+    updateChatFlow: (id: string, input: ChatFlowInput) =>
+      client.put<ChatFlowInput, ChatFlow>(at("chat-flows", id), input),
+    setChatFlowEnabled: (id: string, enabled: boolean) =>
+      client.put<{ enabled: boolean }, ChatFlow>(at("chat-flows", id, "enabled"), { enabled }),
+    deleteChatFlow: (id: string) => client.delete<{ deleted: boolean }>(at("chat-flows", id)),
+    // What a flow's «جلب بيانات» step can ask (in a store: its products, orders, free times).
+    dataSources: () => client.get<{ items: DataSource[] }>(at("data-sources")),
+  }
+}
+
+export type ChatApi = ReturnType<typeof chatApi>
+export const storeChatService: ChatApi = chatApi("v1", "whatsapp", "ai")
+// Whether the store has the WhatsApp app's AI package (the backend's whatsapp/messaging-plan.ts).
+export const storeAiPlan = () =>
+  client.get<{ ai?: boolean; subscribed: boolean }>(
+    ["", "v1", "whatsapp", "messaging-plan"].join(SEPARATOR)
+  )
+
 export const businessService = {
+  ...chatApi("v1", "business"),
   setup: () => client.get<BusinessSetup>(path("setup")),
   overview: (range: BusinessRange) =>
     client.get<BusinessOverview>(withQuery(path("overview"), range)),
@@ -194,27 +257,8 @@ export const businessService = {
     id: string,
     input: { kind: ActivityKind; subject: string; body?: string | null; at?: string | null }
   ) => client.post<typeof input, BusinessLeadDetail>(path("leads", id, "activities"), input),
-  // The conversations inbox, and the AI that answers in it.
-  inbox: (filter: InboxFilter, channel: InboxChannelFilter = "all") =>
-    client.get<{
-      counts: { all: number; waiting: number; unread: number }
-      // How many conversations each channel has.
-      channels?: Record<InboxChannelFilter, number>
-      items: InboxConversation[]
-    }>(withQuery(path("inbox"), { filter, channel: channel === "all" ? undefined : channel })),
-  inboxThread: (id: string) => client.get<InboxThread>(path("inbox", id)),
-  replyInbox: (id: string, text: string) =>
-    client.post<{ text: string }, InboxThread>(path("inbox", id, "reply"), { text }),
-  attachInbox: (
-    id: string,
-    input: { name: string; mime: string; data: string; caption?: string }
-  ) => client.post<typeof input, InboxThread>(path("inbox", id, "attach"), input),
-  inboxMedia: (id: string, messageId: string) =>
-    client.get<InboxMediaFile>(path("inbox", id, "media", messageId)),
   addInboxLead: (id: string) =>
     client.post<Record<string, never>, InboxThread>(path("inbox", id, "lead"), {}),
-  setInboxAi: (id: string, on: boolean) =>
-    client.post<{ on: boolean }, InboxThread>(path("inbox", id, "ai"), { on }),
   // A person on the team says the conversation is a support matter: its ticket.
   openInboxTicket: (id: string) =>
     client.post<Record<string, never>, TicketDetail>(path("inbox", id, "ticket"), {}),
@@ -251,18 +295,7 @@ export const businessService = {
   chooseInboxSocial: (pageId: string) =>
     client.post<{ pageId: string }, InboxSocial>(path("inbox", "social", "choose"), { pageId }),
   disconnectInboxSocial: () => client.delete<InboxSocial>(path("inbox", "social")),
-  // مسارات المحادثة: the flows, and starting or ending one inside a conversation.
-  chatFlows: () => client.get<{ items: ChatFlow[] }>(path("chat-flows")),
-  chatFlow: (id: string) => client.get<ChatFlow>(path("chat-flows", id)),
-  createChatFlow: (input: ChatFlowInput) =>
-    client.post<ChatFlowInput, ChatFlow>(path("chat-flows"), input),
-  updateChatFlow: (id: string, input: ChatFlowInput) =>
-    client.put<ChatFlowInput, ChatFlow>(path("chat-flows", id), input),
-  setChatFlowEnabled: (id: string, enabled: boolean) =>
-    client.put<{ enabled: boolean }, ChatFlow>(path("chat-flows", id, "enabled"), { enabled }),
-  deleteChatFlow: (id: string) => client.delete<{ deleted: boolean }>(path("chat-flows", id)),
   // مصادر البيانات: the company's own system, asked by flows and by the AI.
-  dataSources: () => client.get<{ items: DataSource[] }>(path("data-sources")),
   createDataSource: (input: DataSourceInput) =>
     client.post<DataSourceInput, DataSource>(path("data-sources"), input),
   updateDataSource: (id: string, input: DataSourceInput) =>
@@ -273,9 +306,6 @@ export const businessService = {
       path("data-sources", id, "test"),
       { values }
     ),
-  startInboxFlow: (id: string, flowId: string) =>
-    client.post<{ flowId: string }, InboxThread>(path("inbox", id, "flow"), { flowId }),
-  stopInboxFlow: (id: string) => client.delete<InboxThread>(path("inbox", id, "flow")),
   // المدفوعات: what was paid, what is coming, and the billing address.
   payments: () => client.get<PaymentsOverview>(path("payments")),
   recordPayment: (input: { subscriptionId: string; amount?: number; method: PaymentMethod }) =>
@@ -300,19 +330,6 @@ export const businessService = {
   newBillingKey: () =>
     client.post<Record<string, never>, BillingSettings & { key: string }>(
       path("payments", "settings", "key"),
-      {}
-    ),
-  inboxSettings: () => client.get<InboxSettings>(path("inbox", "settings")),
-  saveInboxSettings: (
-    input: Pick<
-      InboxSettings,
-      "enabled" | "businessInfo" | "instructions" | "dataKinds" | "verifyOtherNumber"
-    >
-  ) => client.put<typeof input, InboxSettings>(path("inbox", "settings"), input),
-  // The code's template goes to Meta for approval, on the company's own WhatsApp account.
-  submitCodeTemplate: () =>
-    client.post<Record<string, never>, { codeTemplate: string }>(
-      path("inbox", "settings", "code-template"),
       {}
     ),
   // The ready reports, and one of them for a period.

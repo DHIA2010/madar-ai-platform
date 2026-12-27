@@ -69,6 +69,9 @@
       "customers": "Customers",
       "customersList": "Customers list",
       "whatsappCampaigns": "WhatsApp campaigns",
+      "whatsappChat": "WhatsApp chats",
+      "whatsappInbox": "Conversations",
+      "whatsappFlows": "Chat flows",
       "reports": "Reports",
       "ai": "AI",
       "integrations": "Integrations",
@@ -794,6 +797,7 @@
       "deactivate": "Deactivate",
       "activateNow": "Activate now",
       "subscribeNow": "Subscribe now",
+      "changePackage": "Change package",
       "includedInPlan": "Included in your current plan"
     },
     "backToApplications": "Back to Applications",
@@ -1015,14 +1019,16 @@
       "whatsapp": {
         "name": "WhatsApp Messaging",
         "shortDescription": "Your invoices, reports and offers reach customers on WhatsApp from your own business number.",
-        "detailDescription": "Connect your business WhatsApp number once and Madar sends each customer their invoice automatically after every sale, and sends you the custom daily report and the ads report. The advanced package adds WhatsApp campaigns to send your offers to customers, with audiences, scheduling and results. Meta bills your business WhatsApp account for the messages themselves.",
-        "priceLabel": "From 79 SAR / month",
+        "detailDescription": "Connect your business WhatsApp number once and Madar sends each customer their invoice automatically after every sale, and sends you the custom daily report and the ads report. The advanced package adds WhatsApp campaigns to send your offers to customers, with audiences, scheduling and results. The AI package adds one inbox for all your chats and an AI assistant that answers customers from their Salla and Zid orders, your products and booking times, with chat flows. Meta bills your business WhatsApp account for the messages themselves.",
+        "priceLabel": "From 790 SAR / year",
         "features": [
           "Invoice sent automatically after every sale",
           "Invoices and quotes from your own number",
           "Custom daily report and ads report",
           "WhatsApp campaigns to your customers (advanced)",
-          "Audiences, scheduling and results (advanced)"
+          "Audiences, scheduling and results (advanced)",
+          "Chat inbox and an AI assistant answering from orders and products (AI)",
+          "Chat flows, free booking times and the booking link (AI)"
         ]
       },
       "menu": {
@@ -6630,7 +6636,7 @@
           "business_sales": "Madar Business · Sales module",
           "business_ads": "Madar Business · Ads and marketing module",
           "business_accounting": "Madar Business · Accounting module",
-          "business_ai_pack": "Madar Business · 1,000 more AI conversations"
+          "business_ai_pack": "1,000 more AI conversations"
         },
         "features": {
           "whatsapp_daily_report": [
@@ -6654,7 +6660,7 @@
             "Accounting and expenses"
           ],
           "business_ai_pack": [
-            "1,000 conversations answered by the AI agent",
+            "1,000 conversations answered by the AI assistant",
             "Added to the current month only",
             "Works as soon as it is paid"
           ]

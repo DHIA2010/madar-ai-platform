@@ -401,7 +401,7 @@ export const APPLICATION_CATALOG_DATA: ApplicationCatalogItem[] = [
     pricingModel: "paid",
     hasPriceLabel: true,
     featuresDisplay: "checklist",
-    featureCount: 5,
+    featureCount: 7,
     hasPrimaryCta: true,
     subscriptionStatus: "not_subscribed",
   },

@@ -29,6 +29,7 @@ import {
   isBusinessModule,
 } from "../../subscriptions/addons"
 import { addAiPack } from "../../business/ai-usage"
+import { loadOrganizationEntitlements } from "../../subscriptions/entitlements"
 import { effectiveSubscriptionStatus } from "../../subscriptions/lifecycle"
 import { PostgresOrganizationSubscriptionRepository } from "../../subscriptions/repository"
 
@@ -298,19 +299,31 @@ export class MoyasarBillingService {
     input: CreateAddonCheckoutInput
   ): Promise<CreateCheckoutIntentResult> {
     if (!(ADDON_CODES as readonly string[]).includes(input.addonCode)) throw ADDON_ERRORS.unknown()
-    // Madar Business's modules and AI packs go on top of a running Madar Business package.
+    // Madar Business's modules and AI packs go on top of a running Madar Business package; an
+    // AI pack also on top of the WhatsApp app's AI package (Madar One), paid, not on trial.
     if (isBusinessModule(input.addonCode) || input.addonCode === AI_PACK_CODE) {
-      const running = await new PostgresOrganizationSubscriptionRepository(
-        this.db
-      ).findByOrganizationAndApplication(actor.organizationId, "advertising")
-      const live =
-        running &&
-        ["active", "overdue"].includes(
-          effectiveSubscriptionStatus(running, new Date().toISOString())
+      const subscriptions = new PostgresOrganizationSubscriptionRepository(this.db)
+      const paidAndRunning = async (application: "advertising" | "whatsapp") => {
+        const running = await subscriptions.findByOrganizationAndApplication(
+          actor.organizationId,
+          application
         )
-      if (!live || !(await this.pricing.isBusinessOrganization(actor.organizationId))) {
-        throw ADDON_ERRORS.unavailable()
+        return Boolean(
+          running &&
+          ["active", "overdue"].includes(
+            effectiveSubscriptionStatus(running, new Date().toISOString())
+          )
+        )
       }
+      const business =
+        (await paidAndRunning("advertising")) &&
+        (await this.pricing.isBusinessOrganization(actor.organizationId))
+      const storeAi =
+        input.addonCode === AI_PACK_CODE &&
+        !business &&
+        (await paidAndRunning("whatsapp")) &&
+        (await loadOrganizationEntitlements(this.db, actor.organizationId)).whatsappAi
+      if (!business && !storeAi) throw ADDON_ERRORS.unavailable()
     }
     const price = await new AddonsService(this.db).price(input.addonCode)
     const amount =

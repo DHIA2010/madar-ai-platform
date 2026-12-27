@@ -52,6 +52,7 @@ import { CrmProspectFinder } from "../../crm/prospects"
 import { handleAccountingRoute } from "./accounting-routes"
 import { handleBookingRoute, handlePublicBookingRoute } from "./booking-routes"
 import { handleLoyaltyRoute, handlePublicLoyaltyRoute } from "./loyalty-routes"
+import { handleWhatsAppAiRoute } from "./whatsapp-ai-routes"
 import { handleBusinessRoute, handlePublicBusinessRoute } from "./business-routes"
 import { handleMenuRoute, handlePublicMenuRoute } from "./menu-routes"
 import { handleHomeTargetRoute } from "./home-target-routes"
@@ -95,6 +96,7 @@ import { BusinessBillingService } from "../../business/billing"
 import { BusinessChatFlowsService } from "../../business/chat-flows"
 import { BusinessDataSourcesService } from "../../business/data-sources"
 import { BusinessAiUsageService } from "../../business/ai-usage"
+import { WhatsAppStoreAssistant } from "../../whatsapp/store-assistant"
 import { invoiceInputSchema, noteInputSchema } from "../../invoicing/schemas"
 import { BusinessTicketsService, ClaudeTicketReader } from "../../business/tickets"
 import { BusinessSocialService, SOCIAL_STATE_PREFIX } from "../../business/social"
@@ -222,7 +224,10 @@ import { registerWhatsAppCampaigns, WhatsAppCampaignsService } from "../../whats
 import { AddonsService } from "../../subscriptions/addons"
 import { WhatsAppMessagingAccess } from "../../whatsapp/messaging-plan"
 import { WhatsAppCustomTextsService } from "../../whatsapp/custom-texts"
-import { PackageEntitlementsService } from "../../subscriptions/entitlements"
+import {
+  loadOrganizationEntitlements,
+  PackageEntitlementsService,
+} from "../../subscriptions/entitlements"
 import { BranchAllowanceService } from "../../subscriptions/branches"
 import { SeatAllowanceService } from "../../subscriptions/seats"
 import { MoyasarBillingService } from "../../billing/moyasar/service"
@@ -2087,23 +2092,78 @@ export function createIdentityApiServer(
     // step or by the AI.
     const sources = new BusinessDataSourcesService(container.infrastructure.database)
     business.dataSources = sources
-    business.inbox = new BusinessInboxService(container.infrastructure.database, {
-      tickets,
+    // The same inbox serves Madar One stores with the WhatsApp app's AI package: there the AI
+    // reads the store's own orders, products and bookings (whatsapp/store-assistant.ts), and
+    // Madar Business's tickets, leads and data sources are not part of it.
+    const database = container.infrastructure.database
+    const storeAssistant = new WhatsAppStoreAssistant(
+      database,
+      bookingService
+        ? {
+            availability: (organizationId, query, options) =>
+              bookingService.availability(organizationId, query, options),
+          }
+        : null
+    )
+    business.storeAssistant = storeAssistant
+    const isBusinessOrg = (organizationId: string) => business.isBusinessEdition(organizationId)
+    business.inbox = new BusinessInboxService(database, {
+      tickets: tickets
+        ? {
+            incoming: async (organizationId, conversationId, plain) => {
+              if (await isBusinessOrg(organizationId)) {
+                await tickets.incoming(organizationId, conversationId, plain)
+              }
+            },
+            answered: async (organizationId, conversationId) => {
+              if (await isBusinessOrg(organizationId)) {
+                await tickets.answered(organizationId, conversationId)
+              }
+            },
+            byConversation: async (organizationId) =>
+              (await isBusinessOrg(organizationId))
+                ? tickets.byConversation(organizationId)
+                : new Map(),
+          }
+        : null,
       flows,
-      sources,
+      sources: {
+        forAi: async (organizationId) =>
+          (await isBusinessOrg(organizationId))
+            ? sources.forAi(organizationId)
+            : storeAssistant.sources(organizationId),
+        run: async (organizationId, id, values, context) =>
+          (await isBusinessOrg(organizationId))
+            ? sources.run(organizationId, id, values, context)
+            : storeAssistant.run(organizationId, id, values, { phone: context.phone }),
+      },
       aiUsage: new BusinessAiUsageService(container.infrastructure.database),
       social: business.social,
       sendingContext: (organizationId) =>
         whatsAppMerchantConnections.sendingContext(organizationId),
-      isBusiness: (organizationId) => business.isBusinessEdition(organizationId),
-      captureLead: (organizationId, person) => business.captureChat(organizationId, person),
+      // The inbox is open to Madar Business, and to a Madar One store with the AI package.
+      isBusiness: async (organizationId) =>
+        (await isBusinessOrg(organizationId)) ||
+        (await loadOrganizationEntitlements(database, organizationId)).whatsappAi,
+      captureLead: async (organizationId, person) =>
+        (await isBusinessOrg(organizationId)) ? business.captureChat(organizationId, person) : null,
       writer: container.config.anthropicApiKey
         ? new ClaudeReplyWriter(
             container.config.anthropicApiKey,
             process.env.BUSINESS_INBOX_MODEL ?? container.config.invoiceReaderModel
           )
         : null,
-      customerData: business.customerData,
+      customerData: {
+        context: async (organizationId, person, kinds) =>
+          (await isBusinessOrg(organizationId))
+            ? business.customerData!.context(organizationId, person, kinds)
+            : storeAssistant.context(organizationId, person),
+        knows: async (organizationId, phone) =>
+          (await isBusinessOrg(organizationId))
+            ? business.customerData!.knows(organizationId, phone)
+            : storeAssistant.knows(organizationId, phone),
+        always: async (organizationId) => !(await isBusinessOrg(organizationId)),
+      },
       // The code goes out from the company's own number only, with the template approved on
       // the company's own account: never from Madar's number.
       codes: {
@@ -3769,7 +3829,10 @@ export function createIdentityApiServer(
         if (!pricingService) {
           return send(503, { code: "PRICING_UNAVAILABLE", message: "Pricing is unavailable." })
         }
-        const catalog = await pricingService.getCatalog({ includeInactive: false })
+        // Madar One is sold by the year: the public prices show no monthly price beside one.
+        const catalog = pricingService.yearlyOnly(
+          await pricingService.getCatalog({ includeInactive: false })
+        )
         return send(
           200,
           catalog
@@ -4706,6 +4769,23 @@ export function createIdentityApiServer(
         return
       }
 
+      // The WhatsApp messaging app's AI package (Madar One): the inbox, its AI and the flows.
+      if (
+        await handleWhatsAppAiRoute({
+          method,
+          url,
+          actor,
+          service: businessService,
+          requireAi: whatsAppMessagingAccess
+            ? (organizationId) => whatsAppMessagingAccess.requireAi(organizationId)
+            : null,
+          send,
+          readJsonBody: () => readJsonBody(request),
+        })
+      ) {
+        return
+      }
+
       // Madar Business (business/): leads, deals and invoices against the ad spend.
       if (
         await handleBusinessRoute({
@@ -4787,10 +4867,18 @@ export function createIdentityApiServer(
         // An offer past its last day isn't shown to customers. A Madar Business organization is
         // shown its own plan, and nobody else is.
         const business = await pricingService.isBusinessOrganization(actor.organizationId)
-        const catalog = await pricingService.getCatalog({
+        const listed = await pricingService.getCatalog({
           includeInactive: false,
           audience: business ? "business" : "one",
         })
+        // Madar One is sold by the year; a customer renewing a monthly subscription still sees
+        // that app's monthly price.
+        const catalog = business
+          ? listed
+          : pricingService.yearlyOnly(
+              listed,
+              await pricingService.monthlyRenewals(actor.organizationId)
+            )
         return send(
           200,
           catalog.map((entry) => ({
@@ -9104,6 +9192,7 @@ export function createIdentityApiServer(
             autoSend: true,
             customReports: true,
             campaigns: true,
+            ai: true,
             addonUntil: null,
             graceUntil: null,
           })

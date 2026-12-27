@@ -25,7 +25,8 @@ import { AppButton } from "@/components/app"
 import { usePermissions } from "@/features/authentication"
 
 import { useLoad } from "../hooks/use-load"
-import { businessService } from "../services/business.service"
+import { businessService, type ChatApi } from "../services/business.service"
+import { useChatEdition } from "../services/chat-edition"
 import type {
   CustomerDataKind,
   InboxChannelFilter,
@@ -91,10 +92,10 @@ function readBase64(file: File) {
 
 // Files already fetched in this visit, so the page's refresh doesn't fetch them again.
 const fetched = new Map<string, Promise<string>>()
-function fileUrl(chatId: string, messageId: string) {
+function fileUrl(api: ChatApi, chatId: string, messageId: string) {
   const known = fetched.get(messageId)
   if (known) return known
-  const loading = businessService
+  const loading = api
     .inboxMedia(chatId, messageId)
     .then((file) => `data:${file.mime};base64,${file.content}`)
   fetched.set(messageId, loading)
@@ -104,6 +105,7 @@ function fileUrl(chatId: string, messageId: string) {
 
 // A message's picture or file. A picture shows by itself; the rest is fetched when asked for.
 function MessageMedia({ chatId, message }: { chatId: string; message: InboxMessage }) {
+  const { api } = useChatEdition()
   const media = message.media
   const [url, setUrl] = useState<string | null>(null)
   const [state, setState] = useState<"idle" | "loading" | "gone">("idle")
@@ -113,7 +115,7 @@ function MessageMedia({ chatId, message }: { chatId: string; message: InboxMessa
   useEffect(() => {
     if (!isImage) return
     let live = true
-    fileUrl(chatId, messageId)
+    fileUrl(api, chatId, messageId)
       .then((found) => {
         if (live) setUrl(found)
       })
@@ -123,7 +125,7 @@ function MessageMedia({ chatId, message }: { chatId: string; message: InboxMessa
     return () => {
       live = false
     }
-  }, [chatId, messageId, isImage])
+  }, [api, chatId, messageId, isImage])
 
   if (!media) return null
   const name = media.name || KIND_WORD[media.kind]
@@ -137,7 +139,7 @@ function MessageMedia({ chatId, message }: { chatId: string; message: InboxMessa
   const open = async (save: boolean) => {
     setState("loading")
     try {
-      const found = await fileUrl(chatId, messageId)
+      const found = await fileUrl(api, chatId, messageId)
       if (save) {
         const link = document.createElement("a")
         link.href = found
@@ -249,6 +251,7 @@ function SettingsDialog({
   onClose: () => void
   onSaved: (next: InboxSettings) => void
 }) {
+  const { api, store } = useChatEdition()
   const [enabled, setEnabled] = useState(settings.enabled)
   const [businessInfo, setBusinessInfo] = useState(settings.businessInfo)
   const [instructions, setInstructions] = useState(settings.instructions)
@@ -263,7 +266,7 @@ function SettingsDialog({
     setBusy(true)
     try {
       onSaved(
-        await businessService.saveInboxSettings({
+        await api.saveInboxSettings({
           enabled,
           businessInfo: businessInfo.trim(),
           instructions: instructions.trim(),
@@ -283,7 +286,7 @@ function SettingsDialog({
   async function submitTemplate() {
     setSubmitting(true)
     try {
-      const sent = await businessService.submitCodeTemplate()
+      const sent = await api.submitCodeTemplate()
       setCodeTemplate(sent.codeTemplate)
       toast.success("أُرسل القالب إلى ميتا للاعتماد")
     } catch {
@@ -348,7 +351,9 @@ function SettingsDialog({
             maxLength={12000}
             onChange={(event) => setBusinessInfo(event.target.value)}
             placeholder={
-              "اكتبوا كل ما يسأل عنه العملاء عادة:\n- من أنتم وماذا تقدمون\n- الخدمات وأسعارها\n- أوقات العمل والعنوان\n- طرق الدفع والحجز\n- أسئلة متكررة وإجاباتها"
+              store
+                ? "اكتبوا ما يسأل عنه العملاء عادة:\n- من أنتم وماذا تبيعون\n- مدة التوصيل وتكلفته والمدن\n- سياسة الاستبدال والاسترجاع\n- طرق الدفع وأوقات العمل\n- أسئلة متكررة وإجاباتها\n(الطلبات والمنتجات والمواعيد يقرؤها المساعد بنفسه من مدار)"
+                : "اكتبوا كل ما يسأل عنه العملاء عادة:\n- من أنتم وماذا تقدمون\n- الخدمات وأسعارها\n- أوقات العمل والعنوان\n- طرق الدفع والحجز\n- أسئلة متكررة وإجاباتها"
             }
             className={area}
           />
@@ -368,41 +373,54 @@ function SettingsDialog({
             className={area}
           />
         </Field>
-        <div className="rounded-xl border border-border/70 p-3.5">
-          <p className="text-[13.5px] font-bold text-foreground">
-            بيانات العميل التي يقرؤها المساعد
-          </p>
-          <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-            حين يكتب لكم عميل، يقرأ المساعد سجل هذا العميل وحده (بحسب رقم جواله) ليجيبه عن اشتراكه
-            أو طلبه أو تذكرته. اختاروا ما يُسمح له بقراءته. لا يقرأ شيئًا ما لم تختاروه.
-          </p>
-          <div className="mt-3 grid gap-2 sm:grid-cols-2">
-            {DATA_KINDS.map(([kind, label, hint]) => (
-              <label
-                key={kind}
-                className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/60 p-2.5"
-              >
-                <input
-                  type="checkbox"
-                  checked={dataKinds.includes(kind)}
-                  onChange={() => toggleKind(kind)}
-                  className="mt-0.5 size-4 accent-[var(--primary)]"
-                />
-                <span>
-                  <span className="block text-[12.5px] font-bold text-foreground">{label}</span>
-                  <span className="block text-[11px] leading-5 text-muted-foreground">{hint}</span>
-                </span>
-              </label>
-            ))}
+        {store ? (
+          <div className="rounded-xl border border-border/70 p-3.5">
+            <p className="text-[13.5px] font-bold text-foreground">ما يقرؤه المساعد من مدار</p>
+            <ul className="mt-1.5 list-disc space-y-0.5 ps-5 text-xs leading-6 text-muted-foreground">
+              <li>طلبات العميل نفسه في سلة وزد وحالتها (بحسب رقم جواله فقط).</li>
+              <li>منتجاتكم وأسعارها والمتوفر منها، مع رابط المنتج أو رابط متجركم.</li>
+              <li>مواعيد العميل في الحجوزات، والمواعيد المتاحة ورابط الحجز.</li>
+            </ul>
           </div>
-        </div>
+        ) : (
+          <div className="rounded-xl border border-border/70 p-3.5">
+            <p className="text-[13.5px] font-bold text-foreground">
+              بيانات العميل التي يقرؤها المساعد
+            </p>
+            <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+              حين يكتب لكم عميل، يقرأ المساعد سجل هذا العميل وحده (بحسب رقم جواله) ليجيبه عن اشتراكه
+              أو طلبه أو تذكرته. اختاروا ما يُسمح له بقراءته. لا يقرأ شيئًا ما لم تختاروه.
+            </p>
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              {DATA_KINDS.map(([kind, label, hint]) => (
+                <label
+                  key={kind}
+                  className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/60 p-2.5"
+                >
+                  <input
+                    type="checkbox"
+                    checked={dataKinds.includes(kind)}
+                    onChange={() => toggleKind(kind)}
+                    className="mt-0.5 size-4 accent-[var(--primary)]"
+                  />
+                  <span>
+                    <span className="block text-[12.5px] font-bold text-foreground">{label}</span>
+                    <span className="block text-[11px] leading-5 text-muted-foreground">
+                      {hint}
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="rounded-xl border border-border/70 p-3.5">
           <label className="flex cursor-pointer items-start gap-3">
             <input
               type="checkbox"
               checked={verifyOtherNumber}
-              disabled={dataKinds.length === 0}
+              disabled={!store && dataKinds.length === 0}
               onChange={(event) => setVerifyOtherNumber(event.target.checked)}
               className="mt-1 size-4 accent-[var(--primary)]"
             />
@@ -723,9 +741,10 @@ function Thread({
   canManage: boolean
   onChanged: () => void
 }) {
-  const thread = useLoad(() => businessService.inboxThread(id), [id])
+  const { api, store } = useChatEdition()
+  const thread = useLoad(() => api.inboxThread(id), [api, id])
   // The flows an employee may start here: the ones that are switched on.
-  const flowList = useLoad(() => businessService.chatFlows().catch(() => ({ items: [] })), [])
+  const flowList = useLoad(() => api.chatFlows().catch(() => ({ items: [] })), [api])
   const flows = (flowList.data?.items ?? []).filter((flow) => flow.enabled)
   const [pickingFlow, setPickingFlow] = useState(false)
   const [text, setText] = useState("")
@@ -809,7 +828,7 @@ function Thread({
             ) : (
               <span>{channelOf(data).word}</span>
             )}
-            {data.leadId ? (
+            {store ? null : data.leadId ? (
               <Link
                 href={ROUTES.businessLead(data.leadId)}
                 className="font-semibold text-primary hover:underline"
@@ -836,7 +855,7 @@ function Thread({
                 التذكرة #{data.ticket.number}
               </Link>
             ) : null}
-            {canManage && (!data.ticket || !LIVE_TICKET.includes(data.ticket.status)) ? (
+            {canManage && !store && (!data.ticket || !LIVE_TICKET.includes(data.ticket.status)) ? (
               <button
                 type="button"
                 disabled={busy}
@@ -844,7 +863,7 @@ function Thread({
                 onClick={() =>
                   void act(async () => {
                     await businessService.openInboxTicket(id)
-                    return businessService.inboxThread(id)
+                    return api.inboxThread(id)
                   }, "فُتحت تذكرة دعم لهذه المحادثة")
                 }
               >
@@ -857,7 +876,7 @@ function Thread({
                 disabled={busy}
                 className="font-semibold text-rose-600 hover:underline disabled:opacity-60"
                 onClick={() =>
-                  void act(() => businessService.stopInboxFlow(id), "أُوقف المسار في هذه المحادثة")
+                  void act(() => api.stopInboxFlow(id), "أُوقف المسار في هذه المحادثة")
                 }
               >
                 إيقاف المسار
@@ -883,10 +902,7 @@ function Thread({
                   className="rounded-full border border-border/70 bg-card px-3 py-1 text-xs font-bold text-foreground hover:border-primary disabled:opacity-60"
                   onClick={() => {
                     setPickingFlow(false)
-                    void act(
-                      () => businessService.startInboxFlow(id, flow.id),
-                      `بدأ مسار «${flow.name}»`
-                    )
+                    void act(() => api.startInboxFlow(id, flow.id), `بدأ مسار «${flow.name}»`)
                   }}
                 >
                   {flow.name}
@@ -923,7 +939,7 @@ function Thread({
               disabled={busy}
               onClick={() =>
                 act(
-                  () => businessService.setInboxAi(id, !data.aiEnabled),
+                  () => api.setInboxAi(id, !data.aiEnabled),
                   data.aiEnabled ? "أُوقف الرد الآلي لهذه المحادثة" : "عاد الرد الآلي لهذه المحادثة"
                 )
               }
@@ -990,13 +1006,13 @@ function Thread({
                 const sending = file
                 void act(async () =>
                   sending
-                    ? businessService.attachInbox(id, {
+                    ? api.attachInbox(id, {
                         name: sending.name,
                         mime: sending.type || "application/octet-stream",
                         data: await readBase64(sending),
                         caption: body || undefined,
                       })
-                    : businessService.replyInbox(id, body)
+                    : api.replyInbox(id, body)
                 ).then((sent) => {
                   if (!sent) return
                   setText("")
@@ -1103,7 +1119,9 @@ function savedFilters(): { filter: InboxFilter; channel: InboxChannelFilter } {
 
 export function BusinessInboxPage() {
   const { can } = usePermissions()
-  const canManage = can("campaigns:manage")
+  const edition = useChatEdition()
+  const { api, store } = edition
+  const canManage = can(edition.manage)
   const [filter, setFilter] = useState<InboxFilter>("all")
   const [channel, setChannel] = useState<InboxChannelFilter>("all")
   // What was chosen last time, read once the page is in the browser.
@@ -1144,9 +1162,13 @@ export function BusinessInboxPage() {
     else toast.error(word)
     window.setTimeout(() => setChannels(true), 0)
   }, [])
-  const settings = useLoad(() => businessService.inboxSettings(), [])
+  const settings = useLoad(() => api.inboxSettings(), [api])
   const usage = settings.data?.aiUsage ?? null
-  const list = useLoad(() => businessService.inbox(filter, channel), [filter, channel])
+  // A store's conversations are WhatsApp only.
+  const list = useLoad(
+    () => api.inbox(filter, store ? "all" : channel),
+    [api, store, filter, channel]
+  )
 
   const reload = list.reload
   useEffect(() => {
@@ -1162,7 +1184,11 @@ export function BusinessInboxPage() {
     <>
       <PageHeader
         title="المحادثات"
-        description="كل من يراسل منشأتكم على واتساب وماسنجر وإنستغرام في مكان واحد، بردّ فريقكم أو بالرد الآلي."
+        description={
+          store
+            ? "كل من يراسل متجركم على واتساب في مكان واحد. المساعد الذكي يرد من طلبات العميل ومنتجاتكم ومواعيده، ويحوّل لفريقكم متى لزم."
+            : "كل من يراسل منشأتكم على واتساب وماسنجر وإنستغرام في مكان واحد، بردّ فريقكم أو بالرد الآلي."
+        }
       >
         {settings.data ? (
           <Pill tone={settings.data.enabled ? "good" : "neutral"}>
@@ -1174,9 +1200,11 @@ export function BusinessInboxPage() {
             {formatNumber(usage.used)} / {formatNumber(usage.limit)} محادثة آلية هذا الشهر
           </Pill>
         ) : null}
-        <AppButton variant="outline" icon={<Plug />} onClick={() => setChannels(true)}>
-          القنوات
-        </AppButton>
+        {store ? null : (
+          <AppButton variant="outline" icon={<Plug />} onClick={() => setChannels(true)}>
+            القنوات
+          </AppButton>
+        )}
         {canManage ? (
           <AppButton
             variant="outline"
@@ -1207,7 +1235,9 @@ export function BusinessInboxPage() {
           </p>
           {canManage ? (
             <AppButton size="sm" variant={usage.reached ? "default" : "outline"} asChild>
-              <Link href={ROUTES.businessPlans}>محادثات إضافية أو باقة أكبر</Link>
+              <Link href={edition.routes.morePack}>
+                {store ? "شراء 1,000 محادثة إضافية" : "محادثات إضافية أو باقة أكبر"}
+              </Link>
             </AppButton>
           ) : null}
         </div>
@@ -1221,29 +1251,33 @@ export function BusinessInboxPage() {
             </span>
             <p className="text-base font-extrabold text-foreground">اربطوا قناة أولًا</p>
             <p className="max-w-md text-sm leading-6 text-muted-foreground">
-              المحادثات تصل من رقم واتساب منشأتكم، ومن صفحتكم على فيسبوك وحسابكم على إنستغرام. بعد
-              الربط تظهر هنا كل رسالة تصل، ويمكن للمساعد الآلي الرد عليها.
+              {store
+                ? "المحادثات تصل من رقم واتساب متجركم. بعد الربط تظهر هنا كل رسالة تصل، ويرد عليها المساعد الذكي."
+                : "المحادثات تصل من رقم واتساب منشأتكم، ومن صفحتكم على فيسبوك وحسابكم على إنستغرام. بعد الربط تظهر هنا كل رسالة تصل، ويمكن للمساعد الآلي الرد عليها."}
             </p>
             <div className="flex flex-wrap justify-center gap-2">
               <AppButton asChild>
                 <Link href={ROUTES.settingsWhatsApp}>ربط رقم واتساب</Link>
               </AppButton>
-              <AppButton variant="outline" onClick={() => setChannels(true)}>
-                ربط ماسنجر وإنستغرام
-              </AppButton>
+              {store ? null : (
+                <AppButton variant="outline" onClick={() => setChannels(true)}>
+                  ربط ماسنجر وإنستغرام
+                </AppButton>
+              )}
             </div>
           </div>
         </Panel>
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                ["all", "كل القنوات"],
-                ["whatsapp", "واتساب"],
-                ["messenger", "ماسنجر"],
-                ["instagram", "إنستغرام"],
-              ] as const
+            {(store
+              ? []
+              : ([
+                  ["all", "كل القنوات"],
+                  ["whatsapp", "واتساب"],
+                  ["messenger", "ماسنجر"],
+                  ["instagram", "إنستغرام"],
+                ] as const)
             ).map(([key, label]) => {
               const count = list.data?.channels?.[key]
               return (
@@ -1253,7 +1287,7 @@ export function BusinessInboxPage() {
                 </Chip>
               )
             })}
-            <span className="mx-1 h-5 w-px bg-border" aria-hidden />
+            {store ? null : <span className="mx-1 h-5 w-px bg-border" aria-hidden />}
             {(
               [
                 ["all", "الكل", counts?.all],
@@ -1322,7 +1356,7 @@ export function BusinessInboxPage() {
 
       <ChannelsDialog
         key={channels ? "channels-open" : "channels-closed"}
-        open={channels}
+        open={channels && !store}
         onClose={() => setChannels(false)}
         whatsapp={settings.data?.connected === true}
         canManage={canManage}

@@ -8,6 +8,11 @@ import { IdentityError } from "../application/errors/IdentityError"
 import type { PostgresDatabase } from "../infrastructure/postgres/database"
 import { loadOrganizationEntitlements } from "../subscriptions/entitlements"
 import type { AiAllowance, AiTokens } from "./ai-usage"
+
+// The AI answers in the inbox with a Madar Business package that has it, or with the WhatsApp
+// app's AI package in Madar One.
+const aiInPlan = (plan: { businessAi: boolean; whatsappAi?: boolean }) =>
+  plan.businessAi || plan.whatsappAi === true
 import type { GraphAuth } from "../whatsapp/cloud-api"
 import {
   downloadMedia,
@@ -411,6 +416,8 @@ export interface InboxDeps {
       kinds: CustomerDataKind[]
     ): Promise<CustomerContext>
     knows(organizationId: string, phone: string): Promise<boolean>
+    // The customer's record is read whatever the kinds chosen (a Madar One store's AI).
+    always?(organizationId: string): Promise<boolean>
   } | null
   // How much of the AI the company's package allows in a month, and what each reply cost
   // (business/ai-usage.ts).
@@ -1545,7 +1552,7 @@ export class BusinessInboxService {
       [organizationId]
     )
     if (settings.rows[0]?.enabled !== true) return "off"
-    if (!(await loadOrganizationEntitlements(this.db, organizationId)).businessAi) return "off"
+    if (!aiInPlan(await loadOrganizationEntitlements(this.db, organizationId))) return "off"
     // The month's AI conversations are used up: the flow goes on without the AI's line.
     if (this.deps.aiUsage && !(await this.deps.aiUsage.canAnswer(organizationId, conversationId))) {
       return "off"
@@ -1609,7 +1616,7 @@ export class BusinessInboxService {
     )
     if (settings.rows[0]?.enabled !== true) return
     // Turned on under a package that had it, and the company is on a smaller one now.
-    if (!(await loadOrganizationEntitlements(this.db, organizationId)).businessAi) return
+    if (!aiInPlan(await loadOrganizationEntitlements(this.db, organizationId))) return
     const row = await this.conversation(organizationId, conversationId)
     if (row.ai_enabled !== true) return
     // Handed to a person already, who hasn't answered yet: the AI goes on answering what the
@@ -1654,7 +1661,12 @@ export class BusinessInboxService {
     // a number they proved theirs with a code, and by the potential customer the conversation is
     // tied to.
     const kinds = customerDataKinds(settings.rows[0].data_kinds)
-    const data = kinds.length > 0 ? (this.deps.customerData ?? null) : null
+    // A Madar One store's AI always reads the customer's own orders and bookings (it has no
+    // choice of kinds); a Madar Business company says what its AI may read.
+    const always = this.deps.customerData?.always
+      ? await this.deps.customerData.always(organizationId).catch(() => false)
+      : false
+    const data = kinds.length > 0 || always ? (this.deps.customerData ?? null) : null
     const own = channelOf(row) === "whatsapp" ? String(row.contact_key) : null
     const proven =
       row.linked_phone &&

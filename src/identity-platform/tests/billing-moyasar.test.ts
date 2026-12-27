@@ -32,7 +32,8 @@ async function tierPackage(
   const pkg = catalog
     .find((entry) => entry.application === application)!
     .packages.find((entry) => entry.legacyPlanTier === tier)!
-  return { packageId: pkg.id, interval: "monthly" as const, price: pkg.monthlyPriceHalalas! }
+  // Madar One is sold by the year (pricing/service.ts yearlyOnly).
+  return { packageId: pkg.id, interval: "yearly" as const, price: pkg.yearlyPriceHalalas! }
 }
 
 async function checkout(application: PurchasableApplication, tier: "starter" | "growth" | "pro") {

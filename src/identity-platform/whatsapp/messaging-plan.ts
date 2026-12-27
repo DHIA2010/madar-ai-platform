@@ -27,6 +27,8 @@ export interface WhatsAppMessagingPlan {
   customReports: boolean
   // WhatsApp campaigns.
   campaigns: boolean
+  // The AI package: the chat inbox, the AI's replies and the conversation flows.
+  ai: boolean
   // The old add-on still running: when it ends.
   addonUntil: string | null
   // Free use from before the app: when it ends (null when none, or it has ended).
@@ -43,6 +45,14 @@ export const WHATSAPP_ERRORS = {
       403,
       "business",
       "Sending from your own WhatsApp number needs the WhatsApp messaging app.",
+      { application: "whatsapp" }
+    ),
+  aiRequired: () =>
+    new IdentityError(
+      "WHATSAPP_AI_REQUIRED",
+      403,
+      "business",
+      "The chat inbox and its AI are in the AI package of the WhatsApp messaging app.",
       { application: "whatsapp" }
     ),
   campaignsRequired: () =>
@@ -88,9 +98,11 @@ export class WhatsAppMessagingAccess {
     const subscribed = appOn(settingsRow.rows[0]?.settings ?? {})
     const graceEnd = graceRow.rows[0] ? toIso(graceRow.rows[0].until) : null
     const graceUntil = graceEnd && new Date(graceEnd).getTime() > now.getTime() ? graceEnd : null
-    const advanced = subscribed
-      ? (await loadOrganizationEntitlements(this.db, organizationId)).whatsappCampaigns
-      : false
+    const entitlements = subscribed
+      ? await loadOrganizationEntitlements(this.db, organizationId)
+      : null
+    const advanced = entitlements?.whatsappCampaigns === true
+    const ai = entitlements?.whatsappAi === true
     return {
       subscribed,
       autoSend: subscribed || addon !== null || graceUntil !== null,
@@ -101,6 +113,7 @@ export class WhatsAppMessagingAccess {
         graceUntil !== null ||
         (settingsRow.rows[0]?.settings?.edition === "business" &&
           (await loadOrganizationEntitlements(this.db, organizationId)).businessPro),
+      ai,
       addonUntil: addon?.currentPeriodEnd ?? null,
       graceUntil,
     }
@@ -108,6 +121,10 @@ export class WhatsAppMessagingAccess {
 
   async requireAutoSend(organizationId: string): Promise<void> {
     if (!(await this.plan(organizationId)).autoSend) throw WHATSAPP_ERRORS.appRequired()
+  }
+
+  async requireAi(organizationId: string): Promise<void> {
+    if (!(await this.plan(organizationId)).ai) throw WHATSAPP_ERRORS.aiRequired()
   }
 
   async requireCampaigns(organizationId: string): Promise<void> {

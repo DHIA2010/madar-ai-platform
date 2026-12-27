@@ -25,6 +25,11 @@ export { BusinessPaymentsPage } from "./components/payments-page"
 export { BusinessPlansPage } from "./components/plans-page"
 export { BusinessReportPage } from "./components/reports-page"
 export { BusinessSearchPage } from "./components/search-page"
+export {
+  StoreChatFlowEditorPage,
+  StoreChatFlowsPage,
+  StoreInboxPage,
+} from "./components/store-chat"
 export { BusinessSubscriptionsPage } from "./components/subscriptions-page"
 export { BusinessTeamPage } from "./components/team-page"
 export { BusinessTicketPage } from "./components/ticket-page"

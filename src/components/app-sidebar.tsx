@@ -58,6 +58,7 @@ import {
   ListTree,
   Lock,
   Megaphone,
+  MessagesSquare,
   Palette,
   QrCode,
   UtensilsCrossed,
@@ -86,6 +87,7 @@ import {
   Warehouse,
   WashingMachine,
   Wrench,
+  Workflow,
 } from "lucide-react"
 import { ScrollArea } from "./ui/scroll-area"
 import { useDeliveryOrderAlerts } from "@/features/delivery"
@@ -500,6 +502,19 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
         { title: t("customersList"), url: ROUTES.customers, icon: <List /> },
         // Offers to customers on WhatsApp, from the business's own connected number.
         { title: t("whatsappCampaigns"), url: ROUTES.whatsappCampaigns, icon: <Megaphone /> },
+      ],
+    },
+    {
+      // The WhatsApp app's AI package: the store's conversations and its flows (the pages
+      // invite a store without the package to it).
+      title: t("whatsappChat"),
+      url: ROUTES.whatsappInbox,
+      icon: <MessagesSquare className="text-emerald-600" />,
+      permission: "customers:view",
+      applications: ["whatsapp"],
+      items: [
+        { title: t("whatsappInbox"), url: ROUTES.whatsappInbox, icon: <MessagesSquare /> },
+        { title: t("whatsappFlows"), url: ROUTES.whatsappChatFlows, icon: <Workflow /> },
       ],
     },
     {

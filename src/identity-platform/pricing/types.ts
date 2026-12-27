@@ -29,6 +29,9 @@ export interface PackageEntitlements {
   invoicing?: boolean
   // WhatsApp campaigns (the WhatsApp messaging app's advanced package).
   whatsappCampaigns?: boolean
+  // The WhatsApp app's AI package (Madar One): the chat inbox, the AI's replies and the
+  // conversation flows, made for a store and a booking business.
+  whatsappAi?: boolean
   // Madar Business's own plan: shown to and bought by Madar Business only, never Madar One
   // (see PricingService.getCatalog).
   businessEdition?: boolean
