@@ -267,6 +267,9 @@ export async function loadOrganizationEntitlements(
       merged.businessAi = true
       channelLimits.push(Infinity)
     }
+    // Suppliers, purchases and expenses are part of every cashier package, whatever it is
+    // (decided 28 December 2026): they are no longer apps of their own.
+    if (row.application === "pos") merged.procurement = true
     // The CRM app: Madar's own CRM and everything sales; its الاحترافية package says crmPro.
     if (row.application === "crm") merged.businessSales = true
     // Madar Complete is every app, the CRM's الاحترافية with them -- once the CRM is shown

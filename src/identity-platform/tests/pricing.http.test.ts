@@ -199,6 +199,11 @@ describe("pricing: the marketplace shows and checkout charges exactly what staff
       ],
     })
     await call("PUT", "/v1/platform-admin/pricing/expenses/mode", staff.token, { mode: "fixed" })
+    // Expenses come with the cashier now and are hidden from the apps page: Madar Admin shows
+    // them again to sell them here.
+    await database.query(
+      `update platform_app_pricing set is_visible = true where application = 'expenses'`
+    )
 
     const yearly = await call<{ amount: number }>(
       "POST",
@@ -513,12 +518,13 @@ describe("pricing: the marketplace shows and checkout charges exactly what staff
       [org]
     )
 
-    // POS أساسي: cash movements and shift reports, but none of the نمو features.
+    // POS أساسي: cash movements and shift reports, suppliers, purchases and expenses (every
+    // cashier package has them), but none of the other نمو features.
     await grant("pos", "starter")
     expect(await entitlements()).toMatchObject({
       shiftCash: true,
       customRoles: false,
-      procurement: false,
+      procurement: true,
       customReports: false,
     })
     expect(await createRole()).toMatchObject({
@@ -526,7 +532,7 @@ describe("pricing: the marketplace shows and checkout charges exactly what staff
       body: { code: "PLAN_FEATURE_NOT_INCLUDED" },
     })
     expect((await cashMovement()).body.code).not.toBe("PLAN_FEATURE_NOT_INCLUDED")
-    expect((await suppliers()).status).toBe(403)
+    expect((await suppliers()).status).not.toBe(403)
 
     // POS نمو: roles, suppliers/purchases/expenses -- but not custom reports.
     await grant("pos", "growth")
@@ -689,6 +695,10 @@ describe("pricing: the marketplace shows and checkout charges exactly what staff
       mode: "free",
       freeDays: 365,
     })
+    // Shown again by Madar Admin (expenses come with the cashier and start hidden).
+    await database.query(
+      `update platform_app_pricing set is_visible = true where application = 'expenses'`
+    )
     // A free app can't be bought.
     const expensesPackage = (
       await call<PricingEntry[]>("GET", "/v1/platform-admin/pricing", staff.token)

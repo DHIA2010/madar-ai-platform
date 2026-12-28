@@ -125,6 +125,9 @@ export function activeOffer(pkg: PlatformPackage, now: Date = new Date()): Packa
   return pkg.offer
 }
 
+// Applications written hidden when first seeded (Madar Admin can show them later).
+const HIDDEN_AT_START = new Set<string>(["crm", "procurement", "expenses", "invoicing"])
+
 const purchaseUnavailable = (message: string) => ERRORS.conflict("PACKAGE_NOT_PURCHASABLE", message)
 
 // What one branch beyond the included one costs on this package for the period -- null when the
@@ -156,8 +159,9 @@ export class PricingService {
           `INSERT INTO platform_app_pricing (application, pricing_mode, is_visible) VALUES ($1, $2, $3)
            ON CONFLICT (application) DO NOTHING`,
           // The CRM app starts hidden (the user's decision, 27 December 2026): Madar Admin shows
-          // it when it is ready to sell.
-          [application, defaults.mode, application !== "crm"]
+          // it when it is ready to sell. Suppliers & purchases, expenses and business invoices
+          // come with the cashier's packages instead (28 December 2026).
+          [application, defaults.mode, !HIDDEN_AT_START.has(application)]
         )
         for (const [index, pkg] of defaults.packages.entries()) {
           await this.db.query(
@@ -314,11 +318,23 @@ export class PricingService {
     seats?: number | null
     // Modules bought with the package (add-on codes).
     addons?: string[] | null
+    // The buyer: an application Madar Admin hid is still renewed by an account already on it.
+    organizationId?: string
   }): Promise<ResolvedPurchase> {
     const pricing = (await this.getCatalog({ includeInactive: false, audience: "all" })).find(
       (entry) => entry.application === input.application
     )
-    if (!pricing || !pricing.visible || pricing.mode === "contact") {
+    const hiddenButHeld =
+      pricing !== undefined &&
+      !pricing.visible &&
+      input.organizationId !== undefined &&
+      (
+        await this.db.query(
+          `SELECT 1 FROM organization_subscriptions WHERE organization_id = $1 AND application = $2`,
+          [input.organizationId, input.application]
+        )
+      ).rows.length > 0
+    if (!pricing || (!pricing.visible && !hiddenButHeld) || pricing.mode === "contact") {
       throw purchaseUnavailable("This application isn't sold online -- contact Madar.")
     }
     if (pricing.mode === "free") {

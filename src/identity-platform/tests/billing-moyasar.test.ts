@@ -479,6 +479,10 @@ describe("Madar Admin's offers (العروض)", () => {
 
   it("sells Blue Friday: two years of the dearest cashier package with Accounting, Promotions and the daily report", async () => {
     const { offers, billing } = withOffers()
+    // Taken off sale on 28 December 2026; Madar Admin switches it back on.
+    await database.query(
+      `update platform_offers set is_active = true where id = 'b0f00000-0000-4000-8000-000000000001'`
+    )
     const [offer] = await offers.list({ availableOnly: true })
     const catalog = await pricing.getCatalog({ includeInactive: false })
     const dearest = [...catalog.find((entry) => entry.application === "pos")!.packages].sort(

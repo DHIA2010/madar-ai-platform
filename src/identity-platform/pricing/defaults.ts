@@ -76,10 +76,13 @@ const POS_PACKAGES: DefaultPackage[] = [
       "العمل بدون إنترنت",
       "إدارة الورديات وحركات النقد وتقاريرها",
       "إدارة المخزون والعملاء",
+      "الموردون والمشتريات والمصروفات",
       "التقارير الجاهزة",
     ],
     {
-      entitlements: { shiftCash: true },
+      // Suppliers, purchases and expenses are part of every cashier package (decided 28
+      // December 2026): they are no longer apps of their own.
+      entitlements: { shiftCash: true, procurement: true },
       // Two years for 1,699 instead of 2 x 1,490. Migration 169 gave the same offer to
       // environments that already had pricing.
       offer: { title: "عرض السنتين", priceHalalas: sar(1699), years: 2, endsOn: null },
@@ -94,7 +97,6 @@ const POS_PACKAGES: DefaultPackage[] = [
       "فرعان (فروع إضافية بـ 99 ر.س/شهر)",
       "أجهزة كاشير غير محدودة في كل فرع",
       "الأدوار والصلاحيات المخصصة",
-      "الموردون والمشتريات والمصروفات",
       "قارئ فواتير المشتريات بالذكاء الاصطناعي",
     ],
     {
@@ -112,7 +114,7 @@ const POS_PACKAGES: DefaultPackage[] = [
       "3 فروع (فروع إضافية بـ 99 ر.س/شهر)",
       "أجهزة كاشير غير محدودة في كل فرع",
       "التقارير المخصصة",
-      "تطبيق الفواتير وعروض الأسعار",
+      "فواتير الأعمال وعروض الأسعار",
       "دعم بأولوية",
     ],
     {

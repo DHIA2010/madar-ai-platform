@@ -76,7 +76,10 @@ export class MoyasarBillingService {
   ): Promise<CreateCheckoutIntentResult> {
     // The amount comes from the package's current price in Madar Admin -- never from the client.
     // A "contact us" application, an inactive package, or a period with no price is refused here.
-    const purchase = await this.pricing.resolvePurchase(input)
+    const purchase = await this.pricing.resolvePurchase({
+      ...input,
+      organizationId: actor.organizationId,
+    })
     await this.pricing.assertPurchaseAllowed(actor.organizationId, purchase)
     // A per-user package is bought for the whole team at least.
     await new SeatAllowanceService(this.db, this.pricing).assertCoversTeam(

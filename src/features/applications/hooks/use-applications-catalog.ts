@@ -207,11 +207,13 @@ export function useApplicationsCatalog() {
         subscriptionStatus: statusById[application.id] ?? application.subscriptionStatus,
         includedInPlan: includedInPlan.has(application.category),
       }))
-      // Apps Madar Admin hid stay listed only for customers who already have (or requested) them.
+      // Apps Madar Admin hid stay listed only for customers who already have (or requested) them
+      // on their own -- not when their plan brings them (suppliers, purchases, expenses and
+      // business invoices are part of the cashier's packages).
       .filter(
         (application) =>
           pricingByApplication.get(application.category)?.visible !== false ||
-          application.subscriptionStatus !== "not_subscribed"
+          (application.subscriptionStatus !== "not_subscribed" && !application.includedInPlan)
       )
     if (query.length === 0) {
       return withCurrentStatus

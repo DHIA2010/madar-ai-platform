@@ -4891,7 +4891,10 @@ export function createIdentityApiServer(
           return send(503, { code: "PRICING_UNAVAILABLE", message: "Pricing is unavailable." })
         }
         const body = couponQuoteSchema.parse(await readJsonBody(request))
-        const purchase = await pricingService.resolvePurchase(body)
+        const purchase = await pricingService.resolvePurchase({
+          ...body,
+          organizationId: actor.organizationId,
+        })
         return send(
           200,
           await couponService.quote({
@@ -6712,6 +6715,7 @@ export function createIdentityApiServer(
           application: payload.application,
           packageId: payload.packageId,
           interval: payload.interval,
+          organizationId,
         })
         await pricingService.assertPurchaseAllowed(organizationId, purchase)
         // A package sold per user is paid by card, where the team's size is chosen: a transfer
