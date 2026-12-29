@@ -280,6 +280,31 @@ describe("Salla App Store install (app.store.authorize webhook + connect-intent 
     )
     expect(secondClaimResponse.status).toBe(500)
 
+    // Deleting the connection of a store installed from the app market: its install row still
+    // points at the connection, which the database refused (seen live on 29 December 2026). The
+    // install row is kept, detached.
+    const connection = await database.query<{ id: string }>(
+      `select id from salla_oauth_connections where provider_account_id = $1`,
+      ["445566"]
+    )
+    const deleteResponse = await fetch(`${baseUrl}/v1/integrations/${connection.rows[0]!.id}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${login.session.accessToken}` },
+    })
+    expect(deleteResponse.status).toBe(204)
+    expect(
+      (
+        await database.query(`select id from salla_oauth_connections where id = $1`, [
+          connection.rows[0]!.id,
+        ])
+      ).rows
+    ).toHaveLength(0)
+    const installs = await database.query<{ claimed_connection_id: string | null }>(
+      `select claimed_connection_id from salla_marketplace_installs`
+    )
+    expect(installs.rows).toHaveLength(1)
+    expect(installs.rows[0]?.claimed_connection_id).toBeNull()
+
     mock.mockRestore()
   })
 

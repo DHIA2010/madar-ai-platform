@@ -687,6 +687,17 @@ export class SallaOAuthRepository
       values: [connectionId],
     })
 
+    // A store installed from Salla's app market is recorded in salla_marketplace_installs, which
+    // still points at this connection (claimed_connection_id) -- deleting the connection without
+    // clearing that first is refused by the database (seen live on 29 December 2026: "حدث خطأ في
+    // الخادم" on every delete of such a store). The install row is kept as the record of the
+    // install; it is only detached. Same as zid-oauth/repository.ts.
+    await this.db.query({
+      name: "salla-marketplace-install-clear-claimed-connection",
+      text: "UPDATE salla_marketplace_installs SET claimed_connection_id = NULL WHERE claimed_connection_id = $1",
+      values: [connectionId],
+    })
+
     await this.db.query({
       name: "salla-oauth-delete-connection",
       text: "DELETE FROM salla_oauth_connections WHERE id = $1",
