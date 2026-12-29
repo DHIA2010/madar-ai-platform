@@ -248,4 +248,27 @@ export class SallaSyncRepository {
 
     return result.rows.map(mapRecord)
   }
+
+  // One stored record's payload as last fetched from Salla, or null when it was never stored.
+  async findRecordPayload(
+    connectionId: string,
+    entityType: string,
+    entityId: string
+  ): Promise<Record<string, unknown> | null> {
+    const result = await this.db.query<{ payload: Record<string, unknown> }>(
+      `select payload from salla_records
+        where connection_id = $1 and entity_type = $2 and entity_id = $3`,
+      [connectionId, entityType, entityId]
+    )
+    return result.rows[0]?.payload ?? null
+  }
+
+  // Takes out a record the store removed (a product.deleted / order.deleted webhook).
+  async removeRecord(connectionId: string, entityType: string, entityId: string) {
+    await this.db.query(
+      `delete from salla_records
+        where connection_id = $1 and entity_type = $2 and entity_id = $3`,
+      [connectionId, entityType, entityId]
+    )
+  }
 }

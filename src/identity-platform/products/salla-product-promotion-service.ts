@@ -102,6 +102,25 @@ export class SallaProductPromotionService {
     )
   }
 
+  // The store removed this product (a product.deleted webhook). The Madar product Madar itself
+  // made from it goes with it; one the merchant linked by hand is theirs and stays, only
+  // unlinked. Same rule as ZidProductPromotionService.removeDeleted.
+  async removeDeleted(organizationId: string, payload: SallaProductApiPayload): Promise<void> {
+    const sallaIds = [String(payload.id), ...(payload.skus ?? []).map((sku) => String(sku.id))]
+    const links = await this.linksService.findLinksForSallaIds(organizationId, sallaIds)
+    const autoProductIds = new Set(
+      links.filter((link) => link.createdByUserId === null).map((link) => link.productId)
+    )
+    for (const productId of autoProductIds) {
+      try {
+        await this.catalogService.delete(organizationId, productId)
+      } catch (error) {
+        if (!(error instanceof IdentityError && error.code === "PRODUCT_NOT_FOUND")) throw error
+      }
+    }
+    await this.linksService.removeLinksBySallaIds(organizationId, sallaIds)
+  }
+
   private async updateAndRelink(
     organizationId: string,
     productId: string,

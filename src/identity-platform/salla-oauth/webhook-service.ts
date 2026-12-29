@@ -21,10 +21,10 @@ export interface SallaWebhookPayload {
 // record (never what's inside the event's own payload), mapping a new event here is purely about
 // widening which triggers cause that re-fetch, not about any field-shape concern.
 //
-// Deliberately not mapped: order.deleted/product.deleted (upsertRecords only ever inserts/
-// updates -- a delete-shaped event needs a distinct branch, flagged as follow-up work, not built
-// here) and every shipping/coupon/store/cart/invoice/special-offer/review event (outside the
-// products/orders/customers scope salla_records models at all today).
+// order.deleted/product.deleted have their own list and branch below (the record is removed, not
+// fetched again). Deliberately not mapped: every shipping/coupon/store/cart/invoice/
+// special-offer/review event (outside the products/orders/customers scope salla_records models
+// at all today).
 //
 // product.updated is mapped per explicit instruction, covering name/SKU/cost/quantity changes --
 // Salla's docs show it struck through with no description and no OTHER documented event exists
@@ -49,6 +49,8 @@ const SALLA_EVENT_TO_ENTITY_TYPE: Record<string, "products" | "orders" | "custom
   "product.price.updated": "products",
   "product.status.updated": "products",
   "product.quantity.low": "products",
+  // A product back in stock (seen live on 29 December 2026, sent beside product.created).
+  "product.available": "products",
   "product.image.updated": "products",
   "product.category.updated": "products",
   "product.brand.updated": "products",
@@ -57,6 +59,16 @@ const SALLA_EVENT_TO_ENTITY_TYPE: Record<string, "products" | "orders" | "custom
   "customer.created": "customers",
   "customer.updated": "customers",
 }
+
+// The store removed something: the record is taken out instead of fetched again (there is
+// nothing left to fetch).
+const SALLA_REMOVED_EVENT_TO_ENTITY_TYPE: Record<string, "products" | "orders"> = {
+  "product.deleted": "products",
+  "order.deleted": "orders",
+}
+
+// How many of one order's products are fetched again for their stock.
+const MAX_ORDER_PRODUCTS_REFRESHED = 50
 
 // Per-entity-type date candidates, mirroring sync-service.ts's own per-entity calls to
 // toRecordDate exactly -- a webhook-written row and a later poll-written row for the same
@@ -123,7 +135,8 @@ export class SallaWebhookService {
       return
     }
 
-    const entityType = SALLA_EVENT_TO_ENTITY_TYPE[payload.event]
+    const removedType = SALLA_REMOVED_EVENT_TO_ENTITY_TYPE[payload.event]
+    const entityType = SALLA_EVENT_TO_ENTITY_TYPE[payload.event] ?? removedType
     // Unhandled event type -- ack-but-no-op at the route level, same as Moyasar's non-payment_paid
     // event types. Not every event Salla can send is one this sync models.
     if (!entityType) {
@@ -131,11 +144,11 @@ export class SallaWebhookService {
       return
     }
 
-    const target = await this.oauthRepository.findWebhookTargetByStoreId(String(payload.merchant))
+    const targets = await this.oauthRepository.findWebhookTargetsByStoreId(String(payload.merchant))
     // Unknown/disconnected store -- ack-but-no-op. Never a 4xx/5xx here: a store that disconnected
     // yesterday can still have in-flight deliveries, and this must never look like a failure to
     // Salla (which could trigger its own retry/backoff or auto-disable-on-repeated-failure).
-    if (!target) {
+    if (targets.length === 0) {
       console.log("salla.webhook_store_unknown", { merchant: payload.merchant })
       return
     }
@@ -143,11 +156,36 @@ export class SallaWebhookService {
     const entityId = String((payload.data as { id?: unknown })?.id ?? "")
     if (!entityId) return
 
+    // Each Madar account connected to the store gets the update through its own connection; one
+    // that fails (its access cancelled by a reinstall) never stops the others.
+    for (const target of targets) {
+      const work = removedType
+        ? this.removeDeleted(target, removedType, entityId, payload.data)
+        : this.deliver(target, payload.event, entityType, entityId)
+      await work.catch((error: unknown) => {
+        console.error("salla.webhook_delivery_failed", {
+          connectionId: target.connectionId,
+          entityType,
+          entityId,
+          error,
+        })
+      })
+    }
+  }
+
+  // One store update, written into one connection's records: the entity is fetched again from
+  // Salla with that connection's own access.
+  private async deliver(
+    target: Awaited<ReturnType<SallaOAuthRepository["findWebhookTargetsByStoreId"]>>[number],
+    event: string,
+    entityType: "products" | "orders" | "customers",
+    entityId: string
+  ): Promise<void> {
     // A component the merchant turned off isn't updated -- see integrations/sync-components.ts.
     const components = await this.syncRepository.findSyncComponents(target.connectionId)
     if (!components[entityType]) {
       console.log("salla.webhook_component_disabled", {
-        event: payload.event,
+        event,
         entityType,
         entityId,
       })
@@ -185,6 +223,7 @@ export class SallaWebhookService {
         entityType,
         entityId,
         status: response.status,
+        connectionId: target.connectionId,
       })
       return
     }
@@ -194,9 +233,20 @@ export class SallaWebhookService {
     // GET /orders/{id} has no items (the GET /orders list the poll sync uses does), so an order a
     // webhook re-fetched showed no products -- add them in the list's own {name, quantity,
     // thumbnail} shape. A failed items fetch keeps the order without them rather than dropping it.
-    if (entityType === "orders" && !Array.isArray(body.data.items)) {
+    let orderProductIds: string[] = []
+    if (entityType === "orders") {
       const items = await this.fetchOrderItems(entityId, accessToken)
-      if (items) body.data = { ...body.data, items }
+      if (items) {
+        orderProductIds = [
+          ...new Set(items.map((item) => item.productId).filter((id): id is string => id !== null)),
+        ]
+        if (!Array.isArray(body.data.items)) {
+          body.data = {
+            ...body.data,
+            items: items.map(({ name, quantity, thumbnail }) => ({ name, quantity, thumbnail })),
+          }
+        }
+      }
     }
 
     // salla_records' own (connection_id, entity_type, entity_id) unique constraint is what makes
@@ -215,7 +265,7 @@ export class SallaWebhookService {
         },
       ],
     })
-    console.log("salla.webhook_synced", { event: payload.event, entityType, entityId })
+    console.log("salla.webhook_synced", { event, entityType, entityId })
 
     // Auto-promotes/reverse-syncs the linked native product (see SallaProductPromotionService) --
     // best-effort, a failure here must never fail the webhook's own 200 ack to Salla.
@@ -230,13 +280,102 @@ export class SallaWebhookService {
           console.error("salla.product_promotion_failed", { entityId, error })
         })
     }
+
+    // An order takes stock out of its products in Salla (a cancelled or refunded one puts it
+    // back), and Salla sends no product event of its own for that: fetch each product on the
+    // order again so its quantity in Madar follows. Skipped when the merchant turned products off.
+    if (entityType === "orders" && orderProductIds.length > 0 && components.products) {
+      for (const productId of orderProductIds.slice(0, MAX_ORDER_PRODUCTS_REFRESHED)) {
+        await this.refreshProduct(target, productId, accessToken).catch((error: unknown) => {
+          console.error("salla.webhook_order_product_refresh_failed", { productId, error })
+        })
+      }
+    }
+  }
+
+  // One product fetched again from Salla and stored, with its linked Madar product updated.
+  private async refreshProduct(
+    target: Awaited<ReturnType<SallaOAuthRepository["findWebhookTargetsByStoreId"]>>[number],
+    productId: string,
+    accessToken: string
+  ): Promise<void> {
+    const response = await fetch(
+      `${this.apiBaseUrl.replace(/\/$/, "")}/products/${encodeURIComponent(productId)}`,
+      { headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" } }
+    )
+    if (!response.ok) {
+      console.error("salla.webhook_order_product_refresh_failed", {
+        productId,
+        status: response.status,
+      })
+      return
+    }
+    const body = (await response.json()) as { data?: Record<string, unknown> }
+    if (!body.data) return
+    await this.syncRepository.upsertRecords({
+      connectionId: target.connectionId,
+      customerId: target.customerId,
+      records: [
+        {
+          entityType: "products",
+          entityId: productId,
+          recordDate: recordDateFor("products", body.data),
+          payload: body.data,
+        },
+      ],
+    })
+    if (this.promotionService) {
+      await this.promotionService.promoteOrSync(
+        target.organizationId,
+        target.workspaceId,
+        body.data as unknown as SallaProductApiPayload
+      )
+    }
+    console.log("salla.webhook_order_product_refreshed", { productId })
+  }
+
+  // The store removed a product or an order: its record goes, and for a product the Madar
+  // product Madar made from it (see SallaProductPromotionService.removeDeleted).
+  private async removeDeleted(
+    target: Awaited<ReturnType<SallaOAuthRepository["findWebhookTargetsByStoreId"]>>[number],
+    entityType: "products" | "orders",
+    entityId: string,
+    eventData: Record<string, unknown>
+  ): Promise<void> {
+    if (entityType === "products" && this.promotionService) {
+      const saved = await this.syncRepository.findRecordPayload(
+        target.connectionId,
+        "products",
+        entityId
+      )
+      await this.promotionService
+        .removeDeleted(target.organizationId, {
+          ...(saved ?? eventData),
+          id: entityId,
+        } as SallaProductApiPayload)
+        .catch((error: unknown) => {
+          console.error("salla.product_delete_failed", { entityId, error })
+        })
+    }
+    await this.syncRepository.removeRecord(target.connectionId, entityType, entityId)
+    console.log("salla.webhook_removed", {
+      entityType,
+      entityId,
+      connectionId: target.connectionId,
+    })
   }
 
   // GET /orders/items?order_id= -- null when the request fails, so the caller keeps the order.
+  // productId is the item's product in the store (for the stock refresh), when Salla names it.
   private async fetchOrderItems(
     orderId: string,
     accessToken: string
-  ): Promise<Array<{ name: string; quantity: number; thumbnail: string | null }> | null> {
+  ): Promise<Array<{
+    name: string
+    quantity: number
+    thumbnail: string | null
+    productId: string | null
+  }> | null> {
     try {
       const response = await fetch(
         `${this.apiBaseUrl.replace(/\/$/, "")}/orders/items?order_id=${encodeURIComponent(orderId)}`,
@@ -253,13 +392,19 @@ export class SallaWebhookService {
           product_thumbnail?: string | null
           thumbnail?: string | null
           images?: Array<{ image?: string }>
+          product_id?: number | string | null
+          product?: { id?: number | string | null } | null
         }>
       }
-      return (body.data ?? []).map((item) => ({
-        name: item.name ?? "",
-        quantity: Number(item.quantity) || 0,
-        thumbnail: item.product_thumbnail ?? item.thumbnail ?? item.images?.[0]?.image ?? null,
-      }))
+      return (body.data ?? []).map((item) => {
+        const productId = item.product_id ?? item.product?.id ?? null
+        return {
+          name: item.name ?? "",
+          quantity: Number(item.quantity) || 0,
+          thumbnail: item.product_thumbnail ?? item.thumbnail ?? item.images?.[0]?.image ?? null,
+          productId: productId === null || productId === "" ? null : String(productId),
+        }
+      })
     } catch (error) {
       console.error("salla.webhook_order_items_failed", { orderId, error })
       return null

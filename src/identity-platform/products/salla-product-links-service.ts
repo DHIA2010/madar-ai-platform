@@ -169,6 +169,25 @@ export class SallaProductLinksService {
     return row ? { productId: row.product_id } : null
   }
 
+  // Every link of these Salla ids, with who made it: null is a link Madar made by itself when it
+  // brought the product in from Salla, a user id is one the merchant made by hand.
+  async findLinksForSallaIds(
+    organizationId: string,
+    sallaIds: string[]
+  ): Promise<Array<{ productId: string; createdByUserId: string | null }>> {
+    if (sallaIds.length === 0) return []
+    const placeholders = sallaIds.map((_, index) => `$${index + 2}`).join(", ")
+    const result = await this.database.query<{ product_id: string; created_by: string | null }>(
+      `SELECT product_id, created_by FROM salla_product_links
+        WHERE organization_id = $1 AND salla_product_id IN (${placeholders})`,
+      [organizationId, ...sallaIds]
+    )
+    return result.rows.map((row) => ({
+      productId: row.product_id,
+      createdByUserId: row.created_by,
+    }))
+  }
+
   // Called only when SallaProductPromotionService discovers an existing link's target product
   // has been deleted (findProductForAnySallaId has no way to know that itself -- it never joins
   // against products, see above) -- clears every link row for these candidate ids so the fresh

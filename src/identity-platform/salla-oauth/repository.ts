@@ -303,14 +303,21 @@ export class SallaOAuthRepository
   // connectionId and the connection's currently-selected store's customerId (salla_stores.
   // account_id), so a webhook ingress handler needs this richer lookup instead. Same
   // connected/not-deleted filtering as findOrganizationIdByStoreId.
-  async findWebhookTargetByStoreId(storeId: string): Promise<{
-    connectionId: string
-    organizationId: string
-    workspaceId: string | null
-    customerId: string
-  } | null> {
+  // Every live connection of one Salla store, the newest first. One store can be connected to
+  // more than one Madar account (a merchant's second account, or one connected again after the
+  // app was reinstalled -- Salla then cancels the older connection's access); a webhook is
+  // delivered to each, so a dead older connection never keeps an update from the others (seen
+  // live on 29 December 2026: a new order went to the 22 November connection and was refused).
+  async findWebhookTargetsByStoreId(storeId: string): Promise<
+    Array<{
+      connectionId: string
+      organizationId: string
+      workspaceId: string | null
+      customerId: string
+    }>
+  > {
     const result = await this.db.query<Record<string, unknown>>({
-      name: "salla-oauth-connection-find-webhook-target",
+      name: "salla-oauth-connection-find-webhook-targets",
       text: `
         SELECT c.id AS connection_id, c.organization_id, c.workspace_id, s.account_id AS customer_id
         FROM salla_oauth_connections c
@@ -318,20 +325,17 @@ export class SallaOAuthRepository
         WHERE c.provider_account_id = $1
           AND c.status = 'connected'
           AND c.deleted_at IS NULL
-        LIMIT 1
+        ORDER BY c.created_at DESC
       `,
       values: [storeId],
     })
 
-    const row = result.rows[0]
-    if (!row) return null
-
-    return {
+    return result.rows.map((row) => ({
       connectionId: String(row.connection_id),
       organizationId: String(row.organization_id),
       workspaceId: row.workspace_id ? String(row.workspace_id) : null,
       customerId: String(row.customer_id),
-    }
+    }))
   }
 
   async findConnectionByProject(organizationId: string, projectId: string) {

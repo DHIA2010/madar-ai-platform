@@ -183,6 +183,42 @@ describe("POST /v1/integrations/salla/webhook", () => {
     expect(rows.rows[0]).toEqual({ entity_type: "orders", entity_id: "555123" })
   })
 
+  // Seen live on 29 December 2026: a store connected again after its app was reinstalled had
+  // two connections; the new order went to the older one, whose access Salla had cancelled, and
+  // never reached the new one.
+  it("delivers to every connection of the store, a refused older one not stopping the newer", async () => {
+    const org = await seedOrganization()
+    const older = await seedConnectedStore({ ...org, storeId: STORE_ID })
+    const newer = await seedConnectedStore({ ...org, storeId: STORE_ID })
+    vi.spyOn(SallaOAuthService.prototype, "resolveAccessToken").mockImplementation(
+      async (connectionId: string) =>
+        connectionId === older.connectionId ? "cancelled-token" : "live-token"
+    )
+    const nativeFetch = globalThis.fetch
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (rawInput, init) => {
+      const url = typeof rawInput === "string" ? rawInput : rawInput.toString()
+      if (!url.startsWith(SALLA_API_BASE_URL)) return nativeFetch(rawInput, init)
+      const authorization = new Headers(init?.headers).get("authorization")
+      if (authorization !== "Bearer live-token") return new Response("{}", { status: 401 })
+      return new Response(JSON.stringify({ data: { id: 777001, items: [] } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
+    })
+
+    const response = await signedPost("/v1/integrations/salla/webhook", {
+      event: "order.created",
+      merchant: STORE_ID,
+      data: { id: 777001 },
+    })
+    expect(response.status).toBe(200)
+
+    const rows = await database.query<{ connection_id: string; entity_id: string }>(
+      `select connection_id, entity_id from salla_records where entity_id = '777001'`
+    )
+    expect(rows.rows).toEqual([{ connection_id: newer.connectionId, entity_id: "777001" }])
+  })
+
   it("adds an order's items from GET /orders/items, since GET /orders/{id} has none", async () => {
     const org = await seedOrganization()
     const { connectionId } = await seedConnectedStore({ ...org, storeId: STORE_ID })
@@ -222,6 +258,134 @@ describe("POST /v1/integrations/salla/webhook", () => {
     expect(rows.rows[0].payload.items).toEqual([
       { name: "سونى A7", quantity: 2, thumbnail: "https://cdn.test/a7.jpg" },
     ])
+  })
+
+  // Salla sends no product event when an order takes stock out, so the order's own products are
+  // fetched again.
+  it("fetches an order's products again so their stock follows the order", async () => {
+    const org = await seedOrganization()
+    const { connectionId } = await seedConnectedStore({ ...org, storeId: STORE_ID })
+    mockAccessToken("test-access-token")
+    const nativeFetch = globalThis.fetch
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (rawInput, init) => {
+      const url = typeof rawInput === "string" ? rawInput : rawInput.toString()
+      if (!url.startsWith(SALLA_API_BASE_URL)) return nativeFetch(rawInput, init)
+      const path = url.slice(SALLA_API_BASE_URL.length)
+      const data =
+        path === "/orders/items?order_id=777002"
+          ? [
+              { name: "فستان", quantity: 1, product_id: 9001 },
+              { name: "حذاء", quantity: 2, product: { id: 9002 } },
+            ]
+          : path === "/orders/777002"
+            ? { id: 777002, updated_at: { date: "2026-12-29 21:39:00.000000" } }
+            : path === "/products/9001"
+              ? { id: 9001, name: "فستان", sku: "DRESS-1", quantity: 4 }
+              : path === "/products/9002"
+                ? { id: 9002, name: "حذاء", sku: "SHOE-1", quantity: 7 }
+                : null
+      return data
+        ? new Response(JSON.stringify({ data }), { status: 200 })
+        : new Response("{}", { status: 404 })
+    })
+
+    const response = await signedPost("/v1/integrations/salla/webhook", {
+      event: "order.created",
+      merchant: STORE_ID,
+      data: { id: 777002 },
+    })
+    expect(response.status).toBe(200)
+
+    const products = await database.query<{ entity_id: string; quantity: string }>(
+      `select entity_id, payload->>'quantity' as quantity from salla_records
+        where connection_id = $1 and entity_type = 'products' order by entity_id`,
+      [connectionId]
+    )
+    expect(products.rows).toEqual([
+      { entity_id: "9001", quantity: "4" },
+      { entity_id: "9002", quantity: "7" },
+    ])
+    // The order itself keeps the list's own item shape.
+    const order = await database.query<{ payload: Record<string, unknown> }>(
+      `select payload from salla_records where connection_id = $1 and entity_id = '777002'`,
+      [connectionId]
+    )
+    expect(order.rows[0].payload.items).toEqual([
+      { name: "فستان", quantity: 1, thumbnail: null },
+      { name: "حذاء", quantity: 2, thumbnail: null },
+    ])
+  })
+
+  it("stores a product that is back in stock (product.available)", async () => {
+    const org = await seedOrganization()
+    const { connectionId } = await seedConnectedStore({ ...org, storeId: STORE_ID })
+    mockAccessToken("test-access-token")
+    mockSallaEntityFetch({ 9100: { id: 9100, name: "عطر", sku: "PERF-1", quantity: 12 } })
+
+    const response = await signedPost("/v1/integrations/salla/webhook", {
+      event: "product.available",
+      merchant: STORE_ID,
+      data: { id: 9100 },
+    })
+    expect(response.status).toBe(200)
+    const rows = await database.query(
+      `select entity_id from salla_records where connection_id = $1 and entity_type = 'products'`,
+      [connectionId]
+    )
+    expect(rows.rows).toEqual([{ entity_id: "9100" }])
+  })
+
+  it("removes a product and an order the store deleted", async () => {
+    const org = await seedOrganization()
+    const { connectionId } = await seedConnectedStore({ ...org, storeId: STORE_ID })
+    mockAccessToken("test-access-token")
+    mockSallaEntityFetch({
+      9200: { id: 9200, name: "ساعة", sku: "WATCH-1", quantity: 3 },
+      555200: { id: 555200, updated_at: "2026-12-29 10:00:00" },
+    })
+    for (const [event, id] of [
+      ["product.created", 9200],
+      ["order.created", 555200],
+    ] as const) {
+      await signedPost("/v1/integrations/salla/webhook", {
+        event,
+        merchant: STORE_ID,
+        data: { id },
+      })
+    }
+    const stored = async () =>
+      (
+        await database.query<{ entity_type: string }>(
+          `select entity_type from salla_records where connection_id = $1 order by entity_type`,
+          [connectionId]
+        )
+      ).rows.map((row) => row.entity_type)
+    expect(await stored()).toEqual(["orders", "products"])
+    // The product became a Madar product linked to the Salla one.
+    const linked = await database.query(
+      `select id from salla_product_links where organization_id = $1`,
+      [org.organizationId]
+    )
+    expect(linked.rows).toHaveLength(1)
+
+    for (const [event, id] of [
+      ["product.deleted", 9200],
+      ["order.deleted", 555200],
+    ] as const) {
+      const response = await signedPost("/v1/integrations/salla/webhook", {
+        event,
+        merchant: STORE_ID,
+        data: { id },
+      })
+      expect(response.status).toBe(200)
+    }
+    expect(await stored()).toEqual([])
+    // The Madar product made from the Salla one, and its link, go with it.
+    const links = await database.query(
+      `select id from salla_product_links where organization_id = $1`,
+      [org.organizationId]
+    )
+    expect(links.rows).toHaveLength(0)
   })
 
   it("rejects a request with an invalid signature", async () => {
