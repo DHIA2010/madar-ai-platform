@@ -235,6 +235,67 @@ describe("point-of-sale invoices", () => {
     expect(created.body.items).toHaveLength(2)
   })
 
+  it("quotes a cart's real total before paying, and a sale paid with it goes through", async () => {
+    const { token } = await signIn("invoice-quote@example.com", "Invoice Quote")
+    // One price that already includes the tax (115 = 100 + 15), one that does not (20 + 3).
+    const gross = await createProduct(token, {
+      name: "عطر",
+      sku: "QUOTE-1",
+      sellPrice: 115,
+      stockQuantity: 10,
+      priceIncludesTax: true,
+    })
+    const net = await createProduct(token, {
+      name: "علبة هدايا",
+      sku: "QUOTE-2",
+      sellPrice: 20,
+      stockQuantity: 10,
+    })
+    const items = [
+      { productId: gross.id, productName: "عطر", unitPrice: 115, quantity: 1 },
+      { productId: net.id, productName: "علبة هدايا", unitPrice: 20, quantity: 1 },
+    ]
+    const quote = async (body: unknown) => {
+      const response = await fetch(`${baseUrl}/v1/pos/invoices/quote`, {
+        method: "POST",
+        headers: authHeaders(token),
+        body: JSON.stringify(body),
+      })
+      return { status: response.status, body: (await response.json()) as Record<string, number> }
+    }
+
+    const quoted = await quote({ items, discountAmount: 0 })
+    expect(quoted.status).toBe(200)
+    // Not 135 + 15% = 155.25, which is what adding the tax on top of every price gives.
+    expect(quoted.body).toEqual({
+      subtotalAmount: 120,
+      discountAmount: 0,
+      taxableAmount: 120,
+      taxAmount: 18,
+      totalAmount: 138,
+    })
+    // Nothing was saved by asking.
+    expect((await listInvoices(token)).body.items).toHaveLength(0)
+
+    const guessed = await createInvoice(token, {
+      customerName: null,
+      payments: [{ paymentMethodCode: "cash", amount: 155.25 }],
+      discountAmount: 0,
+      items,
+    })
+    expect(guessed.body.code).toBe("POS_INVOICE_PAYMENT_AMOUNT_MISMATCH")
+    const paid = await createInvoice(token, {
+      customerName: null,
+      payments: [{ paymentMethodCode: "cash", amount: quoted.body.totalAmount }],
+      discountAmount: 0,
+      items,
+    })
+    expect(paid.status).toBe(201)
+    expect(paid.body.totalAmount).toBe(138)
+
+    expect((await quote({ items: [], discountAmount: 0 })).status).toBe(400)
+  })
+
   it("credits a sale to a salesperson from the branch's active members", async () => {
     const { token, actor } = await signIn(
       "invoice-sales-person@example.com",

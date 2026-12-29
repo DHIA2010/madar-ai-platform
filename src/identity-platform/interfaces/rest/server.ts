@@ -355,6 +355,7 @@ import {
   closeShiftSchema,
   recordCashMovementSchema,
   createInvoiceSchema,
+  quoteInvoiceSchema,
   createMadarOrderSchema,
   createBalanceVoucherSchema,
   bulkImportCustomersSchema,
@@ -7631,6 +7632,28 @@ export function createIdentityApiServer(
             from: url.searchParams.get("from"),
             to: url.searchParams.get("to"),
             channel: url.searchParams.get("channel") as "online" | "offline" | null,
+          })
+        )
+      }
+
+      // What the items in a cart come to, by the sale's own arithmetic, saving nothing -- the
+      // mobile cashier shows this total and pays exactly it.
+      if (method === "POST" && url.pathname === "/v1/pos/invoices/quote") {
+        if (!posInvoicesService) {
+          return send(503, {
+            code: "POS_INVOICES_UNAVAILABLE",
+            message: "Point-of-sale invoices are unavailable in memory mode.",
+          })
+        }
+        if (!actor.modulePermissions.includes("pos:view")) throw ERRORS.forbidden()
+        const payload = quoteInvoiceSchema.parse(await readJsonBody(request))
+        return send(
+          200,
+          await posInvoicesService.quote({
+            organizationId: actor.organizationId,
+            workspaceId: actor.workspaceId,
+            discountAmount: payload.discountAmount,
+            items: payload.items,
           })
         )
       }

@@ -1368,6 +1368,13 @@ export const createInvoiceSchema = z.object({
     .optional(),
 })
 
+// What a sale would come to, before paying (POST /v1/pos/invoices/quote): the items and the
+// order discount only.
+export const quoteInvoiceSchema = z.object({
+  discountAmount: z.number().min(0).default(0),
+  items: z.array(createInvoiceItemSchema).min(1),
+})
+
 // madar_orders/madar_order_items' money columns are all numeric(12, 2) -- max ~9,999,999,999.99.
 // This caps individual inputs well under that (a typo'd or scanned-barcode value like
 // "302013937800009" landing in a price field used to reach the INSERT raw and fail with Postgres's

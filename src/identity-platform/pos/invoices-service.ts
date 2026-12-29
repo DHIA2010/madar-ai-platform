@@ -325,6 +325,21 @@ export interface InvoicePaymentInput {
   amount: number
 }
 
+// A sale's money before it is saved (see PosInvoicesService.quote): the net of the lines, what
+// was discounted, what tax is charged on, the tax, and what the customer pays.
+export interface SaleTotals {
+  subtotalAmount: number
+  discountAmount: number
+  taxableAmount: number
+  taxAmount: number
+  totalAmount: number
+}
+
+// How createSale hands a quote's totals back out of the middle of its own steps.
+class SaleQuote {
+  constructor(readonly totals: SaleTotals) {}
+}
+
 export interface CreateInvoiceInput {
   organizationId: string
   workspaceId: string | null
@@ -1121,10 +1136,50 @@ export class PosInvoicesService {
   // rest of the total goes to restMethodCode, so the app's own rounding can never fail it;
   // allowMethods may name catalogue methods the branch has not switched on (the customer wallet
   // a deposit was paid into).
+  // What a sale of these items would come to, worked out by the same steps as the sale itself
+  // (the shop's tax setting, each product's own rate, prices that already include tax, the
+  // discounts) and saving nothing. A cashier screen that cannot repeat that arithmetic (the
+  // mobile app) asks here, shows this total, and pays exactly it.
+  async quote(input: {
+    organizationId: string
+    workspaceId: string | null
+    discountAmount: number
+    items: InvoiceItemInput[]
+  }): Promise<SaleTotals> {
+    try {
+      await this.createSale(
+        {
+          organizationId: input.organizationId,
+          workspaceId: input.workspaceId,
+          cashierUserId: null,
+          customerName: null,
+          customerPhone: null,
+          customerId: null,
+          payments: [],
+          discountAmount: input.discountAmount,
+          notes: null,
+          notesLines: null,
+          items: input.items,
+          idempotencyKey: null,
+        },
+        undefined,
+        undefined,
+        true
+      )
+    } catch (result) {
+      if (result instanceof SaleQuote) return result.totals
+      throw result
+    }
+    throw new Error("A sale quote ended without totals.")
+  }
+
+  // quoteOnly: stop once the totals are known and hand them back (see quote() above) -- before
+  // anything is checked about payments or written.
   private async createSale(
     input: CreateInvoiceInput,
     exchange?: { credit: number },
-    app?: { restMethodCode: string | null; allowMethods?: string[] }
+    app?: { restMethodCode: string | null; allowMethods?: string[] },
+    quoteOnly = false
   ): Promise<InvoiceView> {
     // The salesperson, when picked: checked against the branch's active members, and their name
     // kept on the invoice as it is now.
@@ -1138,7 +1193,7 @@ export class PosInvoicesService {
     }
 
     if (!input.workspaceId) throw INVOICE_ERRORS.noWorkspace()
-    if (input.payments.length === 0 && !exchange && !app) {
+    if (input.payments.length === 0 && !exchange && !app && !quoteOnly) {
       throw INVOICE_ERRORS.invalidPaymentMethod()
     }
 
@@ -1354,6 +1409,9 @@ export class PosInvoicesService {
     taxableAmount = Math.round(taxableAmount * 100) / 100
     taxAmount = Math.round(taxAmount * 100) / 100
     const totalAmount = Math.round((taxableAmount + taxAmount) * 100) / 100
+    if (quoteOnly) {
+      throw new SaleQuote({ subtotalAmount, discountAmount, taxableAmount, taxAmount, totalAmount })
+    }
 
     // The payment lines have to fully settle the invoice -- not more, not less. A tiny epsilon
     // absorbs float/decimal rounding noise across several lines, the same tolerance the frontend
