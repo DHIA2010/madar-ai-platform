@@ -499,6 +499,34 @@ export async function crmBookingReceived(
   }
 }
 
+// Adds an interest (a Madar application) to a lead that does not have it yet. Best effort.
+export async function markLeadInterest(
+  db: PostgresDatabase,
+  leadId: string,
+  interest: string
+): Promise<void> {
+  try {
+    const found = await db.query<{ interests: string[] | string | null }>(
+      "SELECT interests FROM crm_leads WHERE id = $1",
+      [leadId]
+    )
+    if (found.rows.length === 0) return
+    const raw = found.rows[0].interests
+    const current: string[] = Array.isArray(raw)
+      ? raw
+      : typeof raw === "string"
+        ? (JSON.parse(raw) as string[])
+        : []
+    if (current.includes(interest)) return
+    await db.query("UPDATE crm_leads SET interests = $2::jsonb, updated_at = now() WHERE id = $1", [
+      leadId,
+      JSON.stringify([...current, interest]),
+    ])
+  } catch (error) {
+    console.error("crm.mark_interest_failed", error)
+  }
+}
+
 // A new Madar account (a trial). Joins the lead it came from when one matches its email or phone;
 // otherwise it's a new lead of its own.
 export async function crmFromSignup(

@@ -1,3 +1,4 @@
+import type { Portal } from "../portals"
 import type {
   BillingInterval,
   PurchasableApplication,
@@ -55,6 +56,8 @@ export interface PlatformAdminCustomer {
   monthlyRevenueHalalas: number
   storeCount: number
   platforms: StorePlatform[]
+  // Madar's portals the organization is in (identity-platform/portals.ts).
+  portals: Portal[]
   lastActivityAt: string | null
 }
 

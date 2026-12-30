@@ -38,6 +38,14 @@ export const subscriptionListQuerySchema = pageQuerySchema.extend({
 // Which product the customer's organization opens in.
 export const customerEditionSchema = z.object({ edition: z.enum(["one", "business"]) })
 
+// The portals a customer's organization is in (identity-platform/portals.ts): one or several.
+export const customerPortalsSchema = z.object({
+  portals: z
+    .array(z.enum(["one", "booking"]))
+    .min(1)
+    .max(2),
+})
+
 export const grantSubscriptionSchema = z.object({
   application,
   packageId: z.string().uuid().nullable().default(null),

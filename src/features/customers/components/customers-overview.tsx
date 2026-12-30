@@ -47,6 +47,7 @@ import type {
   CustomerStatus,
 } from "../types"
 
+import { usePortal } from "@/hooks/use-portal"
 import { type Locale, localeDirection } from "@/i18n/locales"
 
 const HEADING = "text-[#0d1b3e]"
@@ -413,6 +414,9 @@ export function CustomersOverview() {
   const t = useTranslations("customers")
   const locale = useLocale() as Locale
   const { records, isLoading, error, refetch } = useCustomers()
+  // A portal with no online store (Madar Booking): the same list without the stores' words and
+  // filters. Its customers come from bookings and from the team.
+  const storeless = usePortal().portal === "booking"
 
   const statusMeta = useMemo(() => getStatusMeta(t), [t])
   const segmentMeta = useMemo(() => getSegmentMeta(t), [t])
@@ -470,7 +474,7 @@ export function CustomersOverview() {
       key: "total",
       title: t("summary.totalTitle"),
       value: totalCustomers,
-      insight: t("summary.totalInsight"),
+      insight: storeless ? "كل من حجز لديك أو أضافه فريقك" : t("summary.totalInsight"),
       icon: Users,
       accent: "#2563eb",
       trend: totalTrend,
@@ -590,7 +594,9 @@ export function CustomersOverview() {
           </span>
           <div>
             <h1 className={cn("text-[20px] font-extrabold", HEADING)}>{t("heading")}</h1>
-            <p className={cn("text-[12.5px]", MUTED)}>{t("subheading")}</p>
+            <p className={cn("text-[12.5px]", MUTED)}>
+              {storeless ? "عملاء نشاطك: بياناتهم وزياراتهم ومشترياتهم" : t("subheading")}
+            </p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -722,37 +728,41 @@ export function CustomersOverview() {
                 })),
               ]}
             />
-            <FilterSelect
-              label={t("platformLabel")}
-              value={platform}
-              onChange={(value) => {
-                setPlatform(value)
-                setPage(1)
-              }}
-              options={[
-                { value: "all", label: t("allPlatforms") },
-                ...(Object.keys(platformLabel) as CustomerPlatform[]).map((key) => ({
-                  value: key,
-                  label: platformLabel[key],
-                })),
-              ]}
-            />
-            <FilterSelect
-              label={locale === "ar" ? "قناة العميل" : "Channel"}
-              value={channel}
-              onChange={(value) => {
-                setChannel(value)
-                setPage(1)
-              }}
-              options={[
-                {
-                  value: "all",
-                  label: locale === "ar" ? "أونلاين وأوفلاين" : "Online and offline",
-                },
-                { value: "online", label: locale === "ar" ? "أونلاين" : "Online" },
-                { value: "offline", label: locale === "ar" ? "أوفلاين" : "Offline" },
-              ]}
-            />
+            {storeless ? null : (
+              <>
+                <FilterSelect
+                  label={t("platformLabel")}
+                  value={platform}
+                  onChange={(value) => {
+                    setPlatform(value)
+                    setPage(1)
+                  }}
+                  options={[
+                    { value: "all", label: t("allPlatforms") },
+                    ...(Object.keys(platformLabel) as CustomerPlatform[]).map((key) => ({
+                      value: key,
+                      label: platformLabel[key],
+                    })),
+                  ]}
+                />
+                <FilterSelect
+                  label={locale === "ar" ? "قناة العميل" : "Channel"}
+                  value={channel}
+                  onChange={(value) => {
+                    setChannel(value)
+                    setPage(1)
+                  }}
+                  options={[
+                    {
+                      value: "all",
+                      label: locale === "ar" ? "أونلاين وأوفلاين" : "Online and offline",
+                    },
+                    { value: "online", label: locale === "ar" ? "أونلاين" : "Online" },
+                    { value: "offline", label: locale === "ar" ? "أوفلاين" : "Offline" },
+                  ]}
+                />
+              </>
+            )}
           </div>
 
           {hasActiveFilters ? (
@@ -786,7 +796,9 @@ export function CustomersOverview() {
                     <th className="px-4 py-3 text-center">{t("table.columns.contact")}</th>
                     <th className="px-4 py-3">{t("table.columns.status")}</th>
                     <th className="px-4 py-3">{t("table.columns.segment")}</th>
-                    <th className="px-4 py-3">{t("table.columns.platform")}</th>
+                    {storeless ? null : (
+                      <th className="px-4 py-3">{t("table.columns.platform")}</th>
+                    )}
                     <th className="px-4 py-3">{t("table.columns.ltv")}</th>
                     <th className="px-4 py-3">{t("table.columns.walletBalance")}</th>
                     <th className="px-4 py-3">{t("table.columns.orderCount")}</th>
@@ -799,6 +811,7 @@ export function CustomersOverview() {
                     <CustomerRow
                       key={record.id}
                       record={record}
+                      storeless={storeless}
                       onEdit={setEditingCustomer}
                       onDelete={setDeletingCustomer}
                     />
@@ -807,7 +820,14 @@ export function CustomersOverview() {
               </table>
               {paginatedRecords.length === 0 ? (
                 records.length === 0 ? (
-                  <EmptyState message={t("emptyNoSync.message")} hint={t("emptyNoSync.hint")} />
+                  <EmptyState
+                    message={storeless ? "لا يوجد عملاء بعد" : t("emptyNoSync.message")}
+                    hint={
+                      storeless
+                        ? "يُضاف العميل تلقائيًا عند أول حجز له، أو أضفه من «إضافة عميل»."
+                        : t("emptyNoSync.hint")
+                    }
+                  />
                 ) : (
                   <EmptyState message={t("emptyNoMatch.message")} hint={t("emptyNoMatch.hint")} />
                 )
@@ -916,10 +936,13 @@ export function CustomersOverview() {
 
 function CustomerRow({
   record,
+  storeless = false,
   onEdit,
   onDelete,
 }: {
   record: CustomerRecord
+  // No online store in this portal: the platform column is left out.
+  storeless?: boolean
   onEdit: (record: CustomerRecord) => void
   onDelete: (record: CustomerRecord) => void
 }) {
@@ -985,19 +1008,21 @@ function CustomerRow({
           {segmentMeta.label}
         </span>
       </td>
-      <td className={cn("px-4 py-3 text-[12px]", MUTED)}>
-        {getPlatformLabel(t)[record.platform]}
-        {record.source === "delivery" ? (
-          <span className="mt-1 block w-fit rounded-full bg-[#ecfdf3] px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-[#067647]">
-            {locale === "ar" ? "أونلاين" : "Online"}
-          </span>
-        ) : null}
-        {record.source === "menu" ? (
-          <span className="mt-1 block w-fit rounded-full bg-[#fff7ed] px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-[#c2410c]">
-            {t("platform.fromMenu")}
-          </span>
-        ) : null}
-      </td>
+      {storeless ? null : (
+        <td className={cn("px-4 py-3 text-[12px]", MUTED)}>
+          {getPlatformLabel(t)[record.platform]}
+          {record.source === "delivery" ? (
+            <span className="mt-1 block w-fit rounded-full bg-[#ecfdf3] px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-[#067647]">
+              {locale === "ar" ? "أونلاين" : "Online"}
+            </span>
+          ) : null}
+          {record.source === "menu" ? (
+            <span className="mt-1 block w-fit rounded-full bg-[#fff7ed] px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-[#c2410c]">
+              {t("platform.fromMenu")}
+            </span>
+          ) : null}
+        </td>
+      )}
       <td className={cn("px-4 py-3 text-[12.5px] font-bold", HEADING)}>
         {formatAmount(record.lifetimeValue, locale)}
       </td>

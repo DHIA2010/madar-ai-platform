@@ -68,8 +68,9 @@ export const registerSchema = z
     timezone: z.string().default("UTC"),
     language: z.string().default("en"),
     attribution: attributionSchema,
-    // Signed up from Madar Business's own page: the organization opens in that edition.
-    product: z.enum(["business"]).optional(),
+    // The door they signed up through. "business": from the Madar Business page (an ordinary
+    // account). "booking": Madar Booking's own sign-up, the organization opens in that portal.
+    product: z.enum(["business", "booking"]).optional(),
   })
   .refine((value) => Boolean(value.organizationName) || Boolean(value.invitationToken), {
     message: "organizationName is required unless registering via an invitation",
@@ -80,6 +81,8 @@ export const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(1),
   rememberMe: z.boolean().optional(),
+  // The portal whose sign-in page this is (identity-platform/portals.ts).
+  portal: z.enum(["one", "booking"]).optional(),
 })
 
 export const refreshSchema = z.object({

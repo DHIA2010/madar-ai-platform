@@ -28,6 +28,7 @@ import {
 import { GoogleSignInButton } from "./google-sign-in-button"
 
 import { useApplicationServices } from "@/application"
+import { PORTAL_DOORS, usePortalDoor } from "@/hooks/use-portal-door"
 
 // A phone number reads left to right even on the Arabic page, with its icon staying where the
 // other fields have theirs.
@@ -79,6 +80,9 @@ export function SignupForm({ className, ...props }: React.ComponentPropsWithoutR
     },
   })
 
+  // Each portal has its own sign-up page (hooks/use-portal-door).
+  const door = usePortalDoor()
+
   const onSubmit = form.handleSubmit(async (formValues) => {
     setFormError(null)
     try {
@@ -89,8 +93,14 @@ export function SignupForm({ className, ...props }: React.ComponentPropsWithoutR
         organizationName: isInvitationMode ? undefined : formValues.companyName?.trim(),
         phone: isInvitationMode || !formValues.phone ? undefined : normalizePhone(formValues.phone),
         invitationToken: invitationToken ?? undefined,
-        // Came from Madar Business's page (?product=business).
-        product: searchParams.get("product") === "business" ? "business" : undefined,
+        // Madar Booking's own sign-up opens the account in that portal; a visitor from Madar
+        // Business's page (?product=business) is only marked as such.
+        product:
+          door === "booking" && !isInvitationMode
+            ? "booking"
+            : searchParams.get("product") === "business"
+              ? "business"
+              : undefined,
       })
     } catch (error) {
       const code = error && typeof error === "object" && "code" in error ? String(error.code) : ""
@@ -157,7 +167,7 @@ export function SignupForm({ className, ...props }: React.ComponentPropsWithoutR
     ? `${ROUTES.login}?invitation=${encodeURIComponent(invitationToken)}`
     : zidInstallToken
       ? `${ROUTES.login}?zidInstall=${encodeURIComponent(zidInstallToken)}`
-      : ROUTES.login
+      : PORTAL_DOORS[door].login
   const errors = form.formState.errors
   // Google's button opens a Madar One account, so Madar Business's sign-up leaves it out.
   const businessDoor = useBusinessDoor()
@@ -171,9 +181,11 @@ export function SignupForm({ className, ...props }: React.ComponentPropsWithoutR
             {t("heading")}
           </h1>
           <p className="text-[15px] text-slate-500">
-            {businessDoor
-              ? "أنشئ حساب شركتك وابدأ باستخدام مدار للأعمال خلال دقيقة واحدة."
-              : t("subheading")}
+            {door === "booking"
+              ? "أنشئ حساب نشاطك وابدأ باستقبال الحجوزات خلال دقائق."
+              : businessDoor
+                ? "أنشئ حساب شركتك وابدأ باستخدام مدار للأعمال خلال دقيقة واحدة."
+                : t("subheading")}
           </p>
         </div>
       </div>
@@ -190,7 +202,7 @@ export function SignupForm({ className, ...props }: React.ComponentPropsWithoutR
         </div>
       ) : null}
 
-      {isInvitationMode || businessDoor ? null : (
+      {isInvitationMode || businessDoor || door === "booking" ? null : (
         <div className="flex flex-col gap-4 [&_a]:h-12 [&_a]:rounded-xl [&_a]:text-[15px]">
           <GoogleSignInButton />
           <div className="flex items-center gap-3 text-xs font-medium text-slate-400">
@@ -219,8 +231,14 @@ export function SignupForm({ className, ...props }: React.ComponentPropsWithoutR
 
           {isInvitationMode ? null : (
             <AppInput
-              label={t("companyNameLabel")}
-              placeholder={businessDoor ? "أدخل اسم شركتك" : t("companyNamePlaceholder")}
+              label={door === "booking" ? "اسم النشاط" : t("companyNameLabel")}
+              placeholder={
+                door === "booking"
+                  ? "اسم صالونك أو عيادتك أو مركزك"
+                  : businessDoor
+                    ? "أدخل اسم شركتك"
+                    : t("companyNamePlaceholder")
+              }
               autoComplete="organization"
               startIcon={<Building2 className="size-4" />}
               errorText={errors.companyName?.message}
@@ -297,7 +315,12 @@ export function SignupForm({ className, ...props }: React.ComponentPropsWithoutR
           type="submit"
           fullWidth
           loading={form.formState.isSubmitting}
-          className="h-12 rounded-xl bg-gradient-to-l from-blue-600 to-sky-500 text-base font-semibold shadow-lg shadow-blue-600/25 hover:from-blue-500 hover:to-sky-400"
+          className={cn(
+            "h-12 rounded-xl text-base font-semibold shadow-lg",
+            door === "booking"
+              ? "bg-[#6d28d9] shadow-violet-600/25 hover:bg-[#5b21b6]"
+              : "bg-gradient-to-l from-blue-600 to-sky-500 shadow-blue-600/25 hover:from-blue-500 hover:to-sky-400"
+          )}
         >
           {t("submit")}
         </AppButton>

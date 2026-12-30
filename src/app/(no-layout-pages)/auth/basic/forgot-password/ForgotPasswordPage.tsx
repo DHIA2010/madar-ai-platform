@@ -8,7 +8,7 @@ import {
   AuthTrustBadge,
   ForgotPasswordForm,
 } from "@/features/authentication/components"
-import { BrandSwitch, BusinessAuthPanel } from "@/features/business"
+import { BookingAuthPanel, BrandSwitch, BusinessAuthPanel } from "@/features/business"
 
 const FEATURE_ICONS = [Mail, KeyRound, ShieldCheck]
 
@@ -23,7 +23,7 @@ export default async function ForgotPasswordPage() {
         <ForgotPasswordForm />
       </div>
 
-      <BrandSwitch business={<BusinessAuthPanel />}>
+      <BrandSwitch business={<BusinessAuthPanel />} booking={<BookingAuthPanel />}>
         <AuthShowcasePanel
           eyebrow={t("eyebrow")}
           heading={t("heading")}

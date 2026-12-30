@@ -11,6 +11,7 @@ import {
   AppDropdownMenu,
   AppDropdownMenuContent,
   AppDropdownMenuItem,
+  AppDropdownMenuSeparator,
   AppDropdownMenuTrigger,
   AppSearchInput,
   AppSelect,
@@ -46,6 +47,8 @@ import { type MadarAdminKpi, MadarAdminKpiCard } from "./madar-admin-kpi-card"
 import { PlatformChip } from "./platform-chip"
 import { SubscriptionStatusBadge } from "./subscription-status-badge"
 
+import { PORTAL_NAME } from "@/hooks/use-portal"
+
 const SELECT_TRIGGER_CLASSNAME = "h-10 w-[150px] rounded-[10px] text-sm"
 const INITIAL_FILTERS: AdminCustomerFilters = {
   search: "",
@@ -71,6 +74,9 @@ function firstSubscribedAt(customer: AdminCustomer): string | null {
   return dates[0] ?? null
 }
 
+// The portals an account can be put in from here.
+const PORTAL_CHOICES: Array<Array<"one" | "booking">> = [["one"], ["booking"], ["one", "booking"]]
+
 export function MadarAdminCustomers() {
   const onError = useCallback((message: string) => toast.error(message), [])
   const list = useAdminPagedList({
@@ -95,6 +101,19 @@ export function MadarAdminCustomers() {
       toast.success(`أصبح «${name}» في ${target}`)
     } catch {
       toast.error("تعذر النقل. حاول مرة أخرى.")
+    }
+  }
+
+  // Which of Madar's portals the account opens in: one, or several (it then has a switch).
+  async function movePortals(id: string, name: string, portals: Array<"one" | "booking">) {
+    const target = portals.map((portal) => PORTAL_NAME[portal]).join(" و")
+    if (!window.confirm(`جعل «${name}» في ${target}؟ سيفتح حسابه هناك فقط.`)) return
+    try {
+      await platformAdminService.setCustomerPortals(id, portals)
+      toast.success(`أصبح «${name}» في ${target}`)
+      list.reload()
+    } catch {
+      toast.error("تعذر التغيير. حاول مرة أخرى.")
     }
   }
 
@@ -241,7 +260,14 @@ export function MadarAdminCustomers() {
                 onClick={() => setDetailId(customer.id)}
               >
                 <AppTableCell>
-                  <p className="font-medium text-foreground">{customer.name}</p>
+                  <p className="font-medium text-foreground">
+                    {customer.name}
+                    {(customer.portals ?? []).includes("booking") ? (
+                      <span className="ms-2 rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-bold text-violet-700">
+                        {(customer.portals ?? []).includes("one") ? "ون + الحجوزات" : "الحجوزات"}
+                      </span>
+                    ) : null}
+                  </p>
                   <p className="text-xs text-muted-foreground" dir="ltr">
                     {customer.owner?.email ?? "—"}
                   </p>
@@ -296,6 +322,20 @@ export function MadarAdminCustomers() {
                       >
                         إعادة إلى مدار ون
                       </AppDropdownMenuItem>
+                      <AppDropdownMenuSeparator />
+                      {PORTAL_CHOICES.map((choice) => {
+                        const current = (customer.portals ?? ["one"]).join(",") === choice.join(",")
+                        return (
+                          <AppDropdownMenuItem
+                            key={choice.join(",")}
+                            disabled={current}
+                            onSelect={() => void movePortals(customer.id, customer.name, choice)}
+                          >
+                            {current ? "✓ " : ""}المنصة:{" "}
+                            {choice.map((portal) => PORTAL_NAME[portal]).join(" + ")}
+                          </AppDropdownMenuItem>
+                        )
+                      })}
                     </AppDropdownMenuContent>
                   </AppDropdownMenu>
                 </AppTableCell>

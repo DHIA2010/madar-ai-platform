@@ -44,8 +44,10 @@ import {
   type BillingSeats,
   type BillingSubscription,
 } from "../services/billing-overview.service"
+import { PortalPlans } from "./portal-plans"
 
 import { useBusinessShell } from "@/hooks/use-business-shell"
+import { PORTAL_NAME, usePortal } from "@/hooks/use-portal"
 import { type Locale, localeDirection } from "@/i18n/locales"
 
 // Same surface language as the Categories / Inventory list pages.
@@ -179,6 +181,9 @@ export function BillingOverviewPage() {
   const receiptRef = useRef<HTMLDivElement>(null)
   // Madar Business is one product with no apps page: it is subscribed to and renewed here.
   const business = useBusinessShell().active
+  // A portal (Madar Booking) is one product with its packages here: no apps page to browse.
+  const { portal } = usePortal()
+  const portalApplication = portal === "booking" ? ("booking" as const) : null
   // Its packages are chosen on a page of their own (per user, monthly or yearly).
   const subscribeToBusiness = () => router.push(ROUTES.businessPlans)
   // The users the subscription covers, when it is one sold per user.
@@ -237,9 +242,11 @@ export function BillingOverviewPage() {
   const appName = (application: string) =>
     business && application === "advertising"
       ? "مدار للأعمال"
-      : t.has(`applications.${application}`)
-        ? t(`applications.${application}`)
-        : application
+      : portalApplication === application
+        ? PORTAL_NAME[portal]
+        : t.has(`applications.${application}`)
+          ? t(`applications.${application}`)
+          : application
   const intervalLabel = (interval: string | null) => (interval ? t(`intervals.${interval}`) : "—")
   const daysLeft = (endsAt: string | null) =>
     endsAt ? Math.max(0, Math.ceil((new Date(endsAt).getTime() - loadedAt) / DAY_MS)) : null
@@ -247,7 +254,11 @@ export function BillingOverviewPage() {
   // Madar Business shows its own subscription and payments only: an account that also has Madar
   // One applications manages those in Madar One.
   const mine = <T extends { application: string }>(rows: T[]) =>
-    business ? rows.filter((row) => row.application === "advertising") : rows
+    business
+      ? rows.filter((row) => row.application === "advertising")
+      : portalApplication
+        ? rows.filter((row) => row.application === portalApplication)
+        : rows
   // Running subscriptions first, then the ones that have lapsed.
   const subscriptions = [...mine(overview?.subscriptions ?? [])].sort(
     (left, right) => STATUS_ORDER[left.status] - STATUS_ORDER[right.status]
@@ -289,7 +300,9 @@ export function BillingOverviewPage() {
         <p className={cn("mt-1 text-sm", MUTED)}>
           {business
             ? "اشتراكك في مدار للأعمال وكل فواتيرك ومدفوعاتك في مكان واحد."
-            : t("subheading")}
+            : portalApplication
+              ? `اشتراكك في ${PORTAL_NAME[portal]} وكل فواتيرك ومدفوعاتك في مكان واحد.`
+              : t("subheading")}
         </p>
       </div>
 
@@ -315,7 +328,7 @@ export function BillingOverviewPage() {
           <h2 className={cn("text-[16px] font-bold", HEADING)}>
             {business ? "اشتراكي" : t("subscriptions.title")}
           </h2>
-          {business && overview === null ? null : (
+          {(business && overview === null) || portalApplication ? null : (
             <AppButton
               variant="outline"
               className="h-10 rounded-full border-[#c4d5f0] px-4 text-[13px] font-semibold text-[#2878ff] hover:bg-[#eef4ff]"
@@ -476,6 +489,12 @@ export function BillingOverviewPage() {
                       className="h-10 rounded-full bg-[#2878ff] text-[13px] font-semibold text-white hover:bg-[#1f63d6]"
                       onClick={() => {
                         if (business) return subscribeToBusiness()
+                        if (portalApplication) {
+                          document.getElementById("portal-plans")?.scrollIntoView({
+                            behavior: "smooth",
+                          })
+                          return
+                        }
                         const appId = MARKETPLACE_ID[subscription.application]
                         router.push(appId ? ROUTES.marketplaceDetails(appId) : ROUTES.marketplace)
                       }}
@@ -491,6 +510,17 @@ export function BillingOverviewPage() {
           </div>
         )}
       </section>
+
+      {portalApplication ? (
+        <PortalPlans
+          application={portalApplication}
+          productName={PORTAL_NAME[portal]}
+          currentPackageId={
+            subscriptions.find((s) => s.status === "active" && s.source !== "trial")?.packageId ??
+            null
+          }
+        />
+      ) : null}
 
       <section className="flex flex-col gap-3">
         <h2 className={cn("text-[16px] font-bold", HEADING)}>{t("payments.title")}</h2>

@@ -5,7 +5,7 @@ import { localeDirection, type Locale } from "@/i18n/locales"
 import { LanguageSwitcher } from "@/components/language-switcher"
 
 import { RegisterShowcasePanel, SignupForm } from "@/features/authentication/components"
-import { BrandSwitch, BusinessAuthPanel } from "@/features/business"
+import { BookingAuthPanel, BrandSwitch, BusinessAuthPanel } from "@/features/business"
 
 export default async function BasicRegisterPage() {
   const locale = (await getLocale()) as Locale
@@ -25,7 +25,7 @@ export default async function BasicRegisterPage() {
         <SignupForm />
       </div>
 
-      <BrandSwitch business={<BusinessAuthPanel />}>
+      <BrandSwitch business={<BusinessAuthPanel />} booking={<BookingAuthPanel />}>
         <RegisterShowcasePanel
           eyebrow={t("eyebrow")}
           heading={t("heading")}

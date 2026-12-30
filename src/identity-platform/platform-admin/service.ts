@@ -51,6 +51,7 @@ import {
   AI_PACK_CODE,
 } from "../subscriptions/addons"
 import { addAiPack } from "../business/ai-usage"
+import { PORTALS, type Portal, portalsOf, portalsSetting } from "../portals"
 import type {
   CustomerStatus,
   Page,
@@ -218,6 +219,7 @@ export class PlatformAdminService {
         monthlyRevenueHalalas: subscriptions.reduce((sum, view) => sum + monthlyRevenueOf(view), 0),
         storeCount: stores.length,
         platforms: [...new Set(stores)],
+        portals: portalsOf(settings),
         lastActivityAt: lastActivity.get(id) ?? null,
       }
     })
@@ -497,6 +499,18 @@ export class PlatformAdminService {
         edition: edition === "business" ? "business" : null,
       })
       return { organizationId, edition }
+    })
+  }
+
+  // Which portals a customer's organization is in: the one way an existing organization is
+  // moved to another portal, or given a second one.
+  async setCustomerPortals(actor: AuthenticatedActor, organizationId: string, portals: Portal[]) {
+    requirePlatformAdmin(actor)
+    return this.db.withTransaction(async () => {
+      await this.requireOrganization(organizationId)
+      const kept = PORTALS.filter((portal) => portals.includes(portal))
+      await this.applySettingsPatch(organizationId, { portals: portalsSetting(kept) })
+      return { organizationId, portals: kept }
     })
   }
 

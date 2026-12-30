@@ -22,11 +22,18 @@ import { type LoginFormValues, loginSchema } from "../validators"
 import { GoogleSignInButton } from "./google-sign-in-button"
 
 import { useApplicationServices } from "@/application"
+import { type Portal, PORTAL_NAME } from "@/hooks/use-portal"
+import { PORTAL_DOORS, usePortalDoor, usePortalDoorForStaff } from "@/hooks/use-portal-door"
 
 export function LoginForm({ className, ...props }: React.ComponentPropsWithoutRef<"div">) {
   const { login, authStatus } = useAuth()
   const { authenticationApplicationService } = useApplicationServices()
   const [formError, setFormError] = useState<string | null>(null)
+  // The account is of another portal: where its own sign-in page is.
+  const [otherPortal, setOtherPortal] = useState<Portal | null>(null)
+  // Each portal has its own sign-in page (Madar's own staff are asked for none).
+  const door = usePortalDoor()
+  const staffDoor = usePortalDoorForStaff()
   const t = useTranslations("auth.login")
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -56,11 +63,22 @@ export function LoginForm({ className, ...props }: React.ComponentPropsWithoutRe
 
   const onSubmit = form.handleSubmit(async (values) => {
     setFormError(null)
+    setOtherPortal(null)
 
     try {
-      await login(values)
+      await login({ ...values, portal: staffDoor ? undefined : door })
     } catch (error) {
       const code = error && typeof error === "object" && "code" in error ? String(error.code) : ""
+      if (code === "AUTH_OTHER_PORTAL") {
+        // The server says which portals the account is in; any other door than this one is its own.
+        const details =
+          error && typeof error === "object" && "details" in error
+            ? (error.details as { portals?: unknown } | null)
+            : null
+        const own = Array.isArray(details?.portals) ? details.portals : []
+        setOtherPortal(own.includes("booking") ? "booking" : door === "booking" ? "one" : "booking")
+        return
+      }
       setFormError(
         code === "PLATFORM_MAINTENANCE"
           ? t("maintenanceMode")
@@ -116,9 +134,15 @@ export function LoginForm({ className, ...props }: React.ComponentPropsWithoutRe
         <BrandLogo className="h-9 w-auto" />
         <div className="space-y-0.5">
           <h1 className="text-lg font-bold text-slate-900">
-            {businessDoor ? "مرحباً بك في مدار للأعمال" : t("heading")}
+            {door === "booking"
+              ? "مرحباً بك في مدار للحجوزات"
+              : businessDoor
+                ? "مرحباً بك في مدار للأعمال"
+                : t("heading")}
           </h1>
-          <p className="text-[12.5px] text-slate-500">{t("subheading")}</p>
+          <p className="text-[12.5px] text-slate-500">
+            {door === "booking" ? "سجّل الدخول لإدارة حجوزاتك ومواعيدك." : t("subheading")}
+          </p>
         </div>
       </div>
 
@@ -188,23 +212,43 @@ export function LoginForm({ className, ...props }: React.ComponentPropsWithoutRe
         </div>
 
         {formError ? <p className="text-sm text-destructive">{formError}</p> : null}
+        {otherPortal ? (
+          <div
+            role="alert"
+            dir="rtl"
+            className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[13px] leading-6 text-amber-800"
+          >
+            هذا الحساب مسجّل في {PORTAL_NAME[otherPortal]}، وليس في {PORTAL_NAME[door]}.{" "}
+            <a href={PORTAL_DOORS[otherPortal].login} className="font-bold underline">
+              سجّل الدخول من صفحة {PORTAL_NAME[otherPortal]}
+            </a>
+          </div>
+        ) : null}
 
         <AppButton
           type="submit"
           fullWidth
           loading={form.formState.isSubmitting || authStatus === "loading"}
-          className="h-11 bg-gradient-to-l from-blue-600 to-sky-500 text-[15px] font-semibold shadow-md shadow-blue-600/20 hover:from-blue-500 hover:to-sky-400"
+          className={cn(
+            "h-11 text-[15px] font-semibold shadow-md",
+            door === "booking"
+              ? "bg-[#6d28d9] shadow-violet-600/20 hover:bg-[#5b21b6]"
+              : "bg-gradient-to-l from-blue-600 to-sky-500 shadow-blue-600/20 hover:from-blue-500 hover:to-sky-400"
+          )}
         >
           {t("submit")}
         </AppButton>
 
-        <div className="flex items-center gap-3 text-xs text-slate-400">
-          <span className="h-px flex-1 bg-slate-200" />
-          {t("orContinueWith")}
-          <span className="h-px flex-1 bg-slate-200" />
-        </div>
+        {door === "booking" ? null : (
+          <div className="flex items-center gap-3 text-xs text-slate-400">
+            <span className="h-px flex-1 bg-slate-200" />
+            {t("orContinueWith")}
+            <span className="h-px flex-1 bg-slate-200" />
+          </div>
+        )}
 
-        <GoogleSignInButton />
+        {/* Google's button opens the account whatever its portal: Madar Booking's door leaves it out. */}
+        {door === "booking" ? null : <GoogleSignInButton />}
 
         <p className="text-center text-sm text-slate-600">
           {t("noAccount")}{" "}
@@ -214,7 +258,7 @@ export function LoginForm({ className, ...props }: React.ComponentPropsWithoutRe
                 ? `${ROUTES.register}?invitation=${encodeURIComponent(invitationToken)}`
                 : zidInstallToken
                   ? `${ROUTES.register}?zidInstall=${encodeURIComponent(zidInstallToken)}`
-                  : ROUTES.register
+                  : PORTAL_DOORS[door].register
             }
             className="font-semibold text-blue-600 underline-offset-4 hover:underline"
           >

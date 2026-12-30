@@ -116,6 +116,17 @@ export const platformAdminService = {
     return client.get(`${ENDPOINT}/customers/${encodeURIComponent(organizationId)}`)
   },
 
+  // Which of Madar's portals the customer's organization is in (Madar One, Madar Booking): one
+  // or several.
+  setCustomerPortals(
+    organizationId: string,
+    portals: Array<"one" | "booking">
+  ): Promise<{ organizationId: string; portals: Array<"one" | "booking"> }> {
+    return client.post(`${ENDPOINT}/customers/${encodeURIComponent(organizationId)}/portals`, {
+      portals,
+    })
+  },
+
   // Moves the customer's organization to Madar Business, or back to Madar One.
   setCustomerEdition(
     organizationId: string,

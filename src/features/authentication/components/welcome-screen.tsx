@@ -14,6 +14,7 @@ import { BrandLogo } from "@/features/business"
 
 import { useAuth } from "../hooks"
 
+import { usePortalDoor } from "@/hooks/use-portal-door"
 import { type Locale, localeDirection } from "@/i18n/locales"
 
 // Per page load, not per mount: ProtectedRoute can mount this screen more than once while the
@@ -36,6 +37,8 @@ export function WelcomeScreen() {
   // e-mail form reports its own sign-up, see signup-form.tsx). Report it once, then drop the
   // parameter so a refresh doesn't count it again.
   const signupMethod = useSearchParams().get("signup")
+  // The door they signed up through (Madar Booking has its own home and words).
+  const door = usePortalDoor()
   useEffect(() => {
     if (signupMethod !== "google") return
     if (!googleSignUpReported) {
@@ -79,9 +82,15 @@ export function WelcomeScreen() {
             {t("greeting", { name: currentUser?.fullName ?? "" })}
           </h1>
           <p className="mt-3 text-sm leading-[1.6] text-slate-600">
-            {t("descriptionLine1")}
-            <br />
-            {t("descriptionLine2")}
+            {door === "booking" ? (
+              "حسابك في مدار للحجوزات جاهز، وتجربتك المجانية بدأت. أضف خدماتك ومقدميها وافتح صفحة الحجز لعملائك."
+            ) : (
+              <>
+                {t("descriptionLine1")}
+                <br />
+                {t("descriptionLine2")}
+              </>
+            )}
           </p>
 
           <AppButton
@@ -90,7 +99,7 @@ export function WelcomeScreen() {
             icon={<ArrowIcon className="size-4" />}
             iconPosition="end"
             className="mt-6 h-12 bg-gradient-to-r from-blue-600 to-blue-500 text-[15px] hover:from-blue-700 hover:to-blue-600"
-            onClick={() => router.push(ROUTES.dashboard)}
+            onClick={() => router.push(door === "booking" ? ROUTES.booking : ROUTES.dashboard)}
           >
             {t("continueButton")}
           </AppButton>

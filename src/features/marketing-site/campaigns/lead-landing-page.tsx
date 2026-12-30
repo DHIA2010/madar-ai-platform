@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils"
 import { ASSETS } from "@/constants/assets"
 import { ROUTES } from "@/constants/routes"
 
-import { MADAR_REGISTER_URL } from "../marketing-constants"
+import { MADAR_APP_URL, MADAR_REGISTER_URL } from "../marketing-constants"
 
 import { getClientEnvironment } from "@/infrastructure/environment/app-environment"
 
@@ -32,6 +32,9 @@ export interface LeadLandingContent {
   href: string
   formName: string
   registerMedium: string
+  // A page of a Madar portal with its own sign-up (Madar Booking): where "try it yourself"
+  // leads, in place of Madar One's sign-up.
+  registerPath?: string
   // The Madar app the lead is marked with in the CRM.
   interest: "pos" | "booking" | "ecommerce"
   // A tag on the lead when the app alone does not say which page it came from.
@@ -131,7 +134,9 @@ export function LeadLandingPage({
   topic?: string | null
 }) {
   const headline = (topic ? content.headlines[topic] : null) ?? content.headlines.default
-  const register = `${MADAR_REGISTER_URL}?utm_source=madar-site&utm_medium=${content.registerMedium}`
+  const register = `${
+    content.registerPath ? `${MADAR_APP_URL}${content.registerPath}` : MADAR_REGISTER_URL
+  }?utm_source=madar-site&utm_medium=${content.registerMedium}`
   const [values, setValues] = useState<Record<Field, string>>({
     companyName: "",
     phone: "",

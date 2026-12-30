@@ -32,6 +32,8 @@ function renderLayout(input: {
   ctaUrl?: string
   // Madar Business's own customers: its name and colour, not Madar One's.
   business?: boolean
+  // Madar Booking's own customers (the Booking portal): its name.
+  booking?: boolean
 }) {
   const color = input.business ? BUSINESS_COLOR : BRAND_COLOR
   const cta =
@@ -51,7 +53,7 @@ function renderLayout(input: {
           <table role="presentation" width="480" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:12px;overflow:hidden;max-width:480px;width:100%;">
             <tr>
               <td style="background:${input.business ? BUSINESS_HEADER : BRAND_COLOR};padding:20px 32px;">
-                <span style="color:#ffffff;font-size:16px;font-weight:700;letter-spacing:0.02em;">${input.business ? "MADAR BUSINESS" : "MADAR"}</span>
+                <span style="color:#ffffff;font-size:16px;font-weight:700;letter-spacing:0.02em;">${input.business ? "MADAR BUSINESS" : input.booking ? "MADAR BOOKING" : "MADAR"}</span>
               </td>
             </tr>
             <tr>
@@ -124,19 +126,25 @@ export class ResendEmailGateway implements EmailGateway {
     }
   }
 
-  async sendVerificationEmail(input: { email: string; token: string; product?: "business" }) {
+  async sendVerificationEmail(input: {
+    email: string
+    token: string
+    product?: "business" | "booking"
+  }) {
     const business = input.product === "business"
+    const booking = input.product === "booking"
     // The link carries the product, so the page it opens wears the same brand.
     const url =
       `${this.config.appUrl.replace(/\/$/, "")}/auth/basic/verify-email?token=${encodeURIComponent(input.token)}` +
-      (business ? "&product=business" : "")
-    const account = business ? "Madar Business" : "MADAR"
+      (business ? "&product=business" : booking ? "&product=booking" : "")
+    const account = business ? "Madar Business" : booking ? "Madar Booking" : "MADAR"
     await this.send({
       to: input.email,
       subject: "Verify your email",
       text: `Verify your email by visiting: ${url}`,
       html: renderLayout({
         business,
+        booking,
         preheader: `Confirm your email address to finish setting up your ${account} account.`,
         heading: "Verify your email",
         bodyHtml: `Confirm this is your email address to finish setting up your ${account} account.`,
@@ -146,14 +154,18 @@ export class ResendEmailGateway implements EmailGateway {
     })
   }
 
-  async sendPasswordResetEmail(input: { email: string; token: string }) {
-    const url = `${this.config.appUrl.replace(/\/$/, "")}/auth/basic/reset-password?token=${encodeURIComponent(input.token)}`
+  async sendPasswordResetEmail(input: { email: string; token: string; product?: "booking" }) {
+    const booking = input.product === "booking"
+    const url =
+      `${this.config.appUrl.replace(/\/$/, "")}/auth/basic/reset-password?token=${encodeURIComponent(input.token)}` +
+      (booking ? "&product=booking" : "")
     await this.send({
       to: input.email,
       subject: "Reset your password",
       text: `Reset your password by visiting: ${url}`,
       html: renderLayout({
-        preheader: "Reset your MADAR password.",
+        booking,
+        preheader: `Reset your ${booking ? "Madar Booking" : "MADAR"} password.`,
         heading: "Reset your password",
         bodyHtml:
           "We received a request to reset your password. If this wasn't you, you can safely ignore this email.",
@@ -171,23 +183,28 @@ export class ResendEmailGateway implements EmailGateway {
     organizationName?: string
     workspaceName?: string
     fullName?: string
+    product?: "booking"
   }) {
+    const booking = input.product === "booking"
+    const madar = booking ? "Madar Booking" : "MADAR"
     const url =
       `${this.config.appUrl.replace(/\/$/, "")}/auth/basic/register?invitation=${encodeURIComponent(input.token)}&email=${encodeURIComponent(input.email)}` +
-      (input.fullName ? `&fullName=${encodeURIComponent(input.fullName)}` : "")
-    const orgLabel = input.organizationName ?? "a MADAR organization"
+      (input.fullName ? `&fullName=${encodeURIComponent(input.fullName)}` : "") +
+      (booking ? "&product=booking" : "")
+    const orgLabel = input.organizationName ?? `a ${madar} organization`
     const scope = input.workspaceName
       ? ` &mdash; workspace <strong>${escapeHtml(input.workspaceName)}</strong>`
       : ""
     const greeting = input.fullName ? `Hi ${escapeHtml(input.fullName)}, y` : "Y"
     await this.send({
       to: input.email,
-      subject: `You've been invited to join ${input.organizationName ?? "MADAR"}`,
-      text: `${input.fullName ? `Hi ${input.fullName}, y` : "Y"}ou've been invited to join ${orgLabel}${input.workspaceName ? ` (workspace: ${input.workspaceName})` : ""} on MADAR. Accept your invitation: ${url}`,
+      subject: `You've been invited to join ${input.organizationName ?? madar}`,
+      text: `${input.fullName ? `Hi ${input.fullName}, y` : "Y"}ou've been invited to join ${orgLabel}${input.workspaceName ? ` (workspace: ${input.workspaceName})` : ""} on ${madar}. Accept your invitation: ${url}`,
       html: renderLayout({
-        preheader: `You've been invited to join ${orgLabel} on MADAR.`,
+        booking,
+        preheader: `You've been invited to join ${orgLabel} on ${madar}.`,
         heading: "You've been invited",
-        bodyHtml: `${greeting}ou've been invited to join <strong>${escapeHtml(orgLabel)}</strong>${scope} on MADAR. Sign in (or create an account with this email address) to accept.`,
+        bodyHtml: `${greeting}ou've been invited to join <strong>${escapeHtml(orgLabel)}</strong>${scope} on ${madar}. Sign in (or create an account with this email address) to accept.`,
         ctaLabel: "Accept invitation",
         ctaUrl: url,
       }),

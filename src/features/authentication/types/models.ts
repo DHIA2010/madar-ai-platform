@@ -52,6 +52,8 @@ export interface LoginRequest {
   email: string
   password: string
   rememberMe?: boolean
+  // The portal whose sign-in page this is: an account of another portal is sent to its own.
+  portal?: "one" | "booking"
 }
 
 export interface RegisterRequest {
@@ -62,8 +64,8 @@ export interface RegisterRequest {
   phone?: string
   invitationToken?: string
   rememberMe?: boolean
-  // Signed up from Madar Business's page.
-  product?: "business"
+  // The door they signed up through: Madar Business's page, or Madar Booking's own sign-up.
+  product?: "business" | "booking"
 }
 
 export interface LoginResponse {

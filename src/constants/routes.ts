@@ -290,6 +290,9 @@ export const ROUTES = {
   },
   login: "/auth/basic/login",
   register: "/auth/basic/register",
+  // Madar Booking's own doors (the Booking portal): the same forms under its name and colour.
+  bookingLogin: "/auth/booking/login",
+  bookingRegister: "/auth/booking/register",
   contactSales: "/contact-sales",
   blog: "/blog",
   blogPost: (slug: string) => `/blog/${slug}`,

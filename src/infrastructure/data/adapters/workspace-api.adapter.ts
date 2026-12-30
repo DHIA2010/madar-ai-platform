@@ -60,6 +60,8 @@ const SETTINGS_TEXT_KEYS = [
   "whatsappTrialEndsAt",
   // "business" for an organization that signed up to Madar Business.
   "edition",
+  // Madar's portals the organization is in ("booking", "one,booking"): see hooks/use-portal.
+  "portals",
 ] as const
 
 // Booleans get their own list rather than folding into SETTINGS_TEXT_KEYS above (a `typeof ===

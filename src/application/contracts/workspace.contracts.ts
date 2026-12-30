@@ -96,6 +96,7 @@ export interface OrganizationSettingsDto {
   loyaltyTrialEndsAt?: string
   menuTrialEndsAt?: string
   edition?: string
+  portals?: string
   whatsappTrialEndsAt?: string
   crmTrialEndsAt?: string
   customReportsTrialUsed?: boolean

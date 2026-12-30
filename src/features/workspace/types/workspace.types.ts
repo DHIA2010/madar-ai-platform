@@ -103,6 +103,9 @@ export interface OrganizationSettings {
   menuTrialEndsAt?: string
   // "business": signed up to Madar Business -- the app opens in that edition.
   edition?: string
+  // Madar's portals the organization is in, with commas between ("booking", "one,booking").
+  // Nothing written = Madar One. Read through hooks/use-portal.
+  portals?: string
   whatsappTrialEndsAt?: string
   crmTrialEndsAt?: string
   customReportsTrialUsed?: boolean

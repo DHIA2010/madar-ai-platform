@@ -21,6 +21,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar"
 import {
+  ArrowLeftRight,
   ChevronsUpDownIcon,
   ShieldPlus,
   BadgeCheckIcon,
@@ -32,6 +33,7 @@ import {
 import { useAuth } from "@/features/authentication/hooks/use-auth"
 import { ROUTES } from "@/constants/routes"
 import { useBusinessShell } from "@/hooks/use-business-shell"
+import { PORTAL_NAME, usePortal } from "@/hooks/use-portal"
 import { cn } from "@/lib/utils"
 
 function getInitials(fullName: string | undefined, fallback: string) {
@@ -60,6 +62,8 @@ export function NavUser({ variant = "sidebar" }: NavUserProps) {
   const { currentUser, logout } = useAuth()
   const router = useRouter()
   const business = useBusinessShell().active
+  // The account's portal (hooks/use-portal). In several of them, it has a switch here.
+  const { portal, portals, switchTo } = usePortal()
   const { isMobile, state } = useSidebar()
   const [isLoggingOut, setIsLoggingOut] = useState(false)
 
@@ -161,7 +165,30 @@ export function NavUser({ variant = "sidebar" }: NavUserProps) {
           </div>
         </DropdownMenuLabel>
         {/* Madar Business has one plan and no apps page: nothing to upgrade to. */}
-        {business ? null : (
+        {portals.length > 1 ? (
+          <>
+            <DropdownMenuSeparator className="my-2" />
+            <DropdownMenuGroup>
+              {portals
+                .filter((entry) => entry !== portal)
+                .map((entry) => (
+                  <DropdownMenuItem
+                    key={entry}
+                    className="gap-2 h-9"
+                    onClick={() => {
+                      switchTo(entry)
+                      router.push(entry === "booking" ? ROUTES.booking : ROUTES.dashboard)
+                    }}
+                  >
+                    <ArrowLeftRight className="!size-5" />
+                    الانتقال إلى {PORTAL_NAME[entry]}
+                  </DropdownMenuItem>
+                ))}
+            </DropdownMenuGroup>
+          </>
+        ) : null}
+        {/* A portal (Madar Booking) has its packages on its billing page: no apps to browse. */}
+        {business || portal !== "one" ? null : (
           <>
             <DropdownMenuSeparator className="my-2" />
             <DropdownMenuGroup>

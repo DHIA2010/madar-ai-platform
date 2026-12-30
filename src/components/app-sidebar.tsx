@@ -9,6 +9,8 @@ import { ASSETS } from "@/constants/assets"
 import { ROUTES } from "@/constants/routes"
 import { localeDirection, type Locale } from "@/i18n/locales"
 import { NavMain } from "@/components/nav-main"
+import { cn } from "@/lib/utils"
+import { usePortal } from "@/hooks/use-portal"
 import { SettingsHelpCard } from "@/components/settings-help-card"
 import {
   applicationsFromEntitlements,
@@ -141,6 +143,8 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
   const t = useTranslations("sidebar.nav")
   const { can } = usePermissions()
   const { currentOrganization } = useWorkspace()
+  // The portal this account is in (hooks/use-portal): Madar Booking has its own menu.
+  const { portal } = usePortal()
 
   // Which applications (see src/features/applications) this organization has activated -- a
   // brand-new org has none active, so only "التطبيقات" (the one item with no `applications` gate
@@ -642,6 +646,134 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
         item.applications.some((app) => activeApplications.includes(app as ApplicationCategoryId))
     )
 
+  // Madar Booking's menu: the product's own features, one after the other. No apps page, and no
+  // page of another Madar product (admin-layout keeps the portal to these pages).
+  const bookingNav = [
+    {
+      title: t("home"),
+      url: ROUTES.booking,
+      icon: <House className="text-violet-600" />,
+      permission: "booking:view",
+    },
+    {
+      title: t("bookingCalendar"),
+      url: ROUTES.bookingCalendar,
+      icon: <CalendarDays className="text-violet-600" />,
+      permission: "booking:view",
+    },
+    {
+      title: t("bookingList"),
+      url: ROUTES.bookingList,
+      icon: <ListChecks className="text-sky-600" />,
+      permission: "booking:view",
+    },
+    {
+      title: t("bookingWaitlist"),
+      url: ROUTES.bookingWaitlist,
+      icon: <Clock className="text-amber-500" />,
+      permission: "booking:view",
+    },
+    {
+      title: t("bookingServices"),
+      url: ROUTES.bookingServices,
+      icon: <Sparkles className="text-fuchsia-500" />,
+      permission: "booking:view",
+    },
+    {
+      title: t("bookingProviders"),
+      url: ROUTES.bookingProviders,
+      icon: <Users className="text-teal-600" />,
+      permission: "booking:view",
+    },
+    {
+      title: t("bookingResources"),
+      url: ROUTES.bookingResources,
+      icon: <LayoutGrid className="text-slate-500" />,
+      permission: "booking:view",
+    },
+    {
+      title: t("bookingPlans"),
+      url: ROUTES.bookingPlans,
+      icon: <Tags className="text-indigo-600" />,
+      permission: "booking:view",
+    },
+    {
+      title: t("bookingOffers"),
+      url: ROUTES.bookingOffers,
+      icon: <BadgePercent className="text-rose-500" />,
+      permission: "booking:view",
+    },
+    {
+      title: t("bookingReviews"),
+      url: ROUTES.bookingReviews,
+      icon: <ClipboardCheck className="text-emerald-600" />,
+      permission: "booking:view",
+    },
+    {
+      title: t("customers"),
+      url: ROUTES.customers,
+      icon: <CircleUserRound className="text-pink-500" />,
+      permission: "customers:view",
+      items: [
+        { title: t("customersList"), url: ROUTES.customers, icon: <List /> },
+        // Offers to customers on WhatsApp, from the business's own connected number.
+        { title: t("whatsappCampaigns"), url: ROUTES.whatsappCampaigns, icon: <Megaphone /> },
+      ],
+    },
+    // The WhatsApp inbox and its assistant, for an account that has the WhatsApp app (its
+    // package, or given by Madar Admin): the same group Madar One shows.
+    ...navMain.filter((item) => item.url === ROUTES.whatsappInbox),
+    {
+      title: t("loyalty"),
+      url: ROUTES.loyalty,
+      icon: <Gift className="text-amber-600" />,
+      permission: "loyalty:view",
+      items: [
+        { title: t("loyaltyOverview"), url: ROUTES.loyalty, icon: <LayoutDashboard /> },
+        { title: t("loyaltyMembers"), url: ROUTES.loyaltyMembers, icon: <Users /> },
+        { title: t("loyaltyRewards"), url: ROUTES.loyaltyRewards, icon: <Gift /> },
+        { title: t("loyaltyCampaigns"), url: ROUTES.loyaltyCampaigns, icon: <Megaphone /> },
+        { title: t("loyaltyCard"), url: ROUTES.loyaltyCard, icon: <CreditCard /> },
+        { title: t("loyaltySettings"), url: ROUTES.loyaltySettings, icon: <Settings2 /> },
+      ],
+    },
+    {
+      title: t("invoices"),
+      url: ROUTES.invoices,
+      icon: <FileText className="text-blue-600" />,
+      permission: "pos:view",
+    },
+    {
+      title: t("reports"),
+      url: "/reports",
+      icon: <ChartNoAxesCombined className="text-green-500" />,
+      permission: "reports:view",
+    },
+    {
+      title: t("portalTeam"),
+      url: ROUTES.administration,
+      icon: <ShieldCheck className="text-red-600" />,
+      permission: "users:view",
+    },
+    {
+      title: t("portalBilling"),
+      url: ROUTES.accountBilling,
+      icon: <CreditCard className="text-emerald-600" />,
+      permission: "settings:edit",
+    },
+    {
+      title: t("settings"),
+      url: ROUTES.bookingSettings,
+      icon: <Settings2 className="text-slate-500" />,
+      items: [
+        { title: t("bookingSettings"), url: ROUTES.bookingSettings, icon: <CalendarDays /> },
+        { title: t("portalAccountSettings"), url: ROUTES.settings, icon: <Settings2 /> },
+      ],
+    },
+  ].filter((item) => !item.permission || can(item.permission))
+  const shownNav = portal === "booking" ? bookingNav : navMain
+  const home = portal === "booking" ? ROUTES.booking : ROUTES.dashboard
+
   return (
     <div onMouseEnter={() => onHoverChange?.(true)} onMouseLeave={() => onHoverChange?.(false)}>
       <Sidebar
@@ -656,19 +788,44 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
         >
           <SidebarMenu>
             <SidebarMenuItem>
-              <SidebarMenuButton size="lg" asChild className="p-1 hover:bg-transparent">
-                <Link href={ROUTES.dashboard} className="flex items-center justify-center gap-2.5">
+              <SidebarMenuButton
+                size="lg"
+                asChild
+                className={cn("p-1 hover:bg-transparent", portal === "booking" && "h-auto")}
+              >
+                <Link
+                  href={home}
+                  className={cn(
+                    "flex items-center justify-center",
+                    // A portal's name sits under Madar's mark: beside it, the rail has no room.
+                    portal === "booking"
+                      ? "h-auto flex-col gap-1 group-data-[collapsible=icon]:flex-row"
+                      : "gap-2.5"
+                  )}
+                >
                   <div className="hidden aspect-square size-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-violet-600 text-white shadow-sm group-data-[collapsible=icon]:flex">
-                    <Sparkles className="size-5" />
+                    {portal === "booking" ? (
+                      <CalendarDays className="size-5" />
+                    ) : (
+                      <Sparkles className="size-5" />
+                    )}
                   </div>
                   <Image
                     src={ASSETS.logo}
-                    alt="مدار MADAR"
+                    alt={portal === "booking" ? "مدار للحجوزات Madar Booking" : "مدار MADAR"}
                     width={778}
                     height={325}
                     priority
-                    className="h-12 w-auto group-data-[collapsible=icon]:hidden"
+                    className={cn(
+                      "w-auto group-data-[collapsible=icon]:hidden",
+                      portal === "booking" ? "h-10" : "h-12"
+                    )}
                   />
+                  {portal === "booking" ? (
+                    <span className="rounded-full bg-primary px-3 py-0.5 text-[11.5px] font-extrabold whitespace-nowrap text-primary-foreground group-data-[collapsible=icon]:hidden">
+                      للحجوزات
+                    </span>
+                  ) : null}
                 </Link>
               </SidebarMenuButton>
             </SidebarMenuItem>
@@ -680,10 +837,11 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
           <ScrollArea className="h-full [&_[data-slot=scroll-area-viewport]>div]:block!">
             <div className="flex min-h-full flex-col">
               <NavMain
-                items={navMain}
+                items={shownNav}
                 // One or two apps with their own pages (the CRM alone, the CRM with WhatsApp):
                 // their pages laid open under each app's name; more keep their dropdowns.
                 openSections={
+                  portal !== "booking" &&
                   navMain.filter((item) => "items" in item && (item.items?.length ?? 0) > 0)
                     .length <= 2
                 }

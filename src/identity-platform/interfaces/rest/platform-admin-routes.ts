@@ -8,6 +8,7 @@ import {
   updateStaffSchema,
   customerListQuerySchema,
   customerEditionSchema,
+  customerPortalsSchema,
   grantSubscriptionSchema,
   setExtraBranchesSchema,
   addonPriceSchema,
@@ -232,6 +233,12 @@ export async function handlePlatformAdminRoute(input: {
   if (method === "POST" && customerEditionMatch) {
     const { edition } = customerEditionSchema.parse(await readJsonBody())
     return send(200, await service.setCustomerEdition(actor, customerEditionMatch[1], edition))
+  }
+
+  const customerPortalsMatch = path.match(/^\/customers\/([^/]+)\/portals$/)
+  if (method === "POST" && customerPortalsMatch) {
+    const { portals } = customerPortalsSchema.parse(await readJsonBody())
+    return send(200, await service.setCustomerPortals(actor, customerPortalsMatch[1], portals))
   }
 
   const customerSubscriptionsMatch = path.match(/^\/customers\/([^/]+)\/subscriptions$/)

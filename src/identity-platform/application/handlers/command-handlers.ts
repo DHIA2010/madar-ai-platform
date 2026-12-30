@@ -89,6 +89,13 @@ import type { UserState } from "../../domain/entities"
 import type { DomainEvent } from "../../domain/events"
 import { ERRORS, IdentityError } from "../errors/IdentityError"
 import {
+  emailProductOf,
+  isPortal,
+  PORTAL_APPLICATION,
+  portalsOf,
+  portalsSetting,
+} from "../../portals"
+import {
   hasPermission,
   resolvePermissions,
   ROLE_PERMISSIONS,
@@ -278,6 +285,7 @@ export class IdentityCommandHandlers {
     const userId = this.deps.uuid.generate()
     const organizationId = this.deps.uuid.generate()
     const workspaceId = this.deps.uuid.generate()
+    const portalTrial = await this.portalTrialFor(command.product)
     const user = UserEntity.register({
       id: userId,
       email: command.email,
@@ -295,6 +303,9 @@ export class IdentityCommandHandlers {
       name: command.organizationName,
       // One platform (27 December 2026): a sign-up from the Madar Business page is an ordinary
       // account; "product" only says where the person came from (the lead and the email).
+      // A sign-up through a portal's own door (Madar Booking) opens in that portal, with the
+      // application it is built on already on trial: a portal has no apps page to start it from.
+      ...(portalTrial ? { settings: portalTrial.settings } : {}),
       now: timestamp,
     })
     const workspace = WorkspaceEntity.create({
@@ -324,6 +335,17 @@ export class IdentityCommandHandlers {
     await this.deps.repositories.workspaces.save(workspace.toState())
     await this.deps.repositories.users.save(user.toState())
     await this.deps.repositories.memberships.save(membership.toState())
+    if (portalTrial) {
+      await this.deps.repositories.organizationSubscriptions.save(
+        startTrial(null, {
+          id: this.deps.uuid.generate(),
+          organizationId,
+          application: portalTrial.application,
+          trialEndsAt: portalTrial.trialEndsAt,
+          now: timestamp,
+        })
+      )
+    }
 
     const verificationToken = this.deps.tokenService.generateOpaqueToken()
     const verification = EmailVerificationEntity.create({
@@ -338,7 +360,7 @@ export class IdentityCommandHandlers {
     await this.deps.emailGateway.sendVerificationEmail({
       email: user.email,
       token: verificationToken,
-      ...(command.product === "business" ? { product: "business" as const } : {}),
+      ...(command.product ? { product: command.product } : {}),
     })
 
     await this.audit(
@@ -572,6 +594,29 @@ export class IdentityCommandHandlers {
     )
   }
 
+  // What a sign-up through a portal's own door starts with: the portal on the organization, and
+  // a free trial of the application the portal is built on.
+  private async portalTrialFor(product: RegisterUserCommand["product"]) {
+    if (!isPortal(product)) return null
+    const application = PORTAL_APPLICATION[product]
+    if (!application) return null
+    const { trialDays } = await this.deps.repositories.platformSettings.get()
+    const trialEndsAt = new Date(
+      new Date(this.now).getTime() + trialDays * 24 * 60 * 60 * 1000
+    ).toISOString()
+    return {
+      application,
+      trialEndsAt,
+      settings: {
+        portals: portalsSetting([product]),
+        ...includedTrialSettingsPatch({}, application, trialEndsAt),
+        [IdentityCommandHandlers.APPLICATION_SETTINGS_KEY[application]]: true,
+        [`${application}TrialEndsAt`]: trialEndsAt,
+        [`${application}TrialUsed`]: true,
+      },
+    }
+  }
+
   async login(command: LoginUserCommand, context: RequestContext) {
     await this.enforceRateLimit(`login:${context.ipAddress}`, 50, 60_000)
     const userState = await this.deps.repositories.users.findByEmail(command.email.toLowerCase())
@@ -620,6 +665,23 @@ export class IdentityCommandHandlers {
         throw ERRORS.accountSuspended()
       }
       throw ERRORS.forbidden()
+    }
+    // Each portal has its own sign-in page: an account of another portal is told which is its own
+    // (after the password is proven, so the answer tells a stranger nothing).
+    if (command.portal) {
+      const organization = await this.deps.repositories.organizations.findById(
+        membership.organizationId
+      )
+      const own = portalsOf(organization?.settings)
+      if (!own.includes(command.portal)) {
+        throw new IdentityError(
+          "AUTH_OTHER_PORTAL",
+          403,
+          "business",
+          "This account belongs to another Madar portal.",
+          { portals: own }
+        )
+      }
     }
 
     const result = await issueSessionForMember({
@@ -834,7 +896,14 @@ export class IdentityCommandHandlers {
       createdAt: this.now,
     })
     await this.deps.repositories.passwordResets.save(entry.toState())
-    await this.deps.emailGateway.sendPasswordResetEmail({ email: userState.email, token })
+    const resetOrganization = userState.primaryOrganizationId
+      ? await this.deps.repositories.organizations.findById(userState.primaryOrganizationId)
+      : null
+    await this.deps.emailGateway.sendPasswordResetEmail({
+      email: userState.email,
+      token,
+      ...emailProductOf(resetOrganization?.settings),
+    })
     await this.audit(
       "auth.password_reset_requested",
       context,
@@ -2452,6 +2521,7 @@ export class IdentityCommandHandlers {
       organizationName: organizationState.name,
       workspaceName,
       fullName: invitation.fullName ?? undefined,
+      ...emailProductOf(organizationState.settings),
     })
     await this.audit(
       "organization.invite_created",
@@ -2658,6 +2728,7 @@ export class IdentityCommandHandlers {
       organizationName: organizationState?.name,
       workspaceName: workspaceState?.name ?? undefined,
       fullName: invitation.fullName ?? undefined,
+      ...emailProductOf(organizationState?.settings),
     })
     await this.audit(
       "organization.invitation_resent",

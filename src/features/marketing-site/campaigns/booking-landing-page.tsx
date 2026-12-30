@@ -13,6 +13,8 @@ const CONTENT: LeadLandingContent = {
   href: ROUTES.bookingLanding,
   formName: "madar_booking_contact",
   registerMedium: "booking-page",
+  // Madar Booking's own sign-up: the account opens in the Booking portal.
+  registerPath: ROUTES.bookingRegister,
   interest: "booking",
   badge: { icon: CalendarCheck, text: "للصالونات والعيادات والمراكز وكل نشاط يعمل بالمواعيد" },
   headlines: {

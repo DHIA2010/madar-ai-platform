@@ -17,6 +17,8 @@ import { loyaltyService } from "../services/loyalty.service"
 import { Empty, LoadFailed, Loading, LoyaltyPage, QrImage } from "./shell"
 import { HEADING, ICON_BUTTON, MUTED, PANEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./styles"
 
+import { usePortal } from "@/hooks/use-portal"
+
 function Tile({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
     <div className={cn(PANEL, "p-4")}>
@@ -29,6 +31,8 @@ function Tile({ label, value, hint }: { label: string; value: string; hint?: str
 
 export function LoyaltyOverviewPage() {
   const t = useTranslations("loyalty.overview")
+  // Madar Booking has no cashier: its words and rows are left out there.
+  const noCashier = usePortal().portal === "booking"
   const kinds = useTranslations("loyalty.kinds")
   const format = useLoyaltyFormat()
   const errorText = useLoyaltyError()
@@ -194,7 +198,11 @@ export function LoyaltyOverviewPage() {
             <div className="flex flex-col gap-4">
               <section className={cn(PANEL, "p-4 text-center")}>
                 <h2 className={cn("text-[15px] font-extrabold", HEADING)}>{t("joinTitle")}</h2>
-                <p className={cn("mt-1 text-[12.5px] leading-5", MUTED)}>{t("joinHint")}</p>
+                <p className={cn("mt-1 text-[12.5px] leading-5", MUTED)}>
+                  {noCashier
+                    ? "اطبعه وضعه عند الاستقبال. يمسحه العميل بكاميرا جواله فينضم ويحصل على بطاقته."
+                    : t("joinHint")}
+                </p>
                 <div id="loyalty-join-qr" className="mt-3 flex justify-center">
                   {joinLink ? <QrImage value={joinLink} size={180} label={t("joinTitle")} /> : null}
                 </div>
@@ -249,14 +257,16 @@ export function LoyaltyOverviewPage() {
                       ["fromCashier", data.data.overview.earnedFromCashier],
                       ["fromBonus", data.data.overview.bonusPoints],
                     ] as const
-                  ).map(([key, value]) => (
-                    <div key={key} className="flex items-center justify-between">
-                      <dt className={MUTED}>{t(key)}</dt>
-                      <dd className={cn("font-bold tabular-nums", HEADING)}>
-                        {format.number(value)}
-                      </dd>
-                    </div>
-                  ))}
+                  )
+                    .filter(([key]) => !(noCashier && key === "fromCashier"))
+                    .map(([key, value]) => (
+                      <div key={key} className="flex items-center justify-between">
+                        <dt className={MUTED}>{t(key)}</dt>
+                        <dd className={cn("font-bold tabular-nums", HEADING)}>
+                          {format.number(value)}
+                        </dd>
+                      </div>
+                    ))}
                   <div className="flex items-center justify-between border-t border-[#eef1f6] pt-2">
                     <dt className={MUTED}>{t("inWallet")}</dt>
                     <dd className={cn("font-bold tabular-nums", HEADING)}>

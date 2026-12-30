@@ -11,7 +11,7 @@ import {
   DashboardPreviewCard,
   LoginForm,
 } from "@/features/authentication/components"
-import { BrandSwitch, BusinessAuthPanel } from "@/features/business"
+import { BookingAuthPanel, BrandSwitch, BusinessAuthPanel } from "@/features/business"
 
 export default async function BasicLoginPage() {
   const locale = (await getLocale()) as Locale
@@ -31,7 +31,7 @@ export default async function BasicLoginPage() {
         <LoginForm />
       </div>
 
-      <BrandSwitch business={<BusinessAuthPanel />}>
+      <BrandSwitch business={<BusinessAuthPanel />} booking={<BookingAuthPanel />}>
         <AuthShowcasePanel
           eyebrow={t("eyebrow")}
           heading={t("heading")}

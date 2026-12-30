@@ -4,6 +4,7 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "./madar-business-theme.css";
+@import "./madar-booking-theme.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -690,6 +691,33 @@
   --sidebar-accent-foreground: #f1f5f9;
   --sidebar-border: #ffffff14;
   --sidebar-ring: #34d399;
+}
+
+/* Madar Booking (the Booking portal, identity-platform/portals.ts): Madar One's own design with
+   a violet accent in place of the blue. The class sits on <html> while that portal's shell or
+   its sign-in pages are on screen, so dialogs and menus drawn outside the page wear it too. */
+.madar-booking {
+  --primary: #6d28d9;
+  --primary-foreground: #ffffff;
+  --accent: #f5f3ff;
+  --accent-foreground: #5b21b6;
+  --ring: #c4b5fd;
+  --chart-1: #6d28d9;
+  --sidebar-active: #f5f3ff;
+  --sidebar-active-foreground: #6d28d9;
+  --sidebar-primary: #2e1065;
+  --sidebar-ring: #c4b5fd;
+}
+
+.madar-booking.dark {
+  --primary: oklch(0.62 0.2 295);
+  --accent: oklch(0.3 0.04 295);
+  --ring: oklch(0.62 0.2 295);
+  --chart-1: #8b5cf6;
+  --sidebar-active: oklch(0.28 0.07 295);
+  --sidebar-active-foreground: oklch(0.82 0.12 295);
+  --sidebar-primary: oklch(0.62 0.2 295);
+  --sidebar-ring: oklch(0.62 0.2 295);
 }
 
 /* Madar Business pages and their dialogs: buttons at Madar's own size (40px high, 10px corners,

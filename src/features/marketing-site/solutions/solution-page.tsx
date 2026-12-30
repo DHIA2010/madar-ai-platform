@@ -14,7 +14,7 @@ import {
   ReceiptCard,
   WindowFrame,
 } from "../components/mockups"
-import { MADAR_REGISTER_URL, MARKETING_SITE_URL } from "../marketing-constants"
+import { MADAR_APP_URL, MADAR_REGISTER_URL, MARKETING_SITE_URL } from "../marketing-constants"
 import { SOLUTION_PAGES, type SolutionPage } from "./solution-pages"
 
 // One keyword page (madar.my/solutions/<slug>): answers the search in the first lines, shows the
@@ -28,8 +28,15 @@ function registerUrl(slug: string, spot: string) {
     utm_campaign: slug,
     utm_content: spot,
   })
-  return `${MADAR_REGISTER_URL}?${params.toString()}`
+  // The booking pages lead to Madar Booking's own sign-up (a product of its own, see
+  // hooks/use-portal); every other page to Madar One's.
+  const door = BOOKING_PAGES.has(slug)
+    ? `${MADAR_APP_URL}${ROUTES.bookingRegister}`
+    : MADAR_REGISTER_URL
+  return `${door}?${params.toString()}`
 }
+
+const BOOKING_PAGES = new Set(["salon-booking-system"])
 
 const PRIMARY_BUTTON =
   "group inline-flex items-center justify-center gap-2 rounded-full bg-[#2878ff] px-8 py-4 text-base font-bold text-white shadow-[0_14px_34px_rgba(40,120,255,0.38)] transition-all hover:-translate-y-0.5 hover:bg-[#1f63d6]"

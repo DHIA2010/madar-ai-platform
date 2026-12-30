@@ -185,6 +185,7 @@ import {
   crmBookingReceived,
   CrmService,
   crmFromSignup,
+  markLeadInterest,
   crmPaymentReceived,
 } from "../../crm/service"
 import { provisionOwnerAccount } from "../../accounts/provision"
@@ -2945,6 +2946,10 @@ export function createIdentityApiServer(
           })
           // Invoices it paid before it had an account switch their apps on now.
           if (leadId) await activatePendingInvoices(container.infrastructure.database, leadId)
+          // Signed up through Madar Booking's door: the lead says so, for the sales team.
+          if (leadId && command.product === "booking") {
+            await markLeadInterest(container.infrastructure.database, leadId, "booking")
+          }
           // A new account, of either product, is a lead of the account Madar sells from.
           void sendOwnLead({
             fullName: command.fullName,
@@ -2954,7 +2959,9 @@ export function createIdentityApiServer(
             notes:
               command.product === "business"
                 ? "مدار للأعمال: سجّل حسابًا جديدًا (تجربة مجانية)"
-                : "مدار ون: سجّل حسابًا جديدًا (تجربة مجانية)",
+                : command.product === "booking"
+                  ? "مدار للحجوزات: سجّل حسابًا جديدًا (تجربة مجانية)"
+                  : "مدار ون: سجّل حسابًا جديدًا (تجربة مجانية)",
             attribution: command.attribution ?? null,
             product: command.product === "business" ? "business" : "one",
           })

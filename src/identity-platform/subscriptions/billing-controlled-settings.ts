@@ -12,6 +12,15 @@ export function findBillingSettingsViolations(
   if (!settings) return []
   const violations: BillingSettingsViolation[] = []
   for (const key of Object.keys(settings)) {
+    // Which Madar product the organization is in: written at sign-up and by Madar Admin only.
+    // ("edition" also keeps an old Madar Business account's features, so it must not be claimed.)
+    if (key === "portals" || key === "edition") {
+      violations.push({
+        key,
+        reason: "The account's Madar product is set by Madar, not by settings.",
+      })
+      continue
+    }
     if (key === "currentPlanTier") {
       violations.push({ key, reason: "The plan is set by billing, not by settings." })
       continue

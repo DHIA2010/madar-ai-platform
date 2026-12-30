@@ -13,10 +13,12 @@ import { GlobalSearch } from "@/components/global-search"
 import { NavUser } from "@/components/nav-user"
 import { Button } from "@/components/ui/button"
 import { ConfirmHost } from "@/features/business"
+import { PortalShell, usePortalOutside } from "@/components/layout/portal-shell"
 import { WorkspaceSelector } from "@/features/workspace"
 
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar"
 import { useIsMobile } from "@/hooks/use-mobile"
+import { usePortal } from "@/hooks/use-portal"
 
 import { cn } from "@/lib/utils"
 
@@ -44,6 +46,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const headerShown = headerOpen || isMobile
 
   const isExpanded = open || hovered
+  // A page of another Madar product, opened by an account of a portal (Madar Booking): it is
+  // being left, and nothing of it is shown meanwhile.
+  const outsidePortal = usePortalOutside()
+  const { portal } = usePortal()
 
   // Content now scrolls inside its own container (see the content div below) instead of the
   // document, so the header's scroll-shadow reads that container's scrollTop directly.
@@ -65,6 +71,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   return (
     <SidebarProvider open={isExpanded} onOpenChange={setOpen} className="h-svh overflow-hidden">
       <CloseMobileMenuOnNavigate />
+      <PortalShell />
       <AppSidebar onHoverChange={setHovered} />
       <SidebarInset className="min-h-0 overflow-hidden">
         <div className="relative w-full shrink-0">
@@ -82,7 +89,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             <div className="ms-auto min-w-0">
               <div className="flex min-w-0 items-center gap-1 md:gap-2">
                 <div className="hidden md:block">
-                  <GlobalSearch />
+                  {/* The search lists Madar One's pages and apps: a portal's account has its own menu. */}
+                  {portal === "one" ? <GlobalSearch /> : null}
                 </div>
                 <Button
                   variant="ghost"
@@ -140,7 +148,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4 md:p-6"
           onScroll={handleContentScroll}
         >
-          {children}
+          {outsidePortal ? null : children}
         </div>
       </SidebarInset>
       {/* The CRM and support pages ask their questions in their own dialog, not the browser's. */}

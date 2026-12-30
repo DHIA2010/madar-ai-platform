@@ -23,6 +23,12 @@ const { toastSuccess, toastError } = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
 }))
+// The account's portal (Madar One here; Madar Booking has its own test below).
+const portalMock = vi.hoisted(() => ({ portal: "one" as "one" | "booking" }))
+vi.mock("@/hooks/use-portal", () => ({
+  usePortal: () => ({ portal: portalMock.portal, portals: [portalMock.portal], loaded: true }),
+}))
+
 vi.mock("sonner", () => ({
   toast: { success: toastSuccess, error: toastError },
 }))
@@ -125,6 +131,7 @@ const NATIVE_CUSTOMER: CustomerRecord = {
 }
 
 beforeEach(() => {
+  portalMock.portal = "one"
   listCustomers.mockReset()
   updateCustomer.mockReset()
   deleteCustomer.mockReset()
@@ -211,6 +218,17 @@ describe("CustomersOverview", () => {
     listCustomers.mockResolvedValue([])
     render(<CustomersOverview />)
     expect(await screen.findByText(/لا يوجد عملاء متزامنون بعد/)).toBeTruthy()
+  })
+
+  it("drops the stores' words and filters in Madar Booking, which has no online store", async () => {
+    portalMock.portal = "booking"
+    listCustomers.mockResolvedValue([])
+    render(<CustomersOverview />)
+    expect(await screen.findByText("لا يوجد عملاء بعد")).toBeTruthy()
+    expect(screen.getByText(/عملاء نشاطك/)).toBeTruthy()
+    expect(screen.queryByText(/متاجرك المتصلة/)).toBeNull()
+    expect(screen.queryByText(/اربط متجراً/)).toBeNull()
+    expect(screen.queryByText("قناة العميل")).toBeNull()
   })
 
   it("shows empty state when no customers match filters", async () => {

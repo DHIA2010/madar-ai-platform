@@ -18,8 +18,12 @@ import type { LoyaltyProgram } from "../types/loyalty.types"
 import { LoadFailed, Loading, LoyaltyPage, ToggleRow } from "./shell"
 import { FIELD, FIELD_LABEL, HEADING, MUTED, PANEL, PRIMARY_BUTTON, TEXTAREA } from "./styles"
 
+import { usePortal } from "@/hooks/use-portal"
+
 export function LoyaltySettingsPage() {
   const t = useTranslations("loyalty.settings")
+  // Madar Booking has no cashier: its words and rows are left out there.
+  const noCashier = usePortal().portal === "booking"
   const format = useLoyaltyFormat()
   const errorText = useLoyaltyError()
   const { canManage } = useLoyaltyAccess()
@@ -228,7 +232,7 @@ export function LoyaltySettingsPage() {
             <h2 className={cn("text-[16px] font-extrabold", HEADING)}>{t("whereTitle")}</h2>
             <ul className={cn("mt-2 list-disc space-y-1 ps-5 text-[13px] leading-6", MUTED)}>
               <li>{t("whereBooking")}</li>
-              <li>{t("whereCashier")}</li>
+              {noCashier ? null : <li>{t("whereCashier")}</li>}
             </ul>
           </section>
         </fieldset>
