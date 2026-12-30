@@ -11,6 +11,7 @@ import { AppButton } from "@/components/app"
 import { useEntitlementsState } from "@/features/applications"
 
 import { StoreChatEdition } from "../services/chat-edition"
+import { BusinessAssistantPage } from "./assistant-page"
 import { BusinessChatFlowEditorPage, BusinessChatFlowsPage } from "./chat-flows-page"
 import { BusinessInboxPage } from "./inbox-page"
 
@@ -18,7 +19,7 @@ const POINTS = [
   {
     icon: Truck,
     title: "وين طلبي؟",
-    text: "يرد بحالة طلب العميل من سلة وزد ورابط التتبع، ولا يعرض إلا طلباته هو.",
+    text: "يرد بحالة طلب العميل من سلة وزد وشوبيفاي ورابط التتبع، ولا يعرض إلا طلباته هو.",
   },
   {
     icon: PackageSearch,
@@ -94,6 +95,14 @@ export function StoreInboxPage() {
   return (
     <StoreAiGate>
       <BusinessInboxPage />
+    </StoreAiGate>
+  )
+}
+
+export function StoreAssistantPage() {
+  return (
+    <StoreAiGate>
+      <BusinessAssistantPage />
     </StoreAiGate>
   )
 }

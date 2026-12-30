@@ -103,7 +103,17 @@ export class SallaWebhookService {
     // gets written, no native product is ever created/updated from it.
     private readonly promotionService: SallaProductPromotionService | null = null,
     // Optional -- when null, an App Store install just stays pending until claimed from Madar.
-    private readonly autoProvisionService: SallaMarketplaceAutoProvisionService | null = null
+    private readonly autoProvisionService: SallaMarketplaceAutoProvisionService | null = null,
+    // Optional -- told of a cart left without paying and of one bought after all, for the
+    // store's cart reminder (business/store-messages.ts).
+    private readonly carts: {
+      left(
+        organizationId: string,
+        platform: "salla" | "zid",
+        payload: Record<string, unknown>
+      ): Promise<void>
+      purchased(organizationId: string, platform: "salla" | "zid", cartId: string): Promise<void>
+    } | null = null
   ) {
     this.apiBaseUrl =
       config?.apiBaseUrl ?? process.env.SALLA_API_BASE_URL ?? DEFAULT_SALLA_API_BASE_URL
@@ -131,6 +141,27 @@ export class SallaWebhookService {
       const install = await this.oauthService.handleAppStoreInstall(payload)
       if (install && this.autoProvisionService) {
         await this.autoProvisionService.provision(install)
+      }
+      return
+    }
+
+    // A cart left without paying ("abandoned.cart"), and one that became an order after all
+    // ("abandoned.cart.purchased"): for the store's cart reminder. Every account connected to
+    // the store hears of it.
+    if (payload.event.startsWith("abandoned.cart")) {
+      if (!this.carts) return
+      const stores = await this.oauthRepository.findWebhookTargetsByStoreId(
+        String(payload.merchant)
+      )
+      const organizations = [...new Set(stores.map((store) => store.organizationId))]
+      for (const organizationId of organizations) {
+        const work =
+          payload.event === "abandoned.cart.purchased"
+            ? this.carts.purchased(organizationId, "salla", String(payload.data?.id ?? ""))
+            : this.carts.left(organizationId, "salla", payload.data ?? {})
+        await work.catch((error: unknown) => {
+          console.error("salla.webhook_cart_failed", { event: payload.event, error })
+        })
       }
       return
     }

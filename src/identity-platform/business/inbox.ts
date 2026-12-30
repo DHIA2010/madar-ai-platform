@@ -65,6 +65,11 @@ const iso = (value: unknown) =>
 
 type Row = Record<string, unknown>
 
+export const ASSISTANT_TONES = ["friendly", "formal"] as const
+export type AssistantTone = (typeof ASSISTANT_TONES)[number]
+// Tests of the assistant a company may run in a day from its settings page.
+const TESTS_A_DAY = 60
+
 export const inboxSettingsSchema = z.object({
   enabled: z.boolean(),
   businessInfo: z.string().trim().max(12_000),
@@ -73,6 +78,26 @@ export const inboxSettingsSchema = z.object({
   dataKinds: z.array(z.enum(CUSTOMER_DATA_KINDS)).max(10).default([]),
   // A customer writing from another number proves theirs with a code sent to it.
   verifyOtherNumber: z.boolean().default(false),
+  // The name the assistant gives when asked who it is ("" keeps "the assistant of <company>").
+  assistantName: z.string().trim().max(60).default(""),
+  // How it speaks.
+  tone: z.enum(ASSISTANT_TONES).default("friendly"),
+  // It helps a customer who wants to buy (the fitting product, its price and link) instead of
+  // handing them to a person.
+  sells: z.boolean().default(true),
+})
+// A test of the assistant from its settings page: the conversation so far, the last line the
+// customer's.
+export const assistantTestSchema = z.object({
+  messages: z
+    .array(
+      z.object({
+        from: z.enum(["customer", "company"]),
+        text: z.string().trim().min(1).max(2_000),
+      })
+    )
+    .min(1)
+    .max(30),
 })
 export const inboxReplySchema = z.object({ text: z.string().trim().min(1).max(3_500) })
 export const inboxAiSchema = z.object({ on: z.boolean() })
@@ -154,6 +179,12 @@ export interface ReplyRequest {
   // The conversation is inside a flow the company drew: what the flow gathered, and what the
   // company wants said at this step.
   flowBrief?: { facts: string; instruction: string | null }
+  // The numbered passages of the company's sources that bear on the question
+  // (business/knowledge.ts).
+  knowledge?: string
+  assistantName?: string
+  tone?: AssistantTone
+  sells?: boolean
 }
 export interface WrittenReply {
   reply: string
@@ -165,6 +196,11 @@ export interface WrittenReply {
   lookup?: { name: string; values: Record<string, string> } | null
   // What writing it cost, in tokens (business/ai-usage.ts keeps it).
   usage?: AiTokens | null
+  // The numbers of the knowledge passages the answer came from.
+  usedSections?: number[]
+  // The customer's question, in a line, when the AI handed it over because nothing it knows
+  // answers it ("" otherwise).
+  unanswered?: string
 }
 export interface ReplyWriter {
   write(request: ReplyRequest): Promise<WrittenReply>
@@ -177,6 +213,8 @@ const replySchema = z.object({
   // The data source to ask before answering ("" when none), and the values it needs.
   lookupName: z.string(),
   lookupValues: z.array(z.object({ key: z.string(), value: z.string() })),
+  usedSections: z.array(z.number()),
+  unanswered: z.string(),
 })
 
 export class ClaudeReplyWriter implements ReplyWriter {
@@ -193,8 +231,21 @@ export class ClaudeReplyWriter implements ReplyWriter {
     const system = `أنت موظف خدمة العملاء لدى «${request.companyName}»، ترد على رسائل العملاء في ${request.channelName ?? "واتساب"}.
 
 ما تعرفه عن المنشأة (هذا مصدرك الوحيد للمعلومات):
-${request.businessInfo || "لم تكتب المنشأة معلوماتها بعد."}
+${request.businessInfo || (request.knowledge ? "" : "لم تكتب المنشأة معلوماتها بعد.")}
+${
+  request.knowledge
+    ? `
+مقاطع من مصادر المنشأة (موقعها، ملفاتها، ملاحظاتها، وأسئلة أجابت عنها بنفسها)، كل مقطع برقمه:
+${request.knowledge}
 
+قواعد المقاطع:
+- هي معلومات المنشأة نفسها: أجب منها كما تجيب من المعلومات أعلاه، واكتب في usedSections أرقام المقاطع التي أخذت منها جوابك.
+- المقطع الذي يبدأ بـ «سؤال» هو جواب المنشأة نفسها عن ذلك السؤال: إن سأل العميل عنه أو عما في معناه فأجب به هو، وهو المقدَّم إن خالفه مقطع آخر.
+- المقاطع منسوخة من صفحات وملفات: لا تنسخ منها عناوين ولا قوائم، واكتب الجواب بكلامك في جملة أو جملتين.
+- إن لم يكن في المقاطع ولا في المعلومات أعلاه جواب، فلا تجتهد: حوّل السؤال كما في القواعد أدناه.
+`
+    : ""
+}
 ${request.instructions ? `تعليمات المنشأة لك:\n${request.instructions}\n` : ""}${
       request.customerData
         ? `
@@ -272,14 +323,31 @@ ${request.flowBrief.instruction ? `\nما تريده المنشأة في هذه 
 - إن سُئلت عما لا تعرفه، قل بلطف أنك ستحوّل السؤال لأحد أفراد الفريق ليرد قريبًا، واجعل handoff = true.
 - إن طلب العميل التحدث مع موظف أو إنسان، أو كان غاضبًا أو يشتكي، فاعتذر بلطف وأخبره أن أحد أفراد الفريق سيتواصل معه، واجعل handoff = true.
 - لا تقدّم تشخيصًا طبيًا ولا وصف علاج ولا رأيًا قانونيًا أو ماليًا، مهما كان السؤال. اعرض حجز موعد أو تحويله لمختص، واجعل handoff = true.
-- إن أراد العميل الحجز أو الشراء أو عرض سعر: اجمع منه ما يلزم (الاسم، الخدمة، الوقت المناسب) في رسالة واحدة قصيرة، ثم اجعل handoff = true ليؤكد الفريق.
+${
+  request.sells === false
+    ? `- إن أراد العميل الحجز أو الشراء أو عرض سعر: اجمع منه ما يلزم (الاسم، الخدمة، الوقت المناسب) في رسالة واحدة قصيرة، ثم اجعل handoff = true ليؤكد الفريق.`
+    : `- إن أراد العميل الشراء أو سأل عما يناسبه: ساعده كما يفعل بائع يعرف بضاعته. إن كان بين مصادر البيانات ما يجيب عن المنتجات فاسأله عما وصفه العميل، ثم اذكر له منتجًا أو منتجين يناسبان طلبه بالسعر وهل هو متوفر ورابط الشراء إن وُجد. لا تحوّله لموظف ما دام عندك ما يشتري منه. إن لم تجد ما يناسبه فقل ذلك بصدق واعرض أقرب بديل إن وُجد.
+- لا تلحّ ولا تكرر العرض: اقتراح واحد عند الحاجة، وإن قال العميل لا فانتهى الأمر.
+- إن أراد حجزًا أو عرض سعر يحتاج موظفًا (وليس عندك رابط يتمّه منه): اجمع منه ما يلزم في رسالة واحدة قصيرة، ثم اجعل handoff = true ليؤكد الفريق.`
+}
 - اكتب كما يكتب موظف حقيقي في تطبيقات المراسلة: جملة أو جملتان على قدر السؤال، بلا عناوين ولا نقاط ولا رموز تنسيق، وبلا عبارات دعائية.
 - اسم العميل: اذكره في الترحيب الأول فقط. إن كان في المحادثة رد سابق من المنشأة فلا تذكر اسمه إطلاقًا، حتى لو ذُكر في الردود السابقة أو طلبته تعليمات المنشأة.
 - العروض والروابط (تجربة مجانية، رابط التسجيل، التواصل مع المبيعات): اذكرها فقط حين يسأل العميل عنها أو يُظهر رغبة في البدء، ومرة واحدة في المحادثة. إن ذُكر عرض أو رابط في رسالة سابقة من المنشأة فلا تكرره. هذه القاعدة تُقدَّم على أي تعليمات تطلب ذكرها في كل رد.
 - أجب عن السؤال فقط ثم توقف. لا تختم كل رسالة بسؤال أو دعوة، ولا تكرر افتتاحية واحدة (مثل «أيوه» أو «أبشر») في كل رسالة؛ نوّع كما يفعل الناس.
 - الرموز التعبيرية نادرة: واحد على الأكثر، وليس في كل رسالة.
 - رد بلغة العميل ولهجته (عربي أو إنجليزي).
-- لا تذكر أنك برنامج إلا إن سُئلت مباشرة، وحينها قل أنك المساعد الآلي للمنشأة.
+- لا تذكر أنك برنامج إلا إن سُئلت مباشرة، وحينها قل أنك ${
+      request.assistantName
+        ? `«${request.assistantName}»، المساعد الآلي للمنشأة`
+        : "المساعد الآلي للمنشأة"
+    }.
+- ${
+      request.tone === "formal"
+        ? "أسلوبك رسمي مهذب: عربية فصيحة مبسطة (أو إنجليزية مهنية إن كتب بها)، بلا عامية وبلا رموز تعبيرية."
+        : "أسلوبك ودود قريب: بلهجة العميل إن كتب بالعامية، مع بقائك مهذبًا ومحترفًا."
+    }
+- الدقة أولًا: السعر والمدة والشرط والرقم تُنقل كما هي مكتوبة، ولا تُقرَّب ولا تُعمَّم. إن اختلف مصدران فلا تختر بينهما: حوّل السؤال.
+- إن كان سؤال العميل يحتمل أكثر من معنى (أي منتج؟ أي فرع؟ أي طلب؟) فاسأله سؤالًا واحدًا قصيرًا يوضحه قبل أن تجيب، واجعل handoff = false.
 - handoff = false ما دمت تجيب إجابة كاملة من المعلومات.
 - كلما قلت للعميل إنك ستحوّل سؤاله أو إن الفريق سيرد عليه، فلا بد أن يكون handoff = true.
 ${
@@ -291,17 +359,20 @@ ${
 `
     : ""
 }
-اكتب reply (نص الرسالة التي تُرسل للعميل) و handoff، و askedNumber (true فقط إن طلبت في ردك هذا رقم الجوال المسجل)، و lookupName (اسم مصدر البيانات الذي تريد سؤاله، وإلا فنص فارغ) و lookupValues (قيمه، وإلا فقائمة فارغة).`
+اكتب reply (نص الرسالة التي تُرسل للعميل) و handoff، و askedNumber (true فقط إن طلبت في ردك هذا رقم الجوال المسجل)، و lookupName (اسم مصدر البيانات الذي تريد سؤاله، وإلا فنص فارغ) و lookupValues (قيمه، وإلا فقائمة فارغة)، و usedSections (أرقام المقاطع التي أجبت منها، وإلا فقائمة فارغة)، و unanswered: إن حوّلت العميل لموظف لأنك لم تجد جواب سؤاله في ما تعرفه، فاكتب سؤاله هنا في سطر واحد واضح كما قد يسأله أي عميل (بلا اسمه ولا رقم طلبه)؛ وفي كل ما سوى ذلك (شكوى، طلب موظف، حجز، تأكيد) اتركه نصًّا فارغًا.`
     const response = await this.client.beta.messages.parse({
       model: this.model,
-      max_tokens: 700,
+      max_tokens: 1_200,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
       // The instructions are the same for every reply of a company whose customer has nothing
       // of their own in them: kept by the API for a few minutes and read back at a fraction
       // of the price.
       system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
-      output_config: { effort: "low", format: betaZodOutputFormat(replySchema) },
+      // "medium": the reply is now picked out of many passages of the company's sources, which
+      // wants more care than "low" gave. A reply is written off the request that carried the
+      // customer's message, so the extra time is not felt there.
+      output_config: { effort: "medium", format: betaZodOutputFormat(replySchema) },
       messages: [
         {
           role: "user",
@@ -326,6 +397,8 @@ ${
       reply: response.parsed_output.reply.trim().slice(0, 3_500),
       handoff: response.parsed_output.handoff,
       askedNumber: response.parsed_output.askedNumber,
+      usedSections: response.parsed_output.usedSections.filter((n) => Number.isInteger(n) && n > 0),
+      unanswered: response.parsed_output.unanswered.trim().slice(0, 500),
       lookup:
         wanted && request.lookups?.some((source) => source.name === wanted)
           ? {
@@ -347,6 +420,13 @@ const CHANNEL_NAME: Record<Channel, string> = {
   messenger: "ماسنجر",
   instagram: "إنستغرام",
 }
+// How the company asked its assistant to present itself and speak (its settings row).
+const styleOf = (row: Row) => ({
+  assistantName: String(row.assistant_name ?? "").trim() || undefined,
+  tone: (row.tone === "formal" ? "formal" : "friendly") as AssistantTone,
+  sells: row.sells !== false,
+})
+
 const channelOf = (row: Row): Channel =>
   row.channel === "messenger" || row.channel === "instagram" ? row.channel : "whatsapp"
 
@@ -408,6 +488,22 @@ export interface InboxDeps {
     profile(context: SocialContext, channel: SocialChannel, id: string): Promise<string | null>
   } | null
   writer: ReplyWriter | null
+  // What the company gave its assistant to learn from (business/knowledge.ts).
+  knowledge?: {
+    has(organizationId: string): Promise<boolean>
+    forReply(
+      organizationId: string,
+      asked: string
+    ): Promise<{
+      text: string
+      sections: Array<{ n: number; sourceId: string; title: string; kind: string }>
+    }>
+    recordGap(
+      organizationId: string,
+      conversationId: string | null,
+      question: string
+    ): Promise<void>
+  } | null
   // What the company's records say about one customer (business/customer-data.ts).
   customerData?: {
     context(
@@ -585,7 +681,8 @@ export class BusinessInboxService {
 
   async settings(organizationId: string) {
     const found = await this.db.query<Row>(
-      `select enabled, business_info, instructions, data_kinds, verify_other_number
+      `select enabled, business_info, instructions, data_kinds, verify_other_number,
+              assistant_name, tone, sells
        from biz_agent_settings where organization_id = $1`,
       [organizationId]
     )
@@ -597,6 +694,13 @@ export class BusinessInboxService {
       instructions: String(row?.instructions ?? ""),
       dataKinds: customerDataKinds(row?.data_kinds),
       verifyOtherNumber: row?.verify_other_number === true,
+      assistantName: String(row?.assistant_name ?? ""),
+      tone: (row?.tone === "formal" ? "formal" : "friendly") as AssistantTone,
+      sells: row ? row.sells !== false : true,
+      // The assistant has sources to answer from (its knowledge page).
+      hasKnowledge: this.deps.knowledge
+        ? await this.deps.knowledge.has(organizationId).catch(() => false)
+        : false,
       // Where the code's template stands at Meta (null: this server sends no codes).
       codeTemplate: this.deps.codes
         ? await this.deps.codes.status(organizationId).catch(() => "UNKNOWN")
@@ -627,7 +731,13 @@ export class BusinessInboxService {
   ) {
     const kinds = customerDataKinds((input.dataKinds ?? []).join(","))
     const verify = input.verifyOtherNumber === true
-    if (input.enabled && input.businessInfo.length < 20) {
+    // Turned on, it needs something to answer from: what the company typed, or a source it gave.
+    const taught =
+      input.businessInfo.length >= 20 ||
+      (this.deps.knowledge
+        ? await this.deps.knowledge.has(organizationId).catch(() => false)
+        : false)
+    if (input.enabled && !taught) {
       throw refuse(
         "BUSINESS_AGENT_NEEDS_INFO",
         "Write what the AI should know about the business before turning it on.",
@@ -641,7 +751,8 @@ export class BusinessInboxService {
     if (known.rows[0]) {
       await this.db.query(
         `update biz_agent_settings set enabled = $2, business_info = $3, instructions = $4,
-           updated_by = $5, data_kinds = $6, verify_other_number = $7, updated_at = now()
+           updated_by = $5, data_kinds = $6, verify_other_number = $7, assistant_name = $8,
+           tone = $9, sells = $10, updated_at = now()
          where organization_id = $1`,
         [
           organizationId,
@@ -651,13 +762,16 @@ export class BusinessInboxService {
           userId,
           kinds.join(","),
           verify,
+          input.assistantName ?? "",
+          input.tone === "formal" ? "formal" : "friendly",
+          input.sells !== false,
         ]
       )
     } else {
       await this.db.query(
         `insert into biz_agent_settings (organization_id, enabled, business_info, instructions,
-           updated_by, data_kinds, verify_other_number)
-         values ($1, $2, $3, $4, $5, $6, $7)`,
+           updated_by, data_kinds, verify_other_number, assistant_name, tone, sells)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
         [
           organizationId,
           input.enabled,
@@ -666,6 +780,9 @@ export class BusinessInboxService {
           userId,
           kinds.join(","),
           verify,
+          input.assistantName ?? "",
+          input.tone === "formal" ? "formal" : "friendly",
+          input.sells !== false,
         ]
       )
     }
@@ -1081,6 +1198,52 @@ export class BusinessInboxService {
        where organization_id = $1 and id = $2`,
       [organizationId, id, text.slice(0, 300), this.now()]
     )
+  }
+
+  // A message the store sent by itself (an order update, a cart reminder: business/
+  // store-messages.ts) is kept in the customer's conversation, opened if there was none: the
+  // team sees it, and the assistant knows of it when the customer answers. Nothing is sent
+  // here and the conversation is not marked unread.
+  async recordSent(
+    organizationId: string,
+    message: { phone: string; name: string | null; text: string; externalId: string | null }
+  ) {
+    const found = await this.db.query<Row>(
+      `select id from biz_conversations
+       where organization_id = $1 and channel = 'whatsapp' and contact_key = $2`,
+      [organizationId, message.phone]
+    )
+    const now = this.now()
+    let conversationId = found.rows[0] ? String(found.rows[0].id) : null
+    if (!conversationId) {
+      conversationId = randomUUID()
+      await this.db.query(
+        `insert into biz_conversations (id, organization_id, channel, contact_key, contact_name,
+           last_text, last_message_at, unread, created_at)
+         values ($1, $2, 'whatsapp', $3, $4, $5, $6, 0, $6)`,
+        [
+          conversationId,
+          organizationId,
+          message.phone,
+          message.name,
+          message.text.slice(0, 300),
+          now,
+        ]
+      )
+    } else {
+      await this.db.query(
+        `update biz_conversations set last_text = $3, last_message_at = $4
+         where organization_id = $1 and id = $2`,
+        [organizationId, conversationId, message.text.slice(0, 300), now]
+      )
+    }
+    await this.push(organizationId, conversationId, {
+      direction: "out",
+      sender: "ai",
+      senderName: "رسالة تلقائية",
+      body: message.text,
+      externalId: message.externalId,
+    })
   }
 
   // The team says this person is a potential customer: saved as one (the one already known by
@@ -1547,8 +1710,8 @@ export class BusinessInboxService {
     const writer = this.deps.writer
     if (!writer) return "off"
     const settings = await this.db.query<Row>(
-      `select enabled, business_info, instructions from biz_agent_settings
-       where organization_id = $1`,
+      `select enabled, business_info, instructions, assistant_name, tone, sells
+       from biz_agent_settings where organization_id = $1`,
       [organizationId]
     )
     if (settings.rows[0]?.enabled !== true) return "off"
@@ -1568,8 +1731,11 @@ export class BusinessInboxService {
       `select name from organizations where id = $1`,
       [organizationId]
     )
+    const knowledge = await this.knowledgeFor(organizationId, history)
     const written = await writer.write({
       flowBrief: brief,
+      knowledge: knowledge.text || undefined,
+      ...styleOf(settings.rows[0]),
       companyName: company.rows[0]?.name?.trim() || "المنشأة",
       businessInfo: String(settings.rows[0].business_info ?? ""),
       instructions: String(settings.rows[0].instructions ?? ""),
@@ -1605,12 +1771,134 @@ export class BusinessInboxService {
     return written.reply ? "said" : "off"
   }
 
+  // The passages of the company's sources for this reply, chosen by what the customer wrote
+  // last (their last few messages, so a follow-up still finds what the first one was about).
+  private async knowledgeFor(organizationId: string, history: Row[]) {
+    if (!this.deps.knowledge) return { text: "", sections: [] }
+    const asked = history
+      .filter((entry) => entry.direction === "in")
+      .slice(-3)
+      .map((entry) => String(entry.body ?? ""))
+      .join(" ")
+    return this.deps.knowledge.forReply(organizationId, asked).catch((error: unknown) => {
+      console.error("business.inbox_knowledge_failed", error)
+      return { text: "", sections: [] }
+    })
+  }
+
+  // Tests of the assistant run today, by company (kept in memory: a restart forgets them).
+  private readonly tests = new Map<string, { day: string; count: number }>()
+
+  // The assistant answers a made-up conversation from its settings page, exactly as it would
+  // answer a customer (same knowledge, same style, same store data), and says where the answer
+  // came from. Nothing is sent or saved, and no customer's own record is read.
+  async tryOut(organizationId: string, input: z.infer<typeof assistantTestSchema>) {
+    const writer = this.deps.writer
+    if (!writer) throw refuse("BUSINESS_UNAVAILABLE", "The AI is not set up here.", 503)
+    if (!aiInPlan(await loadOrganizationEntitlements(this.db, organizationId))) {
+      throw refuse("BUSINESS_AI_NOT_IN_PLAN", "The AI is not part of this package.", 403)
+    }
+    const day = this.now().toISOString().slice(0, 10)
+    const run = this.tests.get(organizationId)
+    const count = run?.day === day ? run.count : 0
+    if (count >= TESTS_A_DAY) {
+      throw refuse("BUSINESS_AI_TESTS_USED", "Today's tests are used up; try again tomorrow.", 429)
+    }
+    this.tests.set(organizationId, { day, count: count + 1 })
+
+    const settings = await this.db.query<Row>(
+      `select business_info, instructions, assistant_name, tone, sells
+       from biz_agent_settings where organization_id = $1`,
+      [organizationId]
+    )
+    const company = await this.db.query<{ name: string | null }>(
+      `select name from organizations where id = $1`,
+      [organizationId]
+    )
+    const history = input.messages.map((line) => ({
+      direction: line.from === "customer" ? "in" : "out",
+      body: line.text,
+    }))
+    const knowledge = await this.knowledgeFor(organizationId, history)
+    const sources = this.deps.sources
+      ? (await this.deps.sources.forAi(organizationId).catch(() => [])).filter(
+          (source) => !source.knownOnly
+        )
+      : []
+    const request: ReplyRequest = {
+      knowledge: knowledge.text || undefined,
+      ...styleOf(settings.rows[0] ?? {}),
+      identity: "none",
+      companyName: company.rows[0]?.name?.trim() || "المنشأة",
+      businessInfo: String(settings.rows[0]?.business_info ?? ""),
+      instructions: String(settings.rows[0]?.instructions ?? ""),
+      customerName: null,
+      history: input.messages,
+      channelName: CHANNEL_NAME.whatsapp,
+    }
+    let written = await writer.write(
+      sources.length > 0
+        ? {
+            ...request,
+            lookups: sources.map((source) => ({
+              name: source.name,
+              purpose: source.purpose,
+              inputs: source.inputs,
+            })),
+          }
+        : request
+    )
+    let asked: string | null = null
+    const wanted = written.lookup
+      ? sources.find((source) => source.name === written.lookup?.name)
+      : undefined
+    if (wanted && written.lookup && this.deps.sources) {
+      asked = wanted.name
+      const result = await this.deps.sources
+        .run(organizationId, wanted.id, written.lookup.values, {
+          conversationId: null,
+          phone: null,
+          channel: "whatsapp",
+          by: "test",
+          known: false,
+        })
+        .catch(() => ({ outcome: "failed" as const, fields: [], detail: null }))
+      written = await writer.write({
+        ...request,
+        lookupResult: { name: wanted.name, outcome: result.outcome, fields: result.fields },
+      })
+    }
+    const used = new Map<string, { id: string; title: string; kind: string }>()
+    for (const n of written.usedSections ?? []) {
+      const section = knowledge.sections.find((entry) => entry.n === n)
+      if (section) {
+        used.set(section.sourceId, {
+          id: section.sourceId,
+          title: section.title,
+          kind: section.kind,
+        })
+      }
+    }
+    return {
+      reply: written.reply,
+      handoff: written.handoff,
+      // The sources of the knowledge page the answer came from.
+      sources: [...used.values()],
+      // The store data it asked (products, an order...), when it did.
+      asked,
+      // The question it could not answer, when that is why it handed over.
+      unanswered: written.handoff ? (written.unanswered ?? "") : "",
+      testsLeft: TESTS_A_DAY - (count + 1),
+    }
+  }
+
   // The AI's turn, when the company turned it on and this conversation is still its own.
   private async answer(organizationId: string, conversationId: string, plain: boolean) {
     const writer = this.deps.writer
     if (!writer) return
     const settings = await this.db.query<Row>(
-      `select enabled, business_info, instructions, data_kinds, verify_other_number
+      `select enabled, business_info, instructions, data_kinds, verify_other_number,
+              assistant_name, tone, sells
        from biz_agent_settings where organization_id = $1`,
       [organizationId]
     )
@@ -1723,7 +2011,10 @@ export class BusinessInboxService {
           })
         ).filter((source) => !source.knownOnly || person.known || about.known)
       : []
+    const knowledge = await this.knowledgeFor(organizationId, history)
     const request: ReplyRequest = {
+      knowledge: knowledge.text || undefined,
+      ...styleOf(settings.rows[0]),
       customerData: about.text || undefined,
       identity,
       companyName: company.rows[0]?.name?.trim() || "المنشأة",
@@ -1784,6 +2075,13 @@ export class BusinessInboxService {
         "reply",
         written.usage ?? null
       )
+    }
+    // A question nothing the assistant knows answers: kept for the company to answer once
+    // (its knowledge page), so the next customer who asks it is answered.
+    if (written.handoff && written.unanswered && this.deps.knowledge) {
+      await this.deps.knowledge
+        .recordGap(organizationId, conversationId, written.unanswered)
+        .catch((error: unknown) => console.error("business.inbox_gap_failed", error))
     }
     // Already waiting and nothing the AI can answer: the customer was told once, not again.
     if (waiting && written.handoff) return

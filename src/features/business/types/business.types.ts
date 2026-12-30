@@ -372,6 +372,15 @@ export interface InboxSettings {
   // Where the code's template stands at Meta: APPROVED, PENDING, REJECTED, MISSING, NO_NUMBER,
   // UNKNOWN (null: this server sends no codes).
   codeTemplate: string | null
+  // The name the assistant gives when asked who it is ("" keeps "the assistant of <company>").
+  assistantName: string
+  // How it speaks.
+  tone: AssistantTone
+  // It helps a customer who wants to buy (the fitting product, its price and link) instead of
+  // handing them to a person.
+  sells: boolean
+  // The assistant has at least one source that is read and switched on.
+  hasKnowledge: boolean
   // The month's AI conversations against what the package answers (null: not counted).
   aiUsage?: {
     month: string
@@ -382,6 +391,120 @@ export interface InboxSettings {
     limit: number | null
     reached: boolean
   } | null
+}
+// What the settings page sends back.
+export type InboxSettingsInput = Pick<
+  InboxSettings,
+  | "enabled"
+  | "businessInfo"
+  | "instructions"
+  | "dataKinds"
+  | "verifyOtherNumber"
+  | "assistantName"
+  | "tone"
+  | "sells"
+>
+export type AssistantTone = "friendly" | "formal"
+
+// معرفة المساعد: what the chat assistant learns from, and the questions it could not answer.
+export type KnowledgeKind = "website" | "file" | "text" | "qa"
+export interface KnowledgeSource {
+  id: string
+  kind: KnowledgeKind
+  // A question-and-answer's title is its question.
+  title: string
+  url: string | null
+  fileName: string | null
+  status: "reading" | "ready" | "failed"
+  // Why it failed, or a note (the file was long: its start was read), in Arabic.
+  detail: string | null
+  chars: number
+  pages: number
+  enabled: boolean
+  // Saved from a conversation, not written on the knowledge page.
+  learned: boolean
+  createdAt: string
+  readAt: string | null
+}
+export interface KnowledgePassage {
+  heading: string
+  body: string
+}
+// A source with exactly what the assistant reads of it.
+export interface KnowledgeSourceDetail extends KnowledgeSource {
+  passages: KnowledgePassage[]
+}
+export interface KnowledgeList {
+  items: KnowledgeSource[]
+  chars: number
+  maxChars: number
+  openGaps: number
+  // The server can read PDFs.
+  pdf: boolean
+}
+// A question customers asked that the assistant could not answer.
+export interface KnowledgeGap {
+  id: string
+  conversationId: string | null
+  question: string
+  asked: number
+  lastAskedAt: string
+}
+// A file for the assistant: its text when the browser read it, its bytes (base64) for a PDF.
+export type KnowledgeFileInput = { name: string; text: string } | { name: string; data: string }
+// The made-up conversation of the test chat, and what the assistant answered.
+export interface AssistantTestMessage {
+  from: "customer" | "company"
+  text: string
+}
+export interface AssistantTestReply {
+  reply: string
+  handoff: boolean
+  sources: Array<{ id: string; title: string; kind: KnowledgeKind }>
+  // The store data it looked up, by name (null: none).
+  asked: string | null
+  // The question it had no answer to ("" when it answered).
+  unanswered: string
+  testsLeft: number
+}
+// الرسائل التلقائية: the WhatsApp messages a store sends by itself from its own number.
+export type StoreMessageKind =
+  | "order_confirmed"
+  | "order_shipped"
+  | "order_delivered"
+  | "cart_reminder"
+export interface StoreMessage {
+  kind: StoreMessageKind
+  enabled: boolean
+  // How long after a cart is left its reminder goes out (the cart reminder only).
+  delayMinutes: number
+  category: "UTILITY" | "MARKETING"
+  // The message as the customer reads it, with example values.
+  preview: string
+  footer: string | null
+  // Where its template stands at Meta: APPROVED, PENDING, REJECTED, MISSING (not sent yet),
+  // PAUSED, DISABLED, UNKNOWN, or NO_NUMBER when no WhatsApp number is connected.
+  template: string
+  sent30: number
+}
+export interface StoreMessages {
+  connected: boolean
+  items: StoreMessage[]
+}
+// النتائج: what the assistant and the automatic messages brought in over a period.
+export interface StoreMessageResults {
+  days: number
+  assistant: {
+    conversations: number
+    replies: number
+    waitingForPerson: number
+    unanswered: number
+    learned: number
+  }
+  orderUpdates: { confirmed: number; shipped: number; delivered: number }
+  carts: { left: number; reminded: number; recovered: number; recoveredAmount: number }
+  // Store orders placed within 3 days after the assistant answered that customer (SAR).
+  afterChat: { orders: number; amount: number }
 }
 export type CustomerDataKind =
   | "profile"

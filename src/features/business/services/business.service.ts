@@ -1,6 +1,8 @@
 import type {
   ActivityKind,
   AgendaItem,
+  AssistantTestMessage,
+  AssistantTestReply,
   AutomationDetail,
   AutomationInput,
   AutomationList,
@@ -45,9 +47,15 @@ import type {
   InboxFilter,
   InboxMediaFile,
   InboxSettings,
+  InboxSettingsInput,
   InboxSocial,
   InboxThread,
   InvoiceStatus,
+  KnowledgeFileInput,
+  KnowledgeGap,
+  KnowledgeList,
+  KnowledgeSource,
+  KnowledgeSourceDetail,
   LeadInsights,
   LeadPlatform,
   LeadProduct,
@@ -62,6 +70,9 @@ import type {
   QuoteStatus,
   SearchReport,
   SearchStatus,
+  StoreMessageKind,
+  StoreMessageResults,
+  StoreMessages,
   SubscriptionInterval,
   SubscriptionsOverview,
   SubscriptionStatus,
@@ -174,18 +185,57 @@ function chatApi(...base: string[]) {
       client.post<{ flowId: string }, InboxThread>(at("inbox", id, "flow"), { flowId }),
     stopInboxFlow: (id: string) => client.delete<InboxThread>(at("inbox", id, "flow")),
     inboxSettings: () => client.get<InboxSettings>(at("inbox", "settings")),
-    saveInboxSettings: (
-      input: Pick<
-        InboxSettings,
-        "enabled" | "businessInfo" | "instructions" | "dataKinds" | "verifyOtherNumber"
-      >
-    ) => client.put<typeof input, InboxSettings>(at("inbox", "settings"), input),
+    saveInboxSettings: (input: InboxSettingsInput) =>
+      client.put<InboxSettingsInput, InboxSettings>(at("inbox", "settings"), input),
+    // The assistant answers a made-up conversation (nothing is sent to anyone).
+    testAssistant: (messages: AssistantTestMessage[]) =>
+      client.post<{ messages: AssistantTestMessage[] }, AssistantTestReply>(
+        at("inbox", "assistant", "test"),
+        { messages }
+      ),
+    // معرفة المساعد: its sources (website, files, notes, answers) and the unanswered questions.
+    knowledge: () => client.get<KnowledgeList>(at("knowledge")),
+    knowledgeSource: (id: string) => client.get<KnowledgeSourceDetail>(at("knowledge", id)),
+    addKnowledgeText: (input: { title: string; body: string }) =>
+      client.post<typeof input, KnowledgeSourceDetail>(at("knowledge", "text"), input),
+    addKnowledgeQa: (input: {
+      question: string
+      answer: string
+      gapId?: string
+      learned?: boolean
+    }) => client.post<typeof input, KnowledgeSourceDetail>(at("knowledge", "qa"), input),
+    addKnowledgeWebsite: (url: string) =>
+      client.post<{ url: string }, KnowledgeSource>(at("knowledge", "website"), { url }),
+    addKnowledgeFile: (input: KnowledgeFileInput) =>
+      client.post<KnowledgeFileInput, KnowledgeSource>(at("knowledge", "file"), input),
+    patchKnowledge: (id: string, input: { enabled?: boolean; title?: string; body?: string }) =>
+      client.patch<typeof input, KnowledgeSourceDetail>(at("knowledge", id), input),
+    refreshKnowledge: (id: string) =>
+      client.post<Record<string, never>, KnowledgeSource>(at("knowledge", id, "refresh"), {}),
+    deleteKnowledge: (id: string) => client.delete<KnowledgeList>(at("knowledge", id)),
+    knowledgeGaps: () => client.get<{ items: KnowledgeGap[] }>(at("knowledge", "gaps")),
+    dismissKnowledgeGap: (id: string) =>
+      client.post<Record<string, never>, { items: KnowledgeGap[] }>(
+        at("knowledge", "gaps", id, "dismiss"),
+        {}
+      ),
     // The code's template goes to Meta for approval, on the company's own WhatsApp account.
     submitCodeTemplate: () =>
       client.post<Record<string, never>, { codeTemplate: string }>(
         at("inbox", "settings", "code-template"),
         {}
       ),
+    // الرسائل التلقائية: order updates and cart reminders from the store's own number, and
+    // what the assistant and those messages brought in.
+    storeMessages: () => client.get<StoreMessages>(at("store-messages")),
+    submitStoreMessageTemplate: (kind: StoreMessageKind) =>
+      client.post<Record<string, never>, StoreMessages>(at("store-messages", kind, "template"), {}),
+    saveStoreMessage: (
+      kind: StoreMessageKind,
+      input: { enabled: boolean; delayMinutes?: number }
+    ) => client.put<typeof input, StoreMessages>(at("store-messages", kind), input),
+    storeMessageResults: (days: number) =>
+      client.get<StoreMessageResults>(withQuery(at("store-messages", "results"), { days })),
     // مسارات المحادثة: the flows.
     chatFlows: () => client.get<{ items: ChatFlow[] }>(at("chat-flows")),
     chatFlow: (id: string) => client.get<ChatFlow>(at("chat-flows", id)),

@@ -3,7 +3,7 @@ import type { PostgresDatabase } from "../infrastructure/postgres/database"
 // The AI of the WhatsApp app's AI package (Madar One): what it knows of the store's customer and
 // what it can look up. Made for the two kinds of business it serves:
 //
-//   - a store on Salla or Zid (or Madar's own online orders): the customer's orders and their
+//   - a store on Salla, Zid or Shopify (or Madar's own online orders): the customer's orders and their
 //     status, read by the mobile they write from; any order by its number (only the customer's
 //     own); and the products with their price, what is in stock and their link.
 //   - a booking business: the customer's bookings, and the free times of a service on a day,
@@ -63,7 +63,7 @@ const appUrl = () =>
 
 // One synced store order, read the way the assistant tells it.
 interface StoreOrder {
-  platform: "سلة" | "زد"
+  platform: "سلة" | "زد" | "شوبيفاي"
   number: string
   status: string
   total: string
@@ -73,8 +73,56 @@ interface StoreOrder {
   tracking: string
 }
 
-function readOrder(platform: "salla" | "zid", entityId: string, raw: unknown): StoreOrder {
+type StorePlatform = "salla" | "zid" | "shopify"
+
+// Shopify's words for where an order stands, as a customer is told them.
+const SHOPIFY_STATUS: Record<string, string> = {
+  fulfilled: "تم الشحن",
+  partial: "شُحن جزء منه",
+  restocked: "أُرجع",
+  paid: "مدفوع، قيد التجهيز",
+  pending: "بانتظار الدفع",
+  authorized: "بانتظار تأكيد الدفع",
+  partially_paid: "مدفوع جزئيًا",
+  refunded: "مُسترد",
+  partially_refunded: "مُسترد جزئيًا",
+  voided: "ملغي",
+}
+
+function readOrder(platform: StorePlatform, entityId: string, raw: unknown): StoreOrder {
   const payload = json(raw)
+  if (platform === "shopify") {
+    const customer = (payload.customer ?? {}) as Row
+    const shippingAddress = (payload.shipping_address ?? {}) as Row
+    const billingAddress = (payload.billing_address ?? {}) as Row
+    const lines = Array.isArray(payload.line_items) ? (payload.line_items as Row[]) : []
+    const fulfillments = Array.isArray(payload.fulfillments) ? (payload.fulfillments as Row[]) : []
+    const cancelled = Boolean(payload.cancelled_at)
+    const fulfilment = text(payload.fulfillment_status)
+    const paid = text(payload.financial_status)
+    return {
+      platform: "شوبيفاي",
+      // "#1001" as the customer sees it, without the mark.
+      number: text(payload.name ?? payload.order_number ?? entityId).replace(/^#/, ""),
+      status: cancelled
+        ? "ملغي"
+        : (SHOPIFY_STATUS[fulfilment] ?? SHOPIFY_STATUS[paid] ?? (fulfilment || paid)),
+      total: money(payload.current_total_price ?? payload.total_price),
+      date: day(payload.created_at),
+      items: lines
+        .slice(0, 8)
+        .map((item) => `${text(item.quantity) || 1} × ${text(item.title ?? item.name)}`)
+        .join("، "),
+      mobile: mobileKey(
+        payload.phone ?? customer.phone ?? shippingAddress.phone ?? billingAddress.phone
+      ),
+      tracking: text(
+        fulfillments.map((entry) => entry.tracking_url).find(Boolean) ??
+          fulfillments.map((entry) => entry.tracking_number).find(Boolean) ??
+          payload.order_status_url
+      ),
+    }
+  }
   if (platform === "salla") {
     const customer = (payload.customer ?? {}) as Row
     const status = (payload.status ?? {}) as Row
@@ -208,7 +256,7 @@ export class WhatsAppStoreAssistant {
 
   private async storeOrders(organizationId: string): Promise<StoreOrder[]> {
     const since = new Date(this.now().getTime() - 365 * DAY_MS).toISOString().slice(0, 10)
-    const read = async (platform: "salla" | "zid") => {
+    const read = async (platform: StorePlatform) => {
       const rows = await this.db
         .query<Row>(
           `SELECT o.entity_id, o.payload FROM ${platform}_records o
@@ -221,8 +269,8 @@ export class WhatsAppStoreAssistant {
         .catch(() => ({ rows: [] as Row[] }))
       return rows.rows.map((row) => readOrder(platform, String(row.entity_id), row.payload))
     }
-    const [salla, zid] = await Promise.all([read("salla"), read("zid")])
-    return [...salla, ...zid]
+    const [salla, zid, shopify] = await Promise.all([read("salla"), read("zid"), read("shopify")])
+    return [...salla, ...zid, ...shopify]
   }
 
   private async bookingsOf(organizationId: string, keys: string[]) {
@@ -332,7 +380,9 @@ export class WhatsAppStoreAssistant {
         .query<Row>(
           `SELECT id FROM salla_oauth_connections WHERE organization_id = $1 AND deleted_at IS NULL
            UNION ALL
-           SELECT id FROM zid_oauth_connections WHERE organization_id = $1 AND deleted_at IS NULL`,
+           SELECT id FROM zid_oauth_connections WHERE organization_id = $1 AND deleted_at IS NULL
+           UNION ALL
+           SELECT id FROM shopify_oauth_connections WHERE organization_id = $1 AND deleted_at IS NULL`,
           [organizationId]
         )
         .catch(() => ({ rows: [] as Row[] })),
@@ -355,7 +405,7 @@ export class WhatsAppStoreAssistant {
         id: SOURCE_IDS.order,
         name: "حالة طلب",
         purpose:
-          "حالة طلب من المتجر الإلكتروني (سلة أو زد) برقمه: الحالة والإجمالي والمنتجات ورابط التتبع. لا يعطي إلا طلبات العميل نفسه.",
+          "حالة طلب من المتجر الإلكتروني (سلة أو زد أو شوبيفاي) برقمه: الحالة والإجمالي والمنتجات ورابط التتبع. لا يعطي إلا طلبات العميل نفسه.",
         inputs: [{ key: "order_number", label: "رقم الطلب" }],
         knownOnly: false,
         fields: ["order_number", "status", "total", "items", "date", "tracking"],
@@ -392,11 +442,13 @@ export class WhatsAppStoreAssistant {
   }
 
   private async syncedProducts(organizationId: string, limit: number) {
-    const read = async (platform: "salla" | "zid") =>
+    const read = async (platform: StorePlatform) =>
       (
         await this.db
           .query<Row>(
-            `SELECT o.entity_id, o.payload FROM ${platform}_records o
+            `SELECT o.entity_id, o.payload${
+              platform === "shopify" ? ", c.shop_domain" : ""
+            } FROM ${platform}_records o
                JOIN ${platform}_oauth_connections c ON c.id = o.connection_id
               WHERE o.entity_type = 'products' AND c.organization_id = $1
                 AND c.deleted_at IS NULL
@@ -404,9 +456,13 @@ export class WhatsAppStoreAssistant {
             [organizationId]
           )
           .catch(() => ({ rows: [] as Row[] }))
-      ).rows.map((row) => ({ platform, payload: json(row.payload) }))
-    const [salla, zid] = await Promise.all([read("salla"), read("zid")])
-    return [...salla, ...zid]
+      ).rows.map((row) => ({
+        platform,
+        payload: json(row.payload),
+        shopDomain: text(row.shop_domain),
+      }))
+    const [salla, zid, shopify] = await Promise.all([read("salla"), read("zid"), read("shopify")])
+    return [...salla, ...zid, ...shopify]
   }
 
   // Asks one of the built-in sources. A failure is an outcome, never thrown.
@@ -437,12 +493,36 @@ export class WhatsAppStoreAssistant {
   ): Promise<LookupAnswer> {
     const wanted = text(raw).toLowerCase()
     if (wanted.length < 2) return { outcome: "not_found", fields: [], detail: "No product name." }
-    const words = wanted.split(/\s+/).filter((word) => word.length > 1)
-    const matches = (name: string) => {
-      const plain = name.toLowerCase()
-      return words.every((word) => plain.includes(word))
+    // A product is found by the words the customer used, however they wrote them (أ/ا, ة/ه,
+    // with or without "ال"). One that holds every word comes first; when none does, the ones
+    // that hold most of them are offered, so "فستان سهرة أحمر" still finds the evening dresses.
+    const plainOf = (value: string) =>
+      value
+        .toLowerCase()
+        .replace(/[\u064b-\u065f\u0640]/g, "")
+        .replace(/[أإآ]/g, "ا")
+        .replace(/ى/g, "ي")
+        .replace(/ة/g, "ه")
+    const words = [
+      ...new Set(
+        plainOf(wanted)
+          .split(/[^\p{L}\p{N}]+/u)
+          .map((word) => (word.length > 3 && word.startsWith("ال") ? word.slice(2) : word))
+          .filter((word) => word.length > 1)
+      ),
+    ]
+    if (words.length === 0) return { outcome: "not_found", fields: [], detail: "No product name." }
+    const scoreOf = (name: string) => {
+      const plain = plainOf(name)
+      return words.filter((word) => plain.includes(word)).length
     }
-    const found: Array<{ name: string; price: string; stock: string; link: string }> = []
+    const candidates: Array<{
+      score: number
+      name: string
+      price: string
+      stock: string
+      link: string
+    }> = []
     const native = await this.db.query<Row>(
       `SELECT name, sell_price, price_includes_tax, stock_quantity FROM products
         WHERE organization_id = $1 AND deleted_at IS NULL AND status = 'active'
@@ -450,12 +530,14 @@ export class WhatsAppStoreAssistant {
       [organizationId]
     )
     for (const row of native.rows) {
-      if (found.length >= 5 || !matches(text(row.name))) continue
+      const score = scoreOf(text(row.name))
+      if (score === 0) continue
       const listed = Number(row.sell_price ?? 0)
       // The customer pays the price with VAT in it.
       const price = row.price_includes_tax === true ? listed : listed * 1.15
       const stock = row.stock_quantity
-      found.push({
+      candidates.push({
+        score,
         name: text(row.name),
         price: listed > 0 ? money(price) : "",
         stock:
@@ -467,30 +549,71 @@ export class WhatsAppStoreAssistant {
         link: "",
       })
     }
-    if (found.length < 5) {
-      for (const { platform, payload } of await this.syncedProducts(organizationId, 3000)) {
-        if (found.length >= 5) break
-        const name = localized(payload.name)
-        if (!name || !matches(name)) continue
-        const price =
-          platform === "salla"
-            ? ((payload.price ?? {}) as Row).amount
-            : (payload.sale_price ?? payload.price)
-        const quantity = payload.quantity
-        const urls = (payload.urls ?? {}) as Row
-        found.push({
+    for (const { platform, payload, shopDomain } of await this.syncedProducts(
+      organizationId,
+      3000
+    )) {
+      if (platform === "shopify") {
+        const name = text(payload.title)
+        const score = name ? scoreOf(name) : 0
+        // A draft or archived product is not offered.
+        if (score === 0 || (payload.status && payload.status !== "active")) continue
+        const variants = Array.isArray(payload.variants) ? (payload.variants as Row[]) : []
+        const first = variants[0] ?? {}
+        // A variant Shopify does not count stock for is always available.
+        const counted = variants.filter((variant) => variant.inventory_management)
+        const quantity = counted.reduce(
+          (sum, variant) => sum + (Number(variant.inventory_quantity) || 0),
+          0
+        )
+        const handle = text(payload.handle)
+        candidates.push({
+          score,
           name,
-          price: price === undefined || price === null ? "" : money(price),
+          price: first.price === undefined || first.price === null ? "" : money(first.price),
           stock:
-            payload.unlimited_quantity === true || quantity === null || quantity === undefined
+            counted.length === 0
               ? "متوفر"
-              : Number(quantity) > 0
-                ? `متوفر (${Number(quantity)})`
+              : quantity > 0
+                ? `متوفر (${quantity})`
                 : "غير متوفر حاليًا",
-          link: text(urls.customer ?? payload.url ?? payload.html_url),
+          link: shopDomain && handle ? `https://${shopDomain}/products/${handle}` : "",
         })
+        continue
       }
+      const name = localized(payload.name)
+      const score = name ? scoreOf(name) : 0
+      if (score === 0) continue
+      const price =
+        platform === "salla"
+          ? ((payload.price ?? {}) as Row).amount
+          : (payload.sale_price ?? payload.price)
+      const quantity = payload.quantity
+      const urls = (payload.urls ?? {}) as Row
+      candidates.push({
+        score,
+        name,
+        price: price === undefined || price === null ? "" : money(price),
+        stock:
+          payload.unlimited_quantity === true || quantity === null || quantity === undefined
+            ? "متوفر"
+            : Number(quantity) > 0
+              ? `متوفر (${Number(quantity)})`
+              : "غير متوفر حاليًا",
+        link: text(urls.customer ?? payload.url ?? payload.html_url),
+      })
     }
+    // Every word, when any product has them all; otherwise at least half of the words. What is
+    // in stock comes before what is not.
+    const best = Math.max(0, ...candidates.map((entry) => entry.score))
+    const floor = best === words.length ? words.length : Math.max(1, Math.ceil(words.length / 2))
+    const found = candidates
+      .filter((entry) => entry.score >= floor)
+      .sort(
+        (a, b) =>
+          b.score - a.score || Number(a.stock.startsWith("غير")) - Number(b.stock.startsWith("غير"))
+      )
+      .slice(0, 5)
     if (found.length === 0) return { outcome: "not_found", fields: [], detail: null }
     const fields: LookupAnswer["fields"] = []
     found.forEach((product, index) => {

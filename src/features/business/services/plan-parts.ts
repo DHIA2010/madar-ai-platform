@@ -16,6 +16,8 @@ const PAGE_PARTS: Array<[string, BusinessPart]> = [
   [ROUTES.businessAutomation, "crmPro"],
   [ROUTES.businessInbox, "businessAgent"],
   [ROUTES.whatsappInbox, "businessAgent"],
+  [ROUTES.businessAssistant, "businessAgent"],
+  [ROUTES.whatsappAssistant, "businessAgent"],
   [ROUTES.whatsappChatFlows, "businessAgent"],
   [ROUTES.businessTickets, "businessSupport"],
   [ROUTES.businessLeads, "businessSales"],

@@ -37,6 +37,7 @@ import {
   Blocks,
   BookOpenCheck,
   BookText,
+  Bot,
   Building2,
   Cable,
   CalendarCheck,
@@ -575,6 +576,7 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
       badge: newTickets,
       items: [
         { title: t("whatsappInbox"), url: ROUTES.whatsappInbox, icon: <MessagesSquare /> },
+        { title: t("whatsappAssistant"), url: ROUTES.whatsappAssistant, icon: <Bot /> },
         { title: t("tickets"), url: ROUTES.businessTickets, icon: <LifeBuoy />, badge: newTickets },
         { title: t("whatsappFlows"), url: ROUTES.whatsappChatFlows, icon: <Workflow /> },
         {

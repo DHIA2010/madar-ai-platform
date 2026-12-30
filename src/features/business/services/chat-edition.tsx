@@ -20,6 +20,8 @@ export interface ChatEdition {
   manage: Array<"customers:edit" | "campaigns:manage">
   routes: {
     inbox: string
+    // المساعد الذكي: what the assistant knows, how it speaks, its test chat.
+    assistant: string
     flows: string
     flowNew: string
     flowEdit: (id: string) => string
@@ -32,6 +34,7 @@ export interface ChatEdition {
 
 const ROUTES_OF: ChatEdition["routes"] = {
   inbox: ROUTES.whatsappInbox,
+  assistant: ROUTES.whatsappAssistant,
   flows: ROUTES.whatsappChatFlows,
   flowNew: ROUTES.whatsappChatFlowNew,
   flowEdit: ROUTES.whatsappChatFlowEdit,

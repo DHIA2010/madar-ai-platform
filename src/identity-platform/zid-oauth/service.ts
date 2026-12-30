@@ -404,12 +404,20 @@ const ZID_WEBHOOK_EVENTS = [
 // product.delete.
 const ZID_WEBHOOKS_REGISTERED_EVENT = "zid.webhooks.registered.v3"
 
+// A cart left without paying, and one that became an order after all: for the store's cart
+// reminder (business/store-messages.ts). Registered and recorded on their own, so adding them
+// did not register the events above a second time on stores already connected (each
+// registration is one more delivery of every event).
+const ZID_CART_WEBHOOK_EVENTS = ["abandoned_cart.created", "abandoned_cart.completed"] as const
+const ZID_CART_WEBHOOKS_REGISTERED_EVENT = "zid.webhooks.carts.registered.v1"
+
 // Returns whether every event registered successfully.
 async function registerZidWebhooks(input: {
   config: ZidOAuthServiceConfig
   accessToken: string
   authorizationHeader: string
   storeId: string
+  events?: readonly string[]
 }): Promise<boolean> {
   const baseTargetUrl =
     process.env.ZID_WEBHOOK_TARGET_URL ?? "http://localhost:4000/v1/integrations/zid/webhook"
@@ -425,7 +433,7 @@ async function registerZidWebhooks(input: {
   }
 
   let allSucceeded = true
-  for (const event of ZID_WEBHOOK_EVENTS) {
+  for (const event of input.events ?? ZID_WEBHOOK_EVENTS) {
     try {
       const response = await fetch(
         `${input.config.apiBaseUrl.replace(/\/$/, "")}/managers/webhooks`,
@@ -833,6 +841,21 @@ export class ZidOAuthService {
       .then((allSucceeded) =>
         this.repository.saveEvent(connectionId, ZID_WEBHOOKS_REGISTERED_EVENT, {
           events: ZID_WEBHOOK_EVENTS,
+          allSucceeded,
+        })
+      )
+      .then(() =>
+        registerZidWebhooks({
+          config,
+          accessToken: token.access_token,
+          authorizationHeader: buildAuthorizationHeader(token),
+          storeId: primaryAccount.customerId,
+          events: ZID_CART_WEBHOOK_EVENTS,
+        })
+      )
+      .then((allSucceeded) =>
+        this.repository.saveEvent(connectionId, ZID_CART_WEBHOOKS_REGISTERED_EVENT, {
+          events: ZID_CART_WEBHOOK_EVENTS,
           allSucceeded,
         })
       )
@@ -1344,26 +1367,43 @@ export class ZidOAuthService {
     try {
       // Since the last (re)connect only: uninstalling the app removes its webhooks on Zid's side,
       // so a reinstall -- the same connection row -- has to register them again.
-      if (
-        await this.repository.hasEventSinceLastConnect(connectionId, ZID_WEBHOOKS_REGISTERED_EVENT)
-      )
-        return
+      const [mainDone, cartsDone] = await Promise.all([
+        this.repository.hasEventSinceLastConnect(connectionId, ZID_WEBHOOKS_REGISTERED_EVENT),
+        this.repository.hasEventSinceLastConnect(connectionId, ZID_CART_WEBHOOKS_REGISTERED_EVENT),
+      ])
+      if (mainDone && cartsDone) return
       const storeId = await this.repository.findSelectedStoreAccountId(connectionId)
       if (!storeId) return
 
       const config = await this.loadResolvedConfig()
       const { accessToken, authorizationHeader } = await this.resolveAccessToken(connectionId)
-      const allSucceeded = await registerZidWebhooks({
-        config,
-        accessToken,
-        authorizationHeader,
-        storeId,
-      })
-      await this.repository.saveEvent(connectionId, ZID_WEBHOOKS_REGISTERED_EVENT, {
-        events: ZID_WEBHOOK_EVENTS,
-        allSucceeded,
-      })
-      console.log("zid.webhooks_registered", { connectionId, storeId, allSucceeded })
+      if (!mainDone) {
+        const allSucceeded = await registerZidWebhooks({
+          config,
+          accessToken,
+          authorizationHeader,
+          storeId,
+        })
+        await this.repository.saveEvent(connectionId, ZID_WEBHOOKS_REGISTERED_EVENT, {
+          events: ZID_WEBHOOK_EVENTS,
+          allSucceeded,
+        })
+        console.log("zid.webhooks_registered", { connectionId, storeId, allSucceeded })
+      }
+      if (!cartsDone) {
+        const allSucceeded = await registerZidWebhooks({
+          config,
+          accessToken,
+          authorizationHeader,
+          storeId,
+          events: ZID_CART_WEBHOOK_EVENTS,
+        })
+        await this.repository.saveEvent(connectionId, ZID_CART_WEBHOOKS_REGISTERED_EVENT, {
+          events: ZID_CART_WEBHOOK_EVENTS,
+          allSucceeded,
+        })
+        console.log("zid.cart_webhooks_registered", { connectionId, storeId, allSucceeded })
+      }
     } finally {
       this.webhookRegistrationsInFlight.delete(connectionId)
     }

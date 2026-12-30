@@ -41,9 +41,18 @@ import {
   inboxReplySchema,
   inboxSocialChooseSchema,
   inboxSettingsSchema,
+  assistantTestSchema,
 } from "../../business/inbox"
 import { flowEnabledSchema, flowInputSchema, flowStartSchema } from "../../business/chat-flows"
 import { dataSourceInputSchema, dataSourceTestSchema } from "../../business/data-sources"
+import { isStoreMessageKind, storeMessageSaveSchema } from "../../business/store-messages"
+import {
+  knowledgeFileSchema,
+  knowledgePatchSchema,
+  knowledgeQaSchema,
+  knowledgeTextSchema,
+  knowledgeWebsiteSchema,
+} from "../../business/knowledge"
 import {
   billingEventSchema,
   billingSettingsSchema,
@@ -200,6 +209,8 @@ const PART_OF: Array<[string, BusinessPart | BusinessPart[]]> = [
   ["/chat-flows", "businessAgent"],
   ["/tickets", "businessSupport"],
   ["/data-sources", "businessSupport"],
+  ["/knowledge", "businessAgent"],
+  ["/store-messages", "businessAgent"],
   ["/automations", ["crmPro", "businessSupport"]],
   ["/team", ["businessSales", "businessSupport", "businessAgent"]],
   ["/setup", ["businessSales", "businessSupport", "businessAds", "businessAgent"]],
@@ -487,6 +498,11 @@ export async function handleBusinessRoute(input: {
     if (path === "/inbox/settings/code-template" && method === "POST") {
       requireManage()
       return send(200, await inbox.submitCodeTemplate(org))
+    }
+    // The assistant answers a made-up conversation from its settings page (nothing is sent).
+    if (path === "/inbox/assistant/test" && method === "POST") {
+      requireManage()
+      return send(200, await inbox.tryOut(org, assistantTestSchema.parse(await body())))
     }
     if (path === "/inbox/settings") {
       if (method === "GET") return send(200, await inbox.settings(org))
@@ -780,6 +796,94 @@ export async function handleBusinessRoute(input: {
       }
       if (!oneFlow[2] && method === "DELETE") {
         return send(200, await chatFlows.remove(org, oneFlow[1]))
+      }
+    }
+    return false
+  }
+  // رسائل المتجر التلقائية: order updates and cart reminders from the store's own number, and
+  // what the assistant earned.
+  const storeMessages = service.storeMessages
+  if (path === "/store-messages" || path.startsWith("/store-messages/")) {
+    if (!storeMessages) return send(503, unavailable)
+    if (method === "GET" && path === "/store-messages") {
+      return send(200, await storeMessages.settings(org))
+    }
+    if (method === "GET" && path === "/store-messages/results") {
+      const days = Number(url.searchParams.get("days") ?? "30")
+      return send(200, await storeMessages.results(org, Number.isFinite(days) ? days : 30))
+    }
+    const one = path.match(/^\/store-messages\/([a-z_]+)(\/template)?$/)
+    if (one && isStoreMessageKind(one[1])) {
+      requireManage()
+      if (one[2] && method === "POST") {
+        return send(200, await storeMessages.submitTemplate(org, one[1]))
+      }
+      if (!one[2] && method === "PUT") {
+        return send(
+          200,
+          await storeMessages.save(
+            org,
+            one[1],
+            storeMessageSaveSchema.parse(await body()),
+            actor.userId
+          )
+        )
+      }
+    }
+    return false
+  }
+  // معرفة المساعد: what the chat assistant learns from (its website, files, notes, answers),
+  // and the questions it could not answer.
+  const knowledge = service.knowledge
+  if (path === "/knowledge" || path.startsWith("/knowledge/")) {
+    if (!knowledge) return send(503, unavailable)
+    if (method === "GET" && path === "/knowledge") return send(200, await knowledge.list(org))
+    if (method === "GET" && path === "/knowledge/gaps") return send(200, await knowledge.gaps(org))
+    const source = path.match(new RegExp(`^/knowledge/${UUID}(/refresh)?$`))
+    if (source && !source[2] && method === "GET") {
+      return send(200, await knowledge.one(org, source[1]))
+    }
+    requireManage()
+    if (method === "POST" && path === "/knowledge/text") {
+      return send(
+        201,
+        await knowledge.addText(org, knowledgeTextSchema.parse(await body()), actor.userId)
+      )
+    }
+    if (method === "POST" && path === "/knowledge/qa") {
+      return send(
+        201,
+        await knowledge.addQa(org, knowledgeQaSchema.parse(await body()), actor.userId)
+      )
+    }
+    if (method === "POST" && path === "/knowledge/website") {
+      return send(
+        201,
+        await knowledge.addWebsite(org, knowledgeWebsiteSchema.parse(await body()), actor.userId)
+      )
+    }
+    if (method === "POST" && path === "/knowledge/file") {
+      return send(
+        201,
+        await knowledge.addFile(org, knowledgeFileSchema.parse(await body()), actor.userId)
+      )
+    }
+    const gap = path.match(new RegExp(`^/knowledge/gaps/${UUID}/dismiss$`))
+    if (gap && method === "POST") {
+      await knowledge.dismissGap(org, gap[1])
+      return send(200, await knowledge.gaps(org))
+    }
+    if (source) {
+      if (source[2] && method === "POST") return send(200, await knowledge.refresh(org, source[1]))
+      if (!source[2] && method === "PATCH") {
+        return send(
+          200,
+          await knowledge.update(org, source[1], knowledgePatchSchema.parse(await body()))
+        )
+      }
+      if (!source[2] && method === "DELETE") {
+        await knowledge.remove(org, source[1])
+        return send(200, await knowledge.list(org))
       }
     }
     return false

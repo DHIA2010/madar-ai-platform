@@ -26,6 +26,7 @@ export { BusinessPlansPage } from "./components/plans-page"
 export { BusinessReportPage } from "./components/reports-page"
 export { BusinessSearchPage } from "./components/search-page"
 export {
+  StoreAssistantPage,
   StoreChatFlowEditorPage,
   StoreChatFlowsPage,
   StoreInboxPage,

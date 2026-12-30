@@ -6,12 +6,12 @@ import {
   Bot,
   Download,
   FileText,
+  GraduationCap,
   MessageCircle,
   Paperclip,
   Play,
   Plug,
   Send,
-  Settings2,
   UserRound,
   X,
 } from "lucide-react"
@@ -28,16 +28,15 @@ import { useLoad } from "../hooks/use-load"
 import { businessService, type ChatApi } from "../services/business.service"
 import { useChatEdition } from "../services/chat-edition"
 import type {
-  CustomerDataKind,
   InboxChannelFilter,
   InboxConversation,
   InboxFilter,
   InboxMessage,
-  InboxSettings,
   InboxSocial,
   InboxThread,
 } from "../types/business.types"
-import { BizDialog, Field } from "./biz-dialog"
+import { QaDialog, type QaDraft } from "./assistant-kit"
+import { BizDialog } from "./biz-dialog"
 import { formatNumber, PageHeader, Panel, Pill, SkeletonBlock } from "./business-ui"
 import { Chip } from "./campaigns-page"
 import { confirmAction } from "./confirm"
@@ -189,270 +188,6 @@ function MessageMedia({ chatId, message }: { chatId: string; message: InboxMessa
       </span>
       {playable ? null : <Download className="size-3.5 shrink-0 text-muted-foreground" />}
     </button>
-  )
-}
-
-// What the AI may read of the customer's own record: the kind, its name, and what it holds.
-const DATA_KINDS: Array<[CustomerDataKind, string, string]> = [
-  ["profile", "من هو", "اسمه ومنشأته وحالته والموظف المسؤول عنه."],
-  ["subscription", "الاشتراك", "الباقة وحالتها وموعد التجديد."],
-  ["invoices", "الفواتير", "آخر فواتيره وهل هي مدفوعة."],
-  ["tickets", "تذاكر الدعم", "تذاكره وحالة كل واحدة ومن يتابعها."],
-  ["sales", "الصفقات", "صفقاته المفتوحة ومرحلتها."],
-  ["platform", "بيانات منصتكم", "ما يرسله كود منصتكم عن العميل (الباقة، آخر طلب...)."],
-  ["history", "ملاحظات الفريق", "ليفهم الوضع فقط. لا ينقلها للعميل أبدًا."],
-]
-// Where the code's template stands at Meta, in the company's words.
-const CODE_TEMPLATE: Record<
-  string,
-  { word: string; tone: string; hint: string | null; submit: boolean }
-> = {
-  APPROVED: { word: "معتمد", tone: "text-emerald-600", hint: null, submit: false },
-  PENDING: {
-    word: "قيد المراجعة",
-    tone: "text-amber-600",
-    hint: "تعتمده ميتا عادة خلال دقائق إلى ساعات.",
-    submit: false,
-  },
-  REJECTED: {
-    word: "مرفوض",
-    tone: "text-rose-600",
-    hint: "رفضته ميتا. تواصلوا معنا لنراجع السبب.",
-    submit: false,
-  },
-  MISSING: {
-    word: "لم يُرسل بعد",
-    tone: "text-foreground",
-    hint: "أرسلوه مرة واحدة، ولن يعمل التحقق قبل اعتماده.",
-    submit: true,
-  },
-  NO_NUMBER: {
-    word: "لا يوجد رقم واتساب مربوط",
-    tone: "text-foreground",
-    hint: "اربطوا رقم واتساب الشركة أولًا.",
-    submit: false,
-  },
-  UNKNOWN: {
-    word: "غير معروف",
-    tone: "text-foreground",
-    hint: "تعذّر قراءة حالته الآن.",
-    submit: false,
-  },
-}
-
-function SettingsDialog({
-  settings,
-  open,
-  onClose,
-  onSaved,
-}: {
-  settings: InboxSettings
-  open: boolean
-  onClose: () => void
-  onSaved: (next: InboxSettings) => void
-}) {
-  const { api } = useChatEdition()
-  const [enabled, setEnabled] = useState(settings.enabled)
-  const [businessInfo, setBusinessInfo] = useState(settings.businessInfo)
-  const [instructions, setInstructions] = useState(settings.instructions)
-  const [dataKinds, setDataKinds] = useState<CustomerDataKind[]>(settings.dataKinds ?? [])
-  const [verifyOtherNumber, setVerifyOtherNumber] = useState(settings.verifyOtherNumber === true)
-  const [codeTemplate, setCodeTemplate] = useState(settings.codeTemplate)
-  const [submitting, setSubmitting] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const short = enabled && businessInfo.trim().length < 20
-
-  async function save() {
-    setBusy(true)
-    try {
-      onSaved(
-        await api.saveInboxSettings({
-          enabled,
-          businessInfo: businessInfo.trim(),
-          instructions: instructions.trim(),
-          dataKinds,
-          verifyOtherNumber,
-        })
-      )
-      toast.success("حُفظت الإعدادات")
-      onClose()
-    } catch {
-      toast.error("تعذّر الحفظ. حاول مرة أخرى.")
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function submitTemplate() {
-    setSubmitting(true)
-    try {
-      const sent = await api.submitCodeTemplate()
-      setCodeTemplate(sent.codeTemplate)
-      toast.success("أُرسل القالب إلى ميتا للاعتماد")
-    } catch {
-      toast.error("تعذّر إرسال القالب. حاول مرة أخرى.")
-    } finally {
-      setSubmitting(false)
-    }
-  }
-  const toggleKind = (kind: CustomerDataKind) =>
-    setDataKinds((now) => (now.includes(kind) ? now.filter((k) => k !== kind) : [...now, kind]))
-  const template = CODE_TEMPLATE[codeTemplate ?? "UNKNOWN"] ?? CODE_TEMPLATE.UNKNOWN
-
-  const area =
-    "w-full resize-y rounded-[10px] border border-border bg-transparent p-3 text-[13px] leading-6 outline-none focus:border-primary"
-  return (
-    <BizDialog
-      open={open}
-      onClose={onClose}
-      size="lg"
-      icon={<Bot />}
-      title="الرد الآلي"
-      description="مساعد يرد على عملائكم في واتساب من المعلومات التي تكتبونها هنا، ويحوّل المحادثة لموظف متى لزم."
-      footer={
-        <>
-          <AppButton variant="outline" onClick={onClose}>
-            إلغاء
-          </AppButton>
-          <AppButton onClick={save} loading={busy} disabled={short}>
-            حفظ
-          </AppButton>
-        </>
-      }
-    >
-      <div className="space-y-4">
-        <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border/70 p-3.5">
-          <input
-            type="checkbox"
-            checked={enabled}
-            onChange={(event) => setEnabled(event.target.checked)}
-            className="mt-1 size-4 accent-[var(--primary)]"
-          />
-          <span>
-            <span className="block text-[13.5px] font-bold text-foreground">
-              تشغيل الرد الآلي على واتساب
-            </span>
-            <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">
-              يرد فورًا على كل رسالة جديدة. يمكنكم إيقافه لأي محادثة بعينها، والرد بأنفسكم يوقفه
-              فيها تلقائيًا.
-            </span>
-          </span>
-        </label>
-        {settings.aiAvailable ? null : (
-          <p className="rounded-xl bg-amber-500/10 px-3.5 py-2.5 text-xs leading-6 text-amber-800 dark:text-amber-200">
-            خدمة الذكاء الاصطناعي غير مفعّلة على الخادم الآن، فلن يرد المساعد حتى تُفعَّل. المحادثات
-            تصل وتُحفظ كالمعتاد.
-          </p>
-        )}
-        <Field label="ما الذي يعرفه المساعد عن منشأتكم">
-          <textarea
-            rows={9}
-            value={businessInfo}
-            maxLength={12000}
-            onChange={(event) => setBusinessInfo(event.target.value)}
-            placeholder={
-              "اكتبوا ما يسأل عنه العملاء عادة:\n- من أنتم وماذا تقدمون أو تبيعون\n- الخدمات والأسعار، ومدة التوصيل وتكلفته\n- أوقات العمل والعنوان وطرق الدفع\n- سياسة الاستبدال والاسترجاع\n- أسئلة متكررة وإجاباتها\n(الطلبات والمنتجات والمواعيد يقرؤها المساعد بنفسه من مدار)"
-            }
-            className={area}
-          />
-        </Field>
-        {short ? (
-          <p className="text-xs font-semibold text-rose-600">
-            اكتبوا معلومات المنشأة أولًا: المساعد لا يجيب إلا منها.
-          </p>
-        ) : null}
-        <Field label="تعليمات إضافية (اختياري)">
-          <textarea
-            rows={3}
-            value={instructions}
-            maxLength={3000}
-            onChange={(event) => setInstructions(event.target.value)}
-            placeholder="مثال: خاطب العميل بلهجة سعودية ودودة، واعرض حجز موعد في نهاية كل إجابة."
-            className={area}
-          />
-        </Field>
-        <div className="rounded-xl border border-border/70 p-3.5">
-          <p className="text-[13.5px] font-bold text-foreground">ما يقرؤه المساعد من مدار</p>
-          <ul className="mt-1.5 list-disc space-y-0.5 ps-5 text-xs leading-6 text-muted-foreground">
-            <li>طلبات العميل نفسه في سلة وزد وحالتها (بحسب رقم جواله فقط).</li>
-            <li>منتجاتكم وأسعارها والمتوفر منها، مع رابط المنتج أو رابط متجركم.</li>
-            <li>مواعيد العميل في الحجوزات، والمواعيد المتاحة ورابط الحجز.</li>
-          </ul>
-        </div>
-
-        <div className="rounded-xl border border-border/70 p-3.5">
-          <p className="text-[13.5px] font-bold text-foreground">
-            بيانات العميل التي يقرؤها المساعد
-          </p>
-          <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-            حين يكتب لكم عميل، يقرأ المساعد سجل هذا العميل وحده (بحسب رقم جواله) ليجيبه عن اشتراكه
-            أو طلبه أو تذكرته. اختاروا ما يُسمح له بقراءته. لا يقرأ شيئًا ما لم تختاروه.
-          </p>
-          <div className="mt-3 grid gap-2 sm:grid-cols-2">
-            {DATA_KINDS.map(([kind, label, hint]) => (
-              <label
-                key={kind}
-                className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/60 p-2.5"
-              >
-                <input
-                  type="checkbox"
-                  checked={dataKinds.includes(kind)}
-                  onChange={() => toggleKind(kind)}
-                  className="mt-0.5 size-4 accent-[var(--primary)]"
-                />
-                <span>
-                  <span className="block text-[12.5px] font-bold text-foreground">{label}</span>
-                  <span className="block text-[11px] leading-5 text-muted-foreground">{hint}</span>
-                </span>
-              </label>
-            ))}
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-border/70 p-3.5">
-          <label className="flex cursor-pointer items-start gap-3">
-            <input
-              type="checkbox"
-              checked={verifyOtherNumber}
-              onChange={(event) => setVerifyOtherNumber(event.target.checked)}
-              className="mt-1 size-4 accent-[var(--primary)]"
-            />
-            <span>
-              <span className="block text-[13.5px] font-bold text-foreground">
-                عميل يكتب من رقم غير المسجل: تحقق برمز
-              </span>
-              <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">
-                يطلب منه المساعد رقم جواله المسجل لديكم، فيصل ذلك الرقم رمز تحقق على واتساب من
-                رقمكم. بعد أن يكتب الرمز في المحادثة يجيبه المساعد من سجله. بلا رمز صحيح لا يُعرض
-                شيء.
-              </span>
-            </span>
-          </label>
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/60 px-3 py-2.5">
-            <p className="text-xs leading-5 text-muted-foreground">
-              قالب رمز التحقق عند ميتا: <b className={template.tone}>{template.word}</b>
-              {template.hint ? <span className="block">{template.hint}</span> : null}
-            </p>
-            {template.submit ? (
-              <AppButton size="sm" variant="outline" onClick={submitTemplate} loading={submitting}>
-                إرسال القالب للاعتماد
-              </AppButton>
-            ) : null}
-          </div>
-        </div>
-
-        <div className="rounded-xl bg-muted/60 px-3.5 py-3 text-xs leading-6 text-muted-foreground">
-          <p className="font-bold text-foreground">قواعد ثابتة يلتزم بها المساعد دائمًا</p>
-          <ul className="mt-1 list-disc space-y-0.5 ps-5">
-            <li>يجيب من معلوماتكم فقط، ولا يخترع سعرًا أو موعدًا أو خدمة.</li>
-            <li>لا يقدّم تشخيصًا طبيًا ولا رأيًا قانونيًا أو ماليًا.</li>
-            <li>يحوّل المحادثة لموظف إذا لم يعرف الجواب، أو طلب العميل موظفًا، أو اشتكى.</li>
-            <li>الصور والرسائل الصوتية تُحوَّل لموظف مباشرة.</li>
-            <li>لا يعطي عميلًا بيانات عميل آخر، ولا ينقل ملاحظات فريقكم الداخلية.</li>
-          </ul>
-        </div>
-      </div>
-    </BizDialog>
   )
 }
 
@@ -646,6 +381,16 @@ function ChannelsDialog({
   )
 }
 
+// What the customer wrote just before one of the team's replies: the question that reply
+// answers, when the reply is taught to the assistant ("" when nothing was written before it).
+export function questionBefore(messages: InboxMessage[], index: number) {
+  for (let at = index - 1; at >= 0; at -= 1) {
+    const before = messages[at]
+    if (before.sender === "customer" && before.body.trim()) return before.body.trim().slice(0, 500)
+  }
+  return ""
+}
+
 // A ticket still being worked on.
 const LIVE_TICKET = ["new", "open", "waiting"]
 
@@ -744,6 +489,8 @@ function Thread({
   const [file, setFile] = useState<File | null>(null)
   const picker = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
+  // A reply of the team being taught to the assistant, as a question and its answer.
+  const [teaching, setTeaching] = useState<QaDraft | null>(null)
   const end = useRef<HTMLDivElement>(null)
   const data = thread.data
   const count = data?.messages.length ?? 0
@@ -944,8 +691,10 @@ function Thread({
       </header>
 
       <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto bg-muted/30 px-4 py-4">
-        {data.messages.map((message) => {
+        {data.messages.map((message, index) => {
           const ours = message.direction === "out"
+          // Only what a person of the team wrote is taught: not the AI's own replies.
+          const teachable = canManage && ours && message.sender === "agent" && message.body.trim()
           return (
             <div key={message.id} className={cn("flex", ours ? "justify-end" : "justify-start")}>
               <div
@@ -976,10 +725,29 @@ function Thread({
                     {message.body}
                   </p>
                 ) : null}
-                <p className="mt-0.5 text-end text-[10.5px] text-muted-foreground tabular-nums">
-                  {when(message.at)}
-                  {ours && STATUS_WORD[message.status] ? ` · ${STATUS_WORD[message.status]}` : ""}
-                </p>
+                <div className="mt-0.5 flex flex-wrap items-center justify-between gap-x-3">
+                  {teachable ? (
+                    <button
+                      type="button"
+                      title="احفظوا هذا الرد ليجيب به المساعد حين يُسأل السؤال نفسه"
+                      className="inline-flex items-center gap-1 rounded-md text-[11px] font-bold text-primary hover:underline focus-visible:underline focus-visible:outline-none"
+                      onClick={() =>
+                        setTeaching({
+                          question: questionBefore(data.messages, index),
+                          answer: message.body.trim(),
+                          learned: true,
+                        })
+                      }
+                    >
+                      <GraduationCap className="size-3" />
+                      علّم المساعد
+                    </button>
+                  ) : null}
+                  <p className="ms-auto text-end text-[10.5px] text-muted-foreground tabular-nums">
+                    {when(message.at)}
+                    {ours && STATUS_WORD[message.status] ? ` · ${STATUS_WORD[message.status]}` : ""}
+                  </p>
+                </div>
               </div>
             </div>
           )
@@ -1083,6 +851,13 @@ function Thread({
           )}
         </div>
       ) : null}
+      {teaching ? (
+        <QaDialog
+          draft={teaching}
+          onClose={() => setTeaching(null)}
+          onSaved={() => setTeaching(null)}
+        />
+      ) : null}
     </div>
   )
 }
@@ -1137,7 +912,6 @@ export function BusinessInboxPage() {
     }
   }, [filter, channel, remembered])
   const [openId, setOpenId] = useState<string | null>(null)
-  const [configuring, setConfiguring] = useState(false)
   const [channels, setChannels] = useState(false)
   // Back from Facebook's sign-in: say what happened, and show the channels.
   useEffect(() => {
@@ -1189,16 +963,13 @@ export function BusinessInboxPage() {
         <AppButton variant="outline" icon={<Plug />} onClick={() => setChannels(true)}>
           القنوات
         </AppButton>
-        {canManage ? (
-          <AppButton
-            variant="outline"
-            icon={<Settings2 />}
-            disabled={!settings.data}
-            onClick={() => setConfiguring(true)}
-          >
-            إعدادات الرد الآلي
-          </AppButton>
-        ) : null}
+        {/* What the assistant knows, how it speaks and its on/off switch have their own page. */}
+        <AppButton variant="outline" asChild>
+          <Link href={edition.routes.assistant}>
+            <Bot />
+            إعدادات المساعد الذكي
+          </Link>
+        </AppButton>
       </PageHeader>
 
       {/* The month's AI conversations, shown once most of them are used: when they run out
@@ -1340,15 +1111,6 @@ export function BusinessInboxPage() {
         canManage={canManage}
         onChanged={() => void settings.reload()}
       />
-      {settings.data ? (
-        <SettingsDialog
-          key={configuring ? "open" : "closed"}
-          settings={settings.data}
-          open={configuring}
-          onClose={() => setConfiguring(false)}
-          onSaved={(next) => settings.setData(next)}
-        />
-      ) : null}
     </>
   )
 }

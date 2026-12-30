@@ -90,6 +90,13 @@ import { BusinessCrmService } from "../../business/crm/service"
 import { HubSpotCrmConnector } from "../../business/crm/hubspot"
 import { BusinessAutomationService, registerBusinessAutomations } from "../../business/automation"
 import { BusinessInboxService, ClaudeReplyWriter } from "../../business/inbox"
+import { BusinessKnowledgeService, ClaudeFileReader } from "../../business/knowledge"
+import {
+  leftCartFrom,
+  registeredStoreMessages,
+  registerStoreMessages,
+  StoreMessagesService,
+} from "../../business/store-messages"
 import { BusinessCustomerDataService } from "../../business/customer-data"
 import { BusinessBillingService } from "../../business/billing"
 import { BusinessChatFlowsService } from "../../business/chat-flows"
@@ -2107,6 +2114,17 @@ export function createIdentityApiServer(
         : null
     )
     business.storeAssistant = storeAssistant
+    // What the chat assistant learns from: the company's website, files, notes and answers.
+    const knowledge = new BusinessKnowledgeService(database, {
+      files: container.config.anthropicApiKey
+        ? new ClaudeFileReader(
+            container.config.anthropicApiKey,
+            process.env.BUSINESS_INBOX_MODEL ?? container.config.invoiceReaderModel
+          )
+        : null,
+    })
+    business.knowledge = knowledge
+    void knowledge.closeStale().catch(() => undefined)
     const has = async (organizationId: string, part: "businessSupport" | "businessSales") =>
       (await loadOrganizationEntitlements(database, organizationId))[part]
     business.inbox = new BusinessInboxService(database, {
@@ -2129,6 +2147,7 @@ export function createIdentityApiServer(
           }
         : null,
       flows,
+      knowledge,
       sources: {
         // The store's own (built in) and the company's own system, when it has the support desk.
         forAi: async (organizationId) => [
@@ -2207,6 +2226,17 @@ export function createIdentityApiServer(
       },
     })
     const inbox = business.inbox
+    // A store's automatic messages (order updates, cart reminders) from its own number; they
+    // come with the package whose assistant answers customers.
+    const storeMessages = new StoreMessagesService(database, {
+      sendingContext: (organizationId) =>
+        whatsAppMerchantConnections.sendingContext(organizationId),
+      allowed: async (organizationId) =>
+        (await loadOrganizationEntitlements(database, organizationId)).businessAgent,
+      recordSent: (organizationId, message) => inbox.recordSent(organizationId, message),
+    })
+    business.storeMessages = storeMessages
+    registerStoreMessages(storeMessages)
     flows.setChat({
       say: (organizationId, conversationId, text) =>
         inbox.notice(organizationId, conversationId, text),
@@ -2649,6 +2679,22 @@ export function createIdentityApiServer(
           },
         })
       : null
+  // A cart a store's platform says was left (or bought after all), handed to the store's cart
+  // reminder when this server runs it.
+  const storeCartEvents = {
+    left: async (
+      organizationId: string,
+      platform: "salla" | "zid",
+      payload: Record<string, unknown>
+    ) => {
+      const cart = leftCartFrom(platform, payload)
+      const service = registeredStoreMessages()
+      if (cart && service) await service.recordCart(organizationId, platform, cart)
+    },
+    purchased: async (organizationId: string, platform: "salla" | "zid", cartId: string) => {
+      await registeredStoreMessages()?.cartPurchased(organizationId, platform, cartId)
+    },
+  }
   const sallaWebhookService = container.infrastructure.database
     ? new SallaWebhookService(
         sallaOAuthRepositoryForTracking ??
@@ -2661,7 +2707,8 @@ export function createIdentityApiServer(
           ),
         undefined,
         sallaProductPromotionService,
-        sallaAutoProvisionService
+        sallaAutoProvisionService,
+        storeCartEvents
       )
     : null
   const zidProductPromotionService =
@@ -2676,7 +2723,8 @@ export function createIdentityApiServer(
           zidOAuthRepositoryForTracking ?? new ZidOAuthRepository(container.infrastructure.database)
         ),
         undefined,
-        zidProductPromotionService
+        zidProductPromotionService,
+        storeCartEvents
       )
     : null
   // Shared between OrderAttributionService and CampaignJourneyService below -- both read

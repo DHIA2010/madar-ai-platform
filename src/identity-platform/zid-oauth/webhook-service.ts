@@ -86,6 +86,16 @@ function recordDateFor(data: Record<string, unknown>): string {
   ])
 }
 
+// What a store's cart reminder is told (business/store-messages.ts).
+export interface StoreCartEvents {
+  left(
+    organizationId: string,
+    platform: "salla" | "zid",
+    payload: Record<string, unknown>
+  ): Promise<void>
+  purchased(organizationId: string, platform: "salla" | "zid", cartId: string): Promise<void>
+}
+
 export class ZidWebhookService {
   private readonly apiBaseUrl: string
 
@@ -96,7 +106,10 @@ export class ZidWebhookService {
     apiBaseUrl?: string,
     // Optional -- when null, handleWebhookEvent() behaves exactly as it always has: zid_records
     // gets written, no native product is ever created/updated from it.
-    private readonly promotionService: ZidProductPromotionService | null = null
+    private readonly promotionService: ZidProductPromotionService | null = null,
+    // Optional -- told of a cart left without paying and of one bought after all, for the
+    // store's cart reminder (business/store-messages.ts).
+    private readonly carts: StoreCartEvents | null = null
   ) {
     this.apiBaseUrl = apiBaseUrl ?? process.env.ZID_API_BASE_URL ?? DEFAULT_ZID_API_BASE_URL
   }
@@ -108,6 +121,19 @@ export class ZidWebhookService {
     // itself, so `id` at the top level already is the product's id.
     if (event === "product.delete") {
       await this.handleProductDeleteEvent(payload, storeIdHint ?? null)
+      return
+    }
+    if (event.startsWith("abandoned_cart.")) {
+      console.log("zid.webhook_received", { event, entityId: String(payload.id ?? "") })
+      const storeId = String(payload.store_id ?? storeIdHint ?? "")
+      const target = storeId ? await this.oauthRepository.findWebhookTargetByStoreId(storeId) : null
+      if (!target || !this.carts) return
+      // Whatever the cart's own words for it, "completed" is a cart that became an order.
+      if (event === "abandoned_cart.completed") {
+        await this.carts.purchased(target.organizationId, "zid", String(payload.id ?? ""))
+      } else {
+        await this.carts.left(target.organizationId, "zid", payload)
+      }
       return
     }
 

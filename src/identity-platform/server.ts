@@ -13,6 +13,7 @@ import { registeredAdChangeTracker } from "./campaigns/ad-changes"
 import { registeredBookingMessenger } from "./booking/automation"
 import { registeredLoyaltyCampaigns } from "./loyalty/campaigns"
 import { registeredBusinessAutomations } from "./business/automation"
+import { registeredStoreMessages } from "./business/store-messages"
 import { registeredWhatsAppCampaigns } from "./whatsapp/campaigns"
 import { registeredDailyReportService } from "./whatsapp/daily-report"
 import { registeredLeadAlertsService } from "./whatsapp/lead-alerts"
@@ -188,6 +189,23 @@ if (whatsAppCampaigns && whatsAppCampaignMinutes > 0) {
       .catch((error: unknown) => console.error("whatsapp.campaign_pass_failed", error))
   setTimeout(runWhatsAppCampaigns, 120_000).unref()
   setInterval(runWhatsAppCampaigns, whatsAppCampaignMinutes * 60_000).unref()
+}
+
+// A store's automatic WhatsApp messages (order updates, cart reminders): what is due goes
+// out, every minute. Safe from several tasks at once -- a message is claimed (a unique row)
+// before it is sent. STORE_MESSAGES_INTERVAL_MINUTES=0 turns it off.
+const storeMessagesMinutes = Number(process.env.STORE_MESSAGES_INTERVAL_MINUTES ?? "1")
+const storeMessages = registeredStoreMessages()
+if (storeMessages && storeMessagesMinutes > 0) {
+  const runStoreMessages = () =>
+    storeMessages
+      .runDue()
+      .then((result) => {
+        if (result.sent > 0) console.log("store_messages.pass", result)
+      })
+      .catch((error: unknown) => console.error("store_messages.pass_failed", error))
+  setTimeout(runStoreMessages, 150_000).unref()
+  setInterval(runStoreMessages, storeMessagesMinutes * 60_000).unref()
 }
 
 // Madar Business automations: records that met a rule enter it, and waiting ones do their next

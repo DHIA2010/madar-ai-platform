@@ -20,6 +20,7 @@ export const ROUTES = {
   businessReport: (key: string) => `/business/reports/${key}`,
   businessWhatsApp: "/business/whatsapp",
   businessInbox: "/business/inbox",
+  businessAssistant: "/business/assistant",
   businessAutomation: "/business/automation",
   businessAutomationTickets: "/business/automation/tickets",
   businessChatFlows: "/business/automation/chat",
@@ -176,6 +177,7 @@ export const ROUTES = {
   whatsappCampaigns: "/customers/campaigns",
   // The WhatsApp app's AI package: the store's conversations and its flows.
   whatsappInbox: "/whatsapp/inbox",
+  whatsappAssistant: "/whatsapp/assistant",
   whatsappChatFlows: "/whatsapp/flows",
   whatsappChatFlowNew: "/whatsapp/flows/new",
   whatsappChatFlowEdit: (id: string) => `/whatsapp/flows/${id}`,

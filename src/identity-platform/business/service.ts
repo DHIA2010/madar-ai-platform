@@ -22,6 +22,8 @@ import type { BusinessLeadInsightsService } from "./lead-insights"
 import type { BusinessBillingService } from "./billing"
 import type { BusinessChatFlowsService } from "./chat-flows"
 import type { BusinessDataSourcesService } from "./data-sources"
+import type { BusinessKnowledgeService } from "./knowledge"
+import type { StoreMessagesService } from "./store-messages"
 import type { WhatsAppStoreAssistant } from "../whatsapp/store-assistant"
 import type { BusinessCustomerDataService } from "./customer-data"
 import type { BusinessTicketsService } from "./tickets"
@@ -532,6 +534,10 @@ export class BusinessService {
   // The conversation flows (business/chat-flows.ts); set by the server before the inbox.
   chatFlows: BusinessChatFlowsService | null = null
   dataSources: BusinessDataSourcesService | null = null
+  // What the chat assistant learns from (business/knowledge.ts).
+  knowledge: BusinessKnowledgeService | null = null
+  // A store's automatic WhatsApp messages (business/store-messages.ts).
+  storeMessages: StoreMessagesService | null = null
   // The WhatsApp app's AI for Madar One stores (whatsapp/store-assistant.ts).
   storeAssistant: WhatsAppStoreAssistant | null = null
   // The company's Facebook Page and Instagram account, for the inbox (business/social.ts).

@@ -316,6 +316,52 @@ describe("POST /v1/integrations/salla/webhook", () => {
     ])
   })
 
+  it("keeps a cart the store says was left, and closes it when it is bought after all", async () => {
+    const org = await seedOrganization()
+    await seedConnectedStore({ ...org, storeId: STORE_ID })
+    const cart = {
+      id: 4411,
+      total: { amount: 310, currency: "SAR" },
+      checkout_url: "https://store.example/checkout/4411",
+      customer: { name: "سارة", mobile_code: "+966", mobile: "551234567" },
+      items: [{ name: "بخور كمبودي" }],
+    }
+    expect(
+      (
+        await signedPost("/v1/integrations/salla/webhook", {
+          event: "abandoned.cart",
+          merchant: STORE_ID,
+          data: cart,
+        })
+      ).status
+    ).toBe(200)
+    const kept = async () =>
+      (
+        await database.query<Record<string, unknown>>(
+          `select platform, cart_id, phone, customer_name, items, checkout_url, status
+             from biz_store_carts where organization_id = $1`,
+          [org.organizationId]
+        )
+      ).rows
+    expect(await kept()).toEqual([
+      {
+        platform: "salla",
+        cart_id: "4411",
+        phone: "966551234567",
+        customer_name: "سارة",
+        items: "بخور كمبودي",
+        checkout_url: "https://store.example/checkout/4411",
+        status: "open",
+      },
+    ])
+    await signedPost("/v1/integrations/salla/webhook", {
+      event: "abandoned.cart.purchased",
+      merchant: STORE_ID,
+      data: { id: 4411 },
+    })
+    expect((await kept())[0].status).toBe("purchased")
+  })
+
   it("stores a product that is back in stock (product.available)", async () => {
     const org = await seedOrganization()
     const { connectionId } = await seedConnectedStore({ ...org, storeId: STORE_ID })
