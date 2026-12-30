@@ -235,6 +235,16 @@ describe("BusinessInboxService", () => {
     await receive("وش أفضل مسكّن؟")
     expect(sent).toHaveLength(3)
     expect(asked).toHaveLength(4)
+    expect(asked[3].waitingToldLately).toBe(true)
+    // ...but not silence without end: a while later, still waiting, one short line.
+    now = new Date(now.getTime() + 11 * 60_000)
+    next = { reply: "وصلت رسالتك، وسيرد عليك أحد أفراد الفريق.", handoff: true }
+    await receive("ألو؟")
+    expect(asked[4].waitingToldLately).toBe(false)
+    expect(sent).toHaveLength(4)
+    await receive("؟")
+    expect(sent).toHaveLength(4)
+    expect((await inbox.thread(org, chat.id)).status).toBe("handoff")
 
     // A person takes over, by name. Meta's word on the message is kept.
     thread = await inbox.reply(org, chat.id, "تفضّلي بزيارتنا غدًا الساعة 5.", user)
@@ -245,12 +255,12 @@ describe("BusinessInboxService", () => {
     })
     expect(thread).toMatchObject({ status: "open", aiEnabled: false })
     await inbox.handleWebhook({
-      entry: [{ changes: [{ value: { statuses: [{ id: "wamid.out.4", status: "read" }] } }] }],
+      entry: [{ changes: [{ value: { statuses: [{ id: "wamid.out.5", status: "read" }] } }] }],
     })
     expect((await inbox.thread(org, chat.id)).messages.at(-1)?.status).toBe("read")
     // The person answered: the AI is quiet here from now on.
     await receive("تمام")
-    expect(asked).toHaveLength(4)
+    expect(asked).toHaveLength(6)
 
     // Given back to the AI, it answers again.
     await inbox.setAi(org, chat.id, true)

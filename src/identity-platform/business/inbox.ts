@@ -44,6 +44,8 @@ const WINDOW_MS = 24 * 60 * 60_000
 const HISTORY = 24
 // A conversation the AI keeps answering without end (another bot on the other side) stops here.
 const AI_REPLIES_A_DAY = 40
+// A customer waiting for a person is told so again no sooner than this.
+const WAITING_QUIET_MS = 10 * 60_000
 // Proving a number: how long a code lasts, how many tries it gets, how many go out to one
 // conversation in a day, how long after the AI asked a written number still counts as the
 // answer, and how long a proven number stays the conversation's.
@@ -156,6 +158,9 @@ export interface ReplyRequest {
   // The customer was already told a person will answer. The AI still answers what the company
   // wrote the answer to, and says nothing more about the rest.
   waitingForPerson?: boolean
+  // ...and was told so in the last few minutes: what the AI cannot answer gets no word at all.
+  // Longer ago than that, one short line, so the customer is not left writing into silence.
+  waitingToldLately?: boolean
   // Where the conversation is: واتساب, ماسنجر, إنستغرام.
   channelName?: string
   // What the company's records say about this one customer (the kinds the company allowed).
@@ -357,7 +362,11 @@ ${
     ? `
 تنبيه: هذه المحادثة حُوّلت للفريق من قبل، والعميل يعلم أن أحد أفراد الفريق سيرد عليه. لذلك:
 - إن كانت إجابة رسالته الأخيرة مكتوبة في المعلومات أعلاه، فأجبه باختصار واجعل handoff = false.
-- وإن لم تكن، فاترك reply فارغًا واجعل handoff = true. لا تكرر أن الفريق سيتواصل معه، ولا تطلب منه بيانات مرة أخرى.
+${
+  request.waitingToldLately === false
+    ? "- وإن لم تكن، فاكتب في reply سطرًا واحدًا قصيرًا يطمئنه أن رسالته وصلت وأن أحد أفراد الفريق سيرد عليه، واجعل handoff = true. لا تطلب منه بيانات مرة أخرى."
+    : "- وإن لم تكن، فاترك reply فارغًا واجعل handoff = true. لا تكرر أن الفريق سيتواصل معه، ولا تطلب منه بيانات مرة أخرى."
+}
 `
     : ""
 }
@@ -1913,6 +1922,10 @@ export class BusinessInboxService {
     // company wrote the answer to, so the customer isn't left in silence, and the conversation
     // stays waiting. Once a person answers, the AI is off here until they give it back.
     const waiting = row.status === "handoff"
+    // Told within the last few minutes that a person will answer: not told again so soon.
+    const toldLately =
+      Boolean(row.waiting_told_at) &&
+      this.now().getTime() - new Date(row.waiting_told_at as string).getTime() < WAITING_QUIET_MS
 
     const handOver = async () => {
       await this.db.query(
@@ -2034,6 +2047,7 @@ export class BusinessInboxService {
           String(entry.body) || `[${KIND_WORD[String(entry.media_kind) as MediaKind] ?? "مرفق"}]`,
       })),
       waitingForPerson: waiting,
+      waitingToldLately: waiting ? toldLately : undefined,
       channelName: CHANNEL_NAME[channelOf(row)],
     }
     let written = await writer.write(
@@ -2085,8 +2099,15 @@ export class BusinessInboxService {
         .recordGap(organizationId, conversationId, written.unanswered)
         .catch((error: unknown) => console.error("business.inbox_gap_failed", error))
     }
-    // Already waiting and nothing the AI can answer: the customer was told once, not again.
-    if (waiting && written.handoff) return
+    // Already waiting and nothing the AI can answer: the customer was told a moment ago, so
+    // not again. Told longer ago than that, they get one short line instead of silence.
+    if (waiting && written.handoff && (toldLately || !written.reply)) return
+    if (written.handoff && written.reply) {
+      await this.db.query(
+        `update biz_conversations set waiting_told_at = $3 where organization_id = $1 and id = $2`,
+        [organizationId, conversationId, this.now()]
+      )
+    }
     // The AI asked for the registered number: the next number written here is checked.
     if (identity === "ask" && written.askedNumber && written.reply) {
       await this.db.query(
