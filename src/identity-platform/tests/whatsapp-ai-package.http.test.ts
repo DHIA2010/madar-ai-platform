@@ -355,14 +355,24 @@ describe("the WhatsApp app's AI package and yearly-only Madar One", () => {
       status: "تم الشحن",
       tracking: "https://track.example/5521",
     })
-    // Someone else's number tells nothing about the order.
+    // From another mobile, the number alone tells nothing of the order but that its mobile is
+    // needed; with that mobile typed beside it, the order is told.
     const other = await assistant.run(
       org,
       "store:order",
       { order_number: "5521" },
       { phone: "966500000000" }
     )
-    expect(other.outcome).toBe("not_found")
+    expect(other.fields.map((field) => field.key)).toEqual(["order_number", "status", "note"])
+    expect(JSON.stringify(other.fields)).not.toContain("track.example")
+    expect(
+      await assistant.run(
+        org,
+        "store:order",
+        { order_number: "5521", mobile: "0551234567" },
+        { phone: "966500000000" }
+      )
+    ).toMatchObject({ outcome: "found" })
     // The customer is known by the mobile they write from.
     expect(await assistant.knows(org, "0551234567")).toBe(true)
     expect(await assistant.knows(org, "0500000000")).toBe(false)
