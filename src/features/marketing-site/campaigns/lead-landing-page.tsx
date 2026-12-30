@@ -33,7 +33,7 @@ export interface LeadLandingContent {
   formName: string
   registerMedium: string
   // The Madar app the lead is marked with in the CRM.
-  interest: "pos" | "booking"
+  interest: "pos" | "booking" | "ecommerce"
   // A tag on the lead when the app alone does not say which page it came from.
   pageTag?: string
   badge: { icon: LucideIcon; text: string }

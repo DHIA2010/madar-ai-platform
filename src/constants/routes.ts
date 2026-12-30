@@ -301,6 +301,8 @@ export const ROUTES = {
   bookingLanding: "/booking-system",
   // Running several branches from Madar One, on a page of its own.
   branchesLanding: "/branches",
+  // The AI chat assistant for online stores (Salla, Zid, Shopify), on a page of its own.
+  storeChatLanding: "/store-chat",
   // The "مخزون واحد" ad's landing page.
   unifiedInventory: "/unified-inventory",
   solution: (slug: string) => `/solutions/${slug}`,
