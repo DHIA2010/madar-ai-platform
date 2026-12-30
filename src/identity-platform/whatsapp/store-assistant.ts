@@ -227,7 +227,8 @@ export interface BuiltInSource {
   id: string
   name: string
   purpose: string
-  inputs: Array<{ key: string; label: string }>
+  // An optional one is not asked of the customer until an answer says it is needed.
+  inputs: Array<{ key: string; label: string; optional?: boolean }>
   knownOnly: boolean
   // The names of what it answers (shown in a flow's builder).
   fields: string[]
@@ -239,6 +240,9 @@ export interface LookupAnswer {
   detail: string | null
 }
 
+// How many wrong mobiles one writer may type for orders within an hour.
+const MAX_WRONG_MOBILES = 5
+
 export const SOURCE_IDS = {
   products: "store:products",
   order: "store:order",
@@ -246,6 +250,9 @@ export const SOURCE_IDS = {
 } as const
 
 export class WhatsAppStoreAssistant {
+  // Wrong mobiles typed for an order, by who wrote them (kept in memory, an hour).
+  private readonly wrongMobiles = new Map<string, number[]>()
+
   constructor(
     private readonly db: PostgresDatabase,
     private readonly booking: StoreAssistantBooking | null = null,
@@ -405,8 +412,11 @@ export class WhatsAppStoreAssistant {
         id: SOURCE_IDS.order,
         name: "حالة طلب",
         purpose:
-          "حالة طلب من المتجر الإلكتروني (سلة أو زد أو شوبيفاي) برقمه: الحالة والإجمالي والمنتجات ورابط التتبع. لا يعطي إلا طلبات العميل نفسه.",
-        inputs: [{ key: "order_number", label: "رقم الطلب" }],
+          "حالة طلب من المتجر الإلكتروني (سلة أو زد أو شوبيفاي) برقمه: الحالة والإجمالي والمنتجات ورابط التتبع. طلبات الرقم الذي يكتب منه العميل تُقرأ تلقائيًا، فلا تقل إنك لا تستطيع البحث برقم الجوال. يكفي رقم الطلب إن كان الطلب مسجلًا بالرقم الذي يكتب منه؛ وإن كان مسجلًا بجوال آخر فيلزم معه رقم الجوال المسجل في الطلب، ويكتبه العميل في أي رسالة من المحادثة.",
+        inputs: [
+          { key: "order_number", label: "رقم الطلب" },
+          { key: "mobile", label: "رقم الجوال المسجل في الطلب، إن كتبه العميل", optional: true },
+        ],
         knownOnly: false,
         fields: ["order_number", "status", "total", "items", "date", "tracking"],
       })
@@ -475,7 +485,12 @@ export class WhatsAppStoreAssistant {
     try {
       if (id === SOURCE_IDS.products) return await this.findProducts(organizationId, values.query)
       if (id === SOURCE_IDS.order) {
-        return await this.findOrder(organizationId, values.order_number, context.phone)
+        return await this.findOrder(
+          organizationId,
+          values.order_number,
+          context.phone,
+          values.mobile
+        )
       }
       if (id === SOURCE_IDS.booking) {
         return await this.freeTimes(organizationId, values.service, values.date)
@@ -631,15 +646,45 @@ export class WhatsAppStoreAssistant {
   private async findOrder(
     organizationId: string,
     raw: string | undefined,
-    phone: string | null
+    phone: string | null,
+    typedMobile?: string
   ): Promise<LookupAnswer> {
     const number = text(raw).replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
     const wanted = number.replace(/^#/, "")
     if (!wanted) return { outcome: "not_found", fields: [], detail: "No order number." }
     const order = (await this.storeOrders(organizationId)).find((entry) => entry.number === wanted)
-    // Only the customer's own order: someone else's number tells nothing.
-    if (!order || !phone || order.mobile !== mobileKey(phone)) {
-      return { outcome: "not_found", fields: [], detail: null }
+    if (!order) return { outcome: "not_found", fields: [], detail: null }
+    // The customer's own order: written from the order's mobile, or -- from another number --
+    // with the order's mobile typed beside its number. The number alone, from another mobile,
+    // tells nothing of the order but that its mobile is needed.
+    const writer = phone ? mobileKey(phone) : ""
+    const own = order.mobile.length >= 7 && writer === order.mobile
+    if (!own) {
+      const typed = mobileKey(typedMobile)
+      if (typed.length < 7) {
+        return {
+          outcome: "found",
+          fields: [
+            { key: "order_number", value: order.number },
+            { key: "status", value: "يلزم رقم الجوال المسجل في الطلب" },
+            {
+              key: "note",
+              value:
+                "هذا الطلب مسجل برقم جوال غير الذي يكتب منه العميل. لا تذكر أي شيء عن الطلب. أخبره بذلك واطلب منه رقم الجوال الذي استخدمه عند الطلب، ثم اسأل المصدر مرة أخرى برقم الطلب ورقم الجوال معًا.",
+            },
+          ],
+          detail: null,
+        }
+      }
+      // A few wrong mobiles from one writer and the door stays shut for an hour, so the
+      // order's mobile cannot be guessed.
+      const guesser = `${organizationId}:${writer || "unknown"}`
+      const hourAgo = this.now().getTime() - 60 * 60_000
+      const misses = (this.wrongMobiles.get(guesser) ?? []).filter((at) => at > hourAgo)
+      if (misses.length >= MAX_WRONG_MOBILES || order.mobile.length < 7 || typed !== order.mobile) {
+        this.wrongMobiles.set(guesser, [...misses, this.now().getTime()].slice(-MAX_WRONG_MOBILES))
+        return { outcome: "not_found", fields: [], detail: "The mobile is not the order's." }
+      }
     }
     return {
       outcome: "found",

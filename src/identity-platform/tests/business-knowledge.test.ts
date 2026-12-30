@@ -491,16 +491,55 @@ describe("a Shopify store's orders and products", () => {
     expect(mine.text).toContain("الحالة: تم الشحن")
     expect(mine.text).toContain("التتبع: https://track.example/1042")
 
-    // Only the customer's own order is told.
+    // From another mobile, the number alone tells nothing of the order: only that the order's
+    // mobile is needed.
+    const other = await assistant.run(
+      org,
+      "store:order",
+      { order_number: "#1042" },
+      { phone: "966509999999" }
+    )
+    expect(other.outcome).toBe("found")
+    expect(other.fields.map((field) => field.key)).toEqual(["order_number", "status", "note"])
+    expect(JSON.stringify(other.fields)).not.toContain("450")
+    expect(JSON.stringify(other.fields)).not.toContain("track.example")
+    // With the order's mobile typed beside it, the order is told.
+    const proven = await assistant.run(
+      org,
+      "store:order",
+      { order_number: "1042", mobile: "٠٥٥ ١٢٣ ٤٥٦٧" },
+      { phone: "966509999999" }
+    )
+    expect(proven.outcome).toBe("found")
+    expect(proven.fields).toContainEqual({ key: "status", value: "تم الشحن" })
+    // A wrong mobile is not, and after a few of them the right one is refused too for an hour.
+    const guesser = { phone: "966508888888" }
+    for (let tries = 0; tries < 5; tries += 1) {
+      expect(
+        (
+          await assistant.run(
+            org,
+            "store:order",
+            { order_number: "1042", mobile: `05500000${tries}0` },
+            guesser
+          )
+        ).outcome
+      ).toBe("not_found")
+    }
     expect(
       (
         await assistant.run(
           org,
           "store:order",
-          { order_number: "#1042" },
-          { phone: "966509999999" }
+          { order_number: "1042", mobile: "0551234567" },
+          guesser
         )
       ).outcome
+    ).toBe("not_found")
+    // An order number the store never had.
+    expect(
+      (await assistant.run(org, "store:order", { order_number: "9999" }, { phone: "0551234567" }))
+        .outcome
     ).toBe("not_found")
     expect(
       (await assistant.run(org, "store:order", { order_number: "1042" }, { phone: "0551234567" }))

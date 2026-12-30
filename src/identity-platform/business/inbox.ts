@@ -168,7 +168,7 @@ export interface ReplyRequest {
   lookups?: Array<{
     name: string
     purpose: string
-    inputs: Array<{ key: string; label: string }>
+    inputs: Array<{ key: string; label: string; optional?: boolean }>
   }>
   // What a data source answered just now, for the reply to be written from.
   lookupResult?: {
@@ -277,14 +277,16 @@ ${request.lookups
   .map(
     (source) =>
       `- «${source.name}»: ${source.purpose || "بلا وصف"}. يلزمه: ${
-        source.inputs.map((input) => `${input.key} (${input.label})`).join("، ") || "لا شيء"
+        source.inputs
+          .map((input) => `${input.key} (${input.label})${input.optional ? " [اختياري]" : ""}`)
+          .join("، ") || "لا شيء"
       }`
   )
   .join("\n")}
 
 قواعد الاستعلام:
 - إن سأل العميل عما يجيب عنه أحد هذه المصادر، وكل ما يلزمه مكتوب في المحادثة: اترك reply فارغًا، واكتب اسم المصدر كما هو في lookupName، وما يلزمه في lookupValues (key كما هو أعلاه، و value كما كتبه العميل)، واجعل handoff = false. سيصلك جواب النظام لتكتب الرد منه.
-- إن نقص شيء مما يلزمه فاطلبه من العميل في reply، واترك lookupName فارغًا.
+- إن نقص شيء مما يلزمه فاطلبه من العميل في reply، واترك lookupName فارغًا. ما كُتب بجانبه [اختياري] لا يلزم: لا تطلبه من العميل إلا إن طلبه جواب النظام، وأرسله متى كان العميل قد كتبه في المحادثة.
 - لا تستعلم إلا عما سأل عنه العميل، ولا تخمّن قيمة لم يكتبها.
 `
         : ""

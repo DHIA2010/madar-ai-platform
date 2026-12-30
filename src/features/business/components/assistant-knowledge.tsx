@@ -321,7 +321,9 @@ function SourceRow({
           aria-label={source.enabled ? `إيقاف «${source.title}»` : `تشغيل «${source.title}»`}
           title={source.enabled ? "المساعد يجيب من هذا المصدر" : "المساعد لا يقرأ هذا المصدر"}
         />
-        <AppDropdownMenu dir="rtl">
+        {/* Not modal: its items open a window, and a modal menu closing under a window leaves the
+            page ignoring every click until it is reloaded. */}
+        <AppDropdownMenu dir="rtl" modal={false}>
           <AppDropdownMenuTrigger asChild>
             <button
               type="button"
