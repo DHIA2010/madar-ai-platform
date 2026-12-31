@@ -13,7 +13,16 @@ import { MARKETING_NAV_LINKS, type MarketingDoor, marketingDoorUrls } from "../m
 
 // `door`: the page is about a product with doors of its own, and its sign-up and sign-in lead there.
 export function MarketingHeader({ door }: { door?: MarketingDoor | null } = {}) {
-  const { register: MADAR_REGISTER_URL, login: MADAR_LOGIN_URL } = marketingDoorUrls(door)
+  const {
+    register: MADAR_REGISTER_URL,
+    login: MADAR_LOGIN_URL,
+    sales: SALES_URL,
+    blog: BLOG_URL,
+  } = marketingDoorUrls(door)
+  // The blog a visitor of this product opens is its own sections of it.
+  const navLinks = MARKETING_NAV_LINKS.map((link) =>
+    link.href === ROUTES.blog ? { ...link, href: BLOG_URL } : link
+  )
   const [isScrolled, setIsScrolled] = useState(false)
   const [isMenuOpen, setIsMenuOpen] = useState(false)
 
@@ -53,7 +62,7 @@ export function MarketingHeader({ door }: { door?: MarketingDoor | null } = {}) 
         </Link>
 
         <nav className="hidden items-center gap-1 xl:flex" aria-label="التنقل الرئيسي">
-          {MARKETING_NAV_LINKS.map((link) => (
+          {navLinks.map((link) => (
             <a
               key={link.href}
               href={link.href}
@@ -72,7 +81,7 @@ export function MarketingHeader({ door }: { door?: MarketingDoor | null } = {}) 
             تسجيل الدخول
           </a>
           <Link
-            href={ROUTES.contactSales}
+            href={SALES_URL}
             className="rounded-full border border-slate-200 px-4 py-2.5 text-[15px] font-bold whitespace-nowrap text-[#0b1738] transition-colors hover:border-slate-300 hover:bg-slate-50"
           >
             تحدث مع المبيعات
@@ -100,7 +109,7 @@ export function MarketingHeader({ door }: { door?: MarketingDoor | null } = {}) 
       {isMenuOpen ? (
         <div className="border-t border-slate-200 bg-white px-4 pt-3 pb-6 xl:hidden">
           <nav className="flex flex-col" aria-label="التنقل الرئيسي">
-            {MARKETING_NAV_LINKS.map((link) => (
+            {navLinks.map((link) => (
               <a
                 key={link.href}
                 href={link.href}
@@ -112,7 +121,7 @@ export function MarketingHeader({ door }: { door?: MarketingDoor | null } = {}) 
             ))}
           </nav>
           <Link
-            href={ROUTES.contactSales}
+            href={SALES_URL}
             onClick={() => setIsMenuOpen(false)}
             className="mt-4 block rounded-full border border-slate-200 py-3 text-center text-[15px] font-bold text-[#0b1738]"
           >

@@ -18,7 +18,11 @@ const LINK = "text-[15px] text-slate-600 transition-colors hover:text-[#0b1738]"
 
 // `door`: the page is about a product with doors of its own, and its sign-up and sign-in lead there.
 export function MarketingFooter({ door }: { door?: MarketingDoor | null } = {}) {
-  const { register: MADAR_REGISTER_URL, login: MADAR_LOGIN_URL } = marketingDoorUrls(door)
+  const {
+    register: MADAR_REGISTER_URL,
+    login: MADAR_LOGIN_URL,
+    blog: BLOG_URL,
+  } = marketingDoorUrls(door)
   return (
     <footer dir="rtl" lang="ar" className="border-t border-slate-200 bg-[#f7f9fc]">
       <div className="mx-auto w-full max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
@@ -54,7 +58,7 @@ export function MarketingFooter({ door }: { door?: MarketingDoor | null } = {}) 
               {MARKETING_NAV_LINKS.filter((link) => link.href !== ROUTES.marketing.product).map(
                 (link) => (
                   <li key={link.href}>
-                    <a href={link.href} className={LINK}>
+                    <a href={link.href === ROUTES.blog ? BLOG_URL : link.href} className={LINK}>
                       {link.label}
                     </a>
                   </li>

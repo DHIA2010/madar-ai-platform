@@ -10,6 +10,7 @@ import { MarketingHeader } from "../components/marketing-header"
 import { type MarketingDoor, marketingDoorUrls } from "../marketing-constants"
 import { BlogCover } from "./blog-cover"
 import { BlogCtaLink, BlogLeadForm, BlogTracker } from "./blog-engagement"
+import { BLOG_PRODUCTS } from "./blog-products"
 import {
   BLOG_CATEGORY_LABEL,
   type BlogBlock,
@@ -256,8 +257,11 @@ export function BlogPostPage({ post, allPosts }: { post: BlogPost; allPosts: Blo
   // The top button goes after the opening paragraphs.
   const top = Math.min(2, post.body.length - 1)
   // Same section first, then the newest of the rest.
+  // An article of a product with doors of its own stays among that product's articles.
+  const door = APP_DOOR[app]
   const related = [...allPosts]
     .filter((other) => other.slug !== post.slug)
+    .filter((other) => !door || BLOG_PRODUCTS[door].categories.includes(other.category))
     .sort(
       (left, right) =>
         Number(right.category === post.category) - Number(left.category === post.category) ||
@@ -283,7 +287,10 @@ export function BlogPostPage({ post, allPosts }: { post: BlogPost; allPosts: Blo
               aria-label="مسار التنقل"
               className="flex flex-wrap items-center gap-2 text-[14.5px] font-bold text-slate-500"
             >
-              <Link href={ROUTES.blog} className="transition-colors hover:text-[#0b1738]">
+              <Link
+                href={marketingDoorUrls(APP_DOOR[app]).blog}
+                className="transition-colors hover:text-[#0b1738]"
+              >
                 المدونة
               </Link>
               <ArrowLeft className="size-3.5" />

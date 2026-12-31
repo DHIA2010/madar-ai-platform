@@ -303,6 +303,8 @@ export const ROUTES = {
   blog: "/blog",
   blogPost: (slug: string) => `/blog/${slug}`,
   blogCategory: (category: string) => `/blog/category/${category}`,
+  // The blog as one product sees it (Madar Booking, Madar POS): its own sections only.
+  blogProduct: (product: string) => `/blog/product/${product}`,
   solutions: "/solutions",
   // Madar One's cashier on a page of its own.
   cashierLanding: "/cashier",

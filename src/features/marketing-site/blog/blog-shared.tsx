@@ -8,6 +8,7 @@ import { MarketingFooter } from "../components/marketing-footer"
 import { MarketingHeader } from "../components/marketing-header"
 import type { MarketingDoor } from "../marketing-constants"
 import { BlogCover, CATEGORY_ICON } from "./blog-cover"
+import { BLOG_PRODUCTS, blogHome } from "./blog-products"
 import {
   BLOG_CATEGORIES,
   BLOG_CATEGORY_LABEL,
@@ -80,7 +81,19 @@ export function PostCard({
 }
 
 // One tab per section, plus "all"; the current one is highlighted.
-export function CategoryTabs({ active }: { active: BlogCategory | "all" }) {
+// `product`: the blog as that product sees it -- its own sections only.
+export function CategoryTabs({
+  active,
+  product,
+}: {
+  active: BlogCategory | "all"
+  product?: MarketingDoor | null
+}) {
+  const categories = product
+    ? BLOG_CATEGORIES.filter((category) =>
+        BLOG_PRODUCTS[product].categories.includes(category.slug)
+      )
+    : BLOG_CATEGORIES
   const tab = (isActive: boolean) =>
     cn(
       "inline-flex items-center gap-2 rounded-full border px-4 py-2.5 text-[14.5px] font-bold whitespace-nowrap transition-colors",
@@ -90,10 +103,12 @@ export function CategoryTabs({ active }: { active: BlogCategory | "all" }) {
     )
   return (
     <nav aria-label="أقسام المدونة" className="flex flex-wrap justify-center gap-2">
-      <Link href={ROUTES.blog} className={tab(active === "all")}>
-        كل المقالات
-      </Link>
-      {BLOG_CATEGORIES.map((category) => {
+      {product && categories.length < 2 ? null : (
+        <Link href={blogHome(product)} className={tab(active === "all")}>
+          كل المقالات
+        </Link>
+      )}
+      {categories.map((category) => {
         const Icon = CATEGORY_ICON[category.slug]
         return (
           <Link
@@ -115,11 +130,13 @@ export function BlogHero({
   title,
   description,
   active,
+  product,
 }: {
   eyebrow: string
   title: string
   description: string
   active: BlogCategory | "all"
+  product?: MarketingDoor | null
 }) {
   return (
     <section className="relative overflow-hidden border-b border-slate-100 bg-[#f7f9fc] pt-16 pb-12 sm:pt-20">
@@ -131,7 +148,7 @@ export function BlogHero({
         <h1 className="mt-3 text-4xl font-black sm:text-5xl">{title}</h1>
         <p className="mx-auto mt-5 max-w-2xl text-lg leading-8 text-slate-600">{description}</p>
         <div className="mt-10">
-          <CategoryTabs active={active} />
+          <CategoryTabs active={active} product={product} />
         </div>
       </div>
     </section>

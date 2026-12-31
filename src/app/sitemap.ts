@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next"
 
 import { loadBlogPosts } from "@/features/marketing-site/blog/blog-data"
+import { BLOG_PRODUCT_SLUGS } from "@/features/marketing-site/blog/blog-products"
 import { BLOG_CATEGORIES } from "@/features/marketing-site/blog/posts"
 import { SOLUTION_PAGES } from "@/features/marketing-site/solutions/solution-pages"
 
@@ -69,6 +70,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "weekly",
       priority: 0.7,
     },
+    ...BLOG_PRODUCT_SLUGS.map((product) => ({
+      url: `https://www.madar.my/blog/product/${product}`,
+      lastModified,
+      changeFrequency: "weekly" as const,
+      priority: 0.6,
+    })),
     ...BLOG_CATEGORIES.map((category) => ({
       url: `https://www.madar.my/blog/category/${category.slug}`,
       lastModified,

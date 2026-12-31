@@ -4,7 +4,9 @@ import { ArrowLeft } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { ROUTES } from "@/constants/routes"
 
+import type { MarketingDoor } from "../marketing-constants"
 import { CATEGORY_ICON } from "./blog-cover"
+import { BLOG_PRODUCTS } from "./blog-products"
 import { BlogHero, BlogShell, PostCard } from "./blog-shared"
 import { BLOG_CATEGORIES, type BlogPost, postsInCategory } from "./posts"
 
@@ -19,18 +21,39 @@ function articleCount(count: number) {
   return `${count} مقالًا`
 }
 
-export function BlogIndexPage({ allPosts }: { allPosts: BlogPost[] }) {
+// `product`: the blog as that product sees it (Madar Booking, Madar POS) -- its own sections
+// only, under its own name.
+export function BlogIndexPage({
+  allPosts,
+  product,
+}: {
+  allPosts: BlogPost[]
+  product?: MarketingDoor | null
+}) {
+  const categories = product
+    ? BLOG_CATEGORIES.filter((category) =>
+        BLOG_PRODUCTS[product].categories.includes(category.slug)
+      )
+    : BLOG_CATEGORIES
   return (
-    <BlogShell>
+    <BlogShell door={product}>
       <BlogHero
         eyebrow="المدونة"
-        title="مدونة مدار"
-        description="أفكار ونصائح عملية في البيع والتسويق والمخزون والفوترة، مقسّمة حسب ما يهمك."
+        title={product ? BLOG_PRODUCTS[product].title : "مدونة مدار"}
+        description={
+          product
+            ? BLOG_PRODUCTS[product].description
+            : "أفكار ونصائح عملية في البيع والتسويق والمخزون والفوترة، مقسّمة حسب ما يهمك."
+        }
         active="all"
+        product={product}
       />
 
       <div className="mx-auto w-full max-w-7xl space-y-20 px-4 py-16 sm:px-6 sm:py-20 lg:px-8">
-        {BLOG_CATEGORIES.map((category) => {
+        {categories.every((category) => postsInCategory(allPosts, category.slug).length === 0) ? (
+          <p className="py-16 text-center text-lg text-slate-500">لا توجد مقالات هنا بعد.</p>
+        ) : null}
+        {categories.map((category) => {
           const posts = postsInCategory(allPosts, category.slug)
           if (posts.length === 0) return null
           const Icon = CATEGORY_ICON[category.slug]

@@ -190,7 +190,7 @@ export function SolutionPageView({ page, posts }: { page: SolutionPage; posts: B
                   <ArrowLeft className="size-5 transition-transform group-hover:-translate-x-1" />
                 </a>
                 <Link
-                  href={ROUTES.contactSales}
+                  href={marketingDoorUrls(doorOf(page.slug)).sales}
                   className="inline-flex items-center justify-center rounded-full border border-slate-200 bg-white px-8 py-4 text-base font-bold transition-colors hover:bg-slate-50"
                 >
                   تحدث مع المبيعات

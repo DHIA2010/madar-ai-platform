@@ -1,5 +1,6 @@
 import { cn } from "@/lib/utils"
 
+import { BLOG_PRODUCTS, productOfCategory } from "./blog-products"
 import { BlogHero, BlogShell, PostCard } from "./blog-shared"
 import { type BlogCategoryInfo, type BlogPost, postsInCategory } from "./posts"
 
@@ -12,13 +13,17 @@ export function BlogCategoryPage({
   allPosts: BlogPost[]
 }) {
   const posts = postsInCategory(allPosts, category.slug)
+  // A section of a product with doors of its own (Madar Booking, Madar POS) stays in that
+  // product's blog: its tabs, and its sign-up and sign-in.
+  const product = productOfCategory(category.slug)
   return (
-    <BlogShell>
+    <BlogShell door={product}>
       <BlogHero
-        eyebrow="المدونة"
+        eyebrow={product ? BLOG_PRODUCTS[product].title : "المدونة"}
         title={category.label}
         description={category.description}
         active={category.slug}
+        product={product}
       />
       <div className="mx-auto w-full max-w-7xl px-4 py-16 sm:px-6 sm:py-20 lg:px-8">
         {posts.length === 0 ? (
