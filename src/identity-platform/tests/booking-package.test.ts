@@ -22,7 +22,7 @@ import {
 import { BRANCH_APPLICATIONS } from "../subscriptions/branches"
 import { loadOrganizationEntitlements } from "../subscriptions/entitlements"
 import {
-  openAccountingForRunningBookings,
+  openIncludedForRunningSubscriptions,
   reconcileSubscriptionsFromSettings,
 } from "../subscriptions/reconcile"
 import { enabledSettingsKeysFor } from "../subscriptions/types"
@@ -30,7 +30,15 @@ import { enabledSettingsKeysFor } from "../subscriptions/types"
 describe("the Booking package", () => {
   it("covers Loyalty and Accounting but not the cashier, and only Booking brings anything", () => {
     expect(applicationsCoveredBy("booking")).toEqual(["booking", "loyalty", "accounting"])
-    expect(applicationsCoveredBy("pos")).toEqual(["pos"])
+    // The cashier brings its own (Madar POS): the books, loyalty, discounts and the menu.
+    expect(applicationsCoveredBy("pos")).toEqual([
+      "pos",
+      "loyalty",
+      "accounting",
+      "promotions",
+      "menu",
+    ])
+    expect(applicationsCoveredBy("ecommerce")).toEqual(["ecommerce"])
     expect(applicationsCoveredBy("loyalty")).toEqual(["loyalty"])
     expect(enabledSettingsKeysFor("booking")).toEqual([
       "bookingEnabled",
@@ -99,7 +107,15 @@ describe("the Booking package", () => {
       ...accounting,
     })
     // No other app brings anything with it.
-    expect(includedTrialSettingsPatch({}, "pos", endsAt)).toEqual({})
+    expect(includedTrialSettingsPatch({}, "ecommerce", endsAt)).toEqual({})
+    // The cashier's trial tries what comes with it.
+    expect(Object.keys(includedTrialSettingsPatch({}, "pos", endsAt)).sort()).toEqual(
+      ["accounting", "loyalty", "menu", "promotions"].flatMap((app) => [
+        `${app}Enabled`,
+        `${app}TrialEndsAt`,
+        `${app}TrialUsed`,
+      ])
+    )
   })
 
   it("is one package at 299 a month and 2,999 a year, without the cashier's extras", () => {
@@ -206,10 +222,21 @@ describe("the Booking package in the database", () => {
     await subscription(paying, "booking", "active")
     const trying = await organization({ bookingEnabled: true })
     await subscription(trying, "booking", "trial")
-    const cashierOnly = await organization({ posEnabled: true })
-    await subscription(cashierOnly, "pos", "active")
+    const storeOnly = await organization({ ecommerceEnabled: true })
+    await subscription(storeOnly, "ecommerce", "active")
+    // A cashier already running gets what now comes with it, and keeps what it had.
+    const cashier = await organization({ posEnabled: true, loyaltyEnabled: true })
+    await subscription(cashier, "pos", "active")
 
-    expect(await openAccountingForRunningBookings(database)).toBe(2)
+    expect(await openIncludedForRunningSubscriptions(database)).toBe(3)
+    expect(await settingsOf(cashier)).toMatchObject({
+      posEnabled: true,
+      loyaltyEnabled: true,
+      accountingEnabled: true,
+      promotionsEnabled: true,
+      menuEnabled: true,
+      menuTrialEndsAt: "",
+    })
     expect(await settingsOf(paying)).toMatchObject({
       accountingEnabled: true,
       accountingTrialEndsAt: "",
@@ -219,7 +246,7 @@ describe("the Booking package in the database", () => {
     const tried = await settingsOf(trying)
     expect(tried.accountingEnabled).toBe(true)
     expect(new Date(String(tried.accountingTrialEndsAt)).getTime()).toBeGreaterThan(Date.now())
-    expect((await settingsOf(cashierOnly)).accountingEnabled).toBeUndefined()
+    expect((await settingsOf(storeOnly)).accountingEnabled).toBeUndefined()
     // It comes with Booking: no subscription of its own.
     await reconcileSubscriptionsFromSettings(database)
     expect(await applicationsOf(paying)).toEqual(["booking"])
@@ -227,7 +254,7 @@ describe("the Booking package in the database", () => {
     // Once only: an account that later has it switched off keeps it off.
     const later = await organization({ bookingEnabled: true })
     await subscription(later, "booking", "active")
-    expect(await openAccountingForRunningBookings(database)).toBe(0)
+    expect(await openIncludedForRunningSubscriptions(database)).toBe(0)
     expect((await settingsOf(later)).accountingEnabled).toBeUndefined()
   })
 

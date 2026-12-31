@@ -33,7 +33,7 @@ import {
 import { useAuth } from "@/features/authentication/hooks/use-auth"
 import { ROUTES } from "@/constants/routes"
 import { useBusinessShell } from "@/hooks/use-business-shell"
-import { PORTAL_NAME, usePortal } from "@/hooks/use-portal"
+import { PORTAL_HOME, PORTAL_NAME, usePortal } from "@/hooks/use-portal"
 import { PORTAL_DOORS } from "@/hooks/use-portal-door"
 import { cn } from "@/lib/utils"
 
@@ -179,7 +179,7 @@ export function NavUser({ variant = "sidebar" }: NavUserProps) {
                     className="gap-2 h-9"
                     onClick={() => {
                       switchTo(entry)
-                      router.push(entry === "booking" ? ROUTES.booking : ROUTES.dashboard)
+                      router.push(PORTAL_HOME[entry])
                     }}
                   >
                     <ArrowLeftRight className="!size-5" />

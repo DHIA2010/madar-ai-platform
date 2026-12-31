@@ -7,7 +7,10 @@ import { notify } from "../notifications/service"
 import type { PlatformSettingsRepository } from "../platform-settings/types"
 import { applicationsCoveredBy, deactivationSettingsPatch } from "./activation"
 import { effectiveSubscriptionStatus } from "./lifecycle"
-import { openAccountingForRunningBookings, reconcileSubscriptionsFromSettings } from "./reconcile"
+import {
+  openIncludedForRunningSubscriptions,
+  reconcileSubscriptionsFromSettings,
+} from "./reconcile"
 import {
   mapOrganizationSubscription,
   PostgresOrganizationSubscriptionRepository,
@@ -59,7 +62,7 @@ export async function runBillingMaintenance(input: {
   const { db } = input
   const now = input.now ?? new Date()
   const nowIso = now.toISOString()
-  await openAccountingForRunningBookings(db)
+  await openIncludedForRunningSubscriptions(db)
   await reconcileSubscriptionsFromSettings(db)
   const settings = await input.settings.get()
 

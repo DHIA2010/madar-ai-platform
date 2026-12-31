@@ -82,6 +82,8 @@ async function register(email: string, orgName: string, product?: "business") {
 }
 
 // `product` = signed up through Madar Business's page.
+// The account is in Madar One and Madar POS both: the cashier, which most of these tests buy, is
+// sold to Madar POS's accounts (it is off Madar One's apps page).
 async function signIn(email: string, orgName: string, product?: "business") {
   const registration = await register(email, orgName, product)
   await call("POST", "/v1/auth/verify-email", null, { token: registration.body.verificationToken })
@@ -98,7 +100,7 @@ async function signIn(email: string, orgName: string, product?: "business") {
   )
   await database.query(
     `insert into organizations (id, name, owner_user_id, status, settings)
-     values ($1, $2, $3, 'active', '{"posEnabled": true, "ecommerceEnabled": true, "advertisingEnabled": true}'::jsonb) on conflict (id) do nothing`,
+     values ($1, $2, $3, 'active', '{"posEnabled": true, "ecommerceEnabled": true, "advertisingEnabled": true, "portals": "one,pos"}'::jsonb) on conflict (id) do nothing`,
     [actor.organizationId, orgName, actor.userId]
   )
   return { token, actor }
@@ -618,7 +620,7 @@ describe("pricing: the marketplace shows and checkout charges exactly what staff
     const customer = await signIn("owner@shop.test", "Shop")
     expect(
       (
-        await call("PUT", "/v1/platform-admin/pricing/pos/visibility", staff.token, {
+        await call("PUT", "/v1/platform-admin/pricing/ecommerce/visibility", staff.token, {
           visible: false,
         })
       ).status
@@ -629,25 +631,29 @@ describe("pricing: the marketplace shows and checkout charges exactly what staff
       "/v1/pricing",
       customer.token
     )
-    const pos = catalog.body.find((entry) => entry.application === "pos")!
-    expect(pos.visible).toBe(false)
+    const hidden = catalog.body.find((entry) => entry.application === "ecommerce")!
+    expect(hidden.visible).toBe(false)
     expect(catalog.body.find((entry) => entry.application === "advertising")!.visible).toBe(true)
 
     const checkout = await call<{ code: string }>(
       "POST",
       "/v1/billing/moyasar/checkout",
       customer.token,
-      { application: "pos", packageId: pos.packages[0].id, interval: "monthly" }
+      { application: "ecommerce", packageId: hidden.packages[0].id, interval: "monthly" }
     )
     expect(checkout).toMatchObject({ status: 409, body: { code: "PACKAGE_NOT_PURCHASABLE" } })
     const trialPath = `/v1/organizations/${customer.actor.organizationId}/application-trials`
     const trial = await call<{ code: string }>("POST", trialPath, customer.token, {
-      application: "pos",
+      application: "ecommerce",
     })
     expect(trial).toMatchObject({ status: 409, body: { code: "APPLICATION_UNAVAILABLE" } })
 
-    await call("PUT", "/v1/platform-admin/pricing/pos/visibility", staff.token, { visible: true })
-    expect((await call("POST", trialPath, customer.token, { application: "pos" })).status).toBe(201)
+    await call("PUT", "/v1/platform-admin/pricing/ecommerce/visibility", staff.token, {
+      visible: true,
+    })
+    expect(
+      (await call("POST", trialPath, customer.token, { application: "ecommerce" })).status
+    ).toBe(201)
   })
 
   it("lets customers switch a free application on without paying, for up to a year", async () => {

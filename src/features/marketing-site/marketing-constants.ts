@@ -9,6 +9,8 @@ export const MADAR_SUPPORT_WHATSAPP = "966535033146"
 
 export const MADAR_REGISTER_URL = `${MADAR_APP_URL}${ROUTES.register}`
 export const MADAR_LOGIN_URL = `${MADAR_APP_URL}${ROUTES.login}`
+// Madar POS's own sign-up: where the cashier's prices and pages lead.
+export const MADAR_POS_REGISTER_URL = `${MADAR_APP_URL}${ROUTES.posRegister}`
 // Madar's demo meeting on Cal.com, booked right after the "talk to sales" form.
 export const MADAR_DEMO_CAL_LINK = "madar/30min"
 // Madar's Google Tag Manager container (ad pixels and conversion tracking): on the whole marketing

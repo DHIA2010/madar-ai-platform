@@ -91,7 +91,7 @@ import { ERRORS, IdentityError } from "../errors/IdentityError"
 import {
   emailProductOf,
   isPortal,
-  PORTAL_APPLICATION,
+  portalApplicationOf,
   portalsOf,
   portalsSetting,
 } from "../../portals"
@@ -598,7 +598,7 @@ export class IdentityCommandHandlers {
   // a free trial of the application the portal is built on.
   private async portalTrialFor(product: RegisterUserCommand["product"]) {
     if (!isPortal(product)) return null
-    const application = PORTAL_APPLICATION[product]
+    const application = portalApplicationOf(product)
     if (!application) return null
     const { trialDays } = await this.deps.repositories.platformSettings.get()
     const trialEndsAt = new Date(

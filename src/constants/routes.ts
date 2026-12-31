@@ -102,6 +102,8 @@ export const ROUTES = {
   bookingSettings: "/booking/settings",
   // The plugins live in the Apps page, in its second section.
   plugins: "/marketplace?section=plugins",
+  // The same plugins as a page of their own, for a portal with no Apps page (Madar POS).
+  addons: "/addons",
   laundry: "/laundry",
   laundryNew: "/laundry/new",
   laundryOrder: (id: string) => `/laundry/order?id=${encodeURIComponent(id)}`,
@@ -294,6 +296,9 @@ export const ROUTES = {
   // Madar Booking's own doors (the Booking portal): the same forms under its name and colour.
   bookingLogin: "/auth/booking/login",
   bookingRegister: "/auth/booking/register",
+  // Madar POS's own doors.
+  posLogin: "/auth/pos/login",
+  posRegister: "/auth/pos/register",
   contactSales: "/contact-sales",
   blog: "/blog",
   blogPost: (slug: string) => `/blog/${slug}`,

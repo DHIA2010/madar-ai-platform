@@ -41,9 +41,9 @@ export const customerEditionSchema = z.object({ edition: z.enum(["one", "busines
 // The portals a customer's organization is in (identity-platform/portals.ts): one or several.
 export const customerPortalsSchema = z.object({
   portals: z
-    .array(z.enum(["one", "booking"]))
+    .array(z.enum(["one", "booking", "pos"]))
     .min(1)
-    .max(2),
+    .max(3),
 })
 
 export const grantSubscriptionSchema = z.object({

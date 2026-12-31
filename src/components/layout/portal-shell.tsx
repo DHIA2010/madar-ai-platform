@@ -15,8 +15,10 @@ import { rememberPortalDoor } from "@/hooks/use-portal-door"
 // <html> (so dialogs and menus drawn outside the page wear it too), its name on the browser tab,
 // the door this device shows next, and the pages it is kept to. Draws nothing itself.
 
-const LOOK: Partial<Record<Portal, { className: string; name: string }>> = {
+const LOOK: Partial<Record<Portal, { className: string | null; name: string }>> = {
   booking: { className: "madar-booking", name: "مدار للحجوزات" },
+  // Madar POS keeps Madar's own blue.
+  pos: { className: null, name: "مدار لنقاط البيع" },
 }
 
 // The pages of each portal. Anything else is another Madar product's, and is not opened.
@@ -53,6 +55,50 @@ const PAGES: Partial<
     // A page that has the portal's own counterpart leads there.
     sent: [[ROUTES.marketplace, ROUTES.accountBilling]],
   },
+  // Madar POS: the cashier and everything that comes with it (stock, suppliers, the books,
+  // loyalty, discounts, the electronic menu, its plugins). No apps page: the plugins have a page
+  // of their own, and the packages are on the billing page.
+  pos: {
+    home: ROUTES.dashboard,
+    withApplication: {
+      whatsapp: ["/whatsapp", ROUTES.businessTickets, ROUTES.businessAutomationTickets],
+    },
+    allowed: [
+      "/dashboard",
+      ROUTES.pos,
+      ROUTES.shifts,
+      ROUTES.invoices,
+      ROUTES.quotations,
+      ROUTES.salesInvoices,
+      ROUTES.products,
+      "/eCommerce",
+      "/inventory",
+      ROUTES.suppliers,
+      ROUTES.purchases,
+      ROUTES.expenses,
+      ROUTES.customers,
+      ROUTES.promotions,
+      ROUTES.loyalty,
+      ROUTES.menu,
+      ROUTES.laundry,
+      ROUTES.repair,
+      ROUTES.delivery,
+      ROUTES.accounting,
+      ROUTES.addons,
+      "/reports",
+      ROUTES.administration,
+      ROUTES.settings,
+      "/account",
+      ROUTES.marketplaceBillingCheckout,
+      ROUTES.marketplaceBillingCallback,
+    ],
+    // The cashier's own page on the apps page (where a locked feature sends for a bigger
+    // package) is the subscription here, and the rest of the apps page is the plugins.
+    sent: [
+      [ROUTES.marketplaceDetails("pos"), ROUTES.accountBilling],
+      [ROUTES.marketplace, ROUTES.addons],
+    ],
+  },
 }
 
 const within = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`)
@@ -83,11 +129,12 @@ export function PortalShell() {
     if (loaded) rememberPortalDoor(portal)
   }, [loaded, portal])
 
+  const lookClassName = look?.className ?? null
   useEffect(() => {
-    if (!loaded || !look) return
-    document.documentElement.classList.add(look.className)
-    return () => document.documentElement.classList.remove(look.className)
-  }, [loaded, look])
+    if (!loaded || !lookClassName) return
+    document.documentElement.classList.add(lookClassName)
+    return () => document.documentElement.classList.remove(lookClassName)
+  }, [loaded, lookClassName])
 
   // The browser tab carries the portal's own name. Pages set the title as they open, so it is
   // put right each time it changes.

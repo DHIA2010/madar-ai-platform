@@ -47,7 +47,7 @@ import {
 import { PortalPlans } from "./portal-plans"
 
 import { useBusinessShell } from "@/hooks/use-business-shell"
-import { PORTAL_NAME, usePortal } from "@/hooks/use-portal"
+import { PORTAL_NAME, portalProductOf, usePortal } from "@/hooks/use-portal"
 import { type Locale, localeDirection } from "@/i18n/locales"
 
 // Same surface language as the Categories / Inventory list pages.
@@ -183,7 +183,7 @@ export function BillingOverviewPage() {
   const business = useBusinessShell().active
   // A portal (Madar Booking) is one product with its packages here: no apps page to browse.
   const { portal } = usePortal()
-  const portalApplication = portal === "booking" ? ("booking" as const) : null
+  const portalApplication = portalProductOf(portal)?.application ?? null
   // Its packages are chosen on a page of their own (per user, monthly or yearly).
   const subscribeToBusiness = () => router.push(ROUTES.businessPlans)
   // The users the subscription covers, when it is one sold per user.

@@ -20,7 +20,7 @@ import type {
 } from "./types"
 import { AddonsService, isBusinessModule } from "../subscriptions/addons"
 import { extraUserPrice, includesUsers, isPerUser, MAX_SEATS, minSeats, seatsTotal } from "./seats"
-import { PORTAL_APPLICATION, portalsOf } from "../portals"
+import { portalApplicationOf, portalsOf } from "../portals"
 
 // Only the known keys, with the right types -- anything else stored there is ignored.
 export function parseEntitlements(value: unknown): PackageEntitlements {
@@ -129,7 +129,14 @@ export function activeOffer(pkg: PlatformPackage, now: Date = new Date()): Packa
 // Applications written hidden when first seeded (Madar Admin can show them later).
 // Booking is a product of its own, Madar Booking (identity-platform/portals.ts, migration 258):
 // its packages are sold on that portal's billing page, not on Madar One's apps page.
-const HIDDEN_AT_START = new Set<string>(["crm", "procurement", "expenses", "invoicing", "booking"])
+const HIDDEN_AT_START = new Set<string>([
+  "crm",
+  "procurement",
+  "expenses",
+  "invoicing",
+  "booking",
+  "pos",
+])
 
 const purchaseUnavailable = (message: string) => ERRORS.conflict("PACKAGE_NOT_PURCHASABLE", message)
 
@@ -357,7 +364,7 @@ export class PricingService {
       !pricing.visible &&
       input.organizationId !== undefined &&
       (await this.portalsOfOrganization(input.organizationId)).some(
-        (portal) => PORTAL_APPLICATION[portal] === input.application
+        (portal) => portalApplicationOf(portal) === input.application
       )
     if (
       !pricing ||

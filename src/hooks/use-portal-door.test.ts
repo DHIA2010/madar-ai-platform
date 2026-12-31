@@ -35,6 +35,18 @@ describe("the portal's door", () => {
     expect(door()).toBe("booking")
   })
 
+  it("shows Madar POS at its own addresses, and sends its signed-out visitor back to them", () => {
+    at("/auth/pos/register/")
+    expect(door()).toBe("pos")
+    at("/auth/basic/verify-email/?token=abc")
+    expect(door()).toBe("pos")
+    expect(signInPathFrom("/pos/")).toBe("/auth/pos/login")
+    at("/auth/basic/login/?product=pos")
+    expect(door()).toBe("pos")
+    at("/auth/basic/login/")
+    expect(door()).toBe("one")
+  })
+
   it("keeps the remembered portal on the pages every portal shares", () => {
     rememberPortalDoor("booking")
     at("/auth/basic/forgot-password/")

@@ -5,7 +5,7 @@ export const loginRequestDtoSchema = z.object({
   password: z.string().min(8),
   rememberMe: z.boolean().optional(),
   // The portal whose sign-in page this is (hooks/use-portal-door).
-  portal: z.enum(["one", "booking"]).optional(),
+  portal: z.enum(["one", "booking", "pos"]).optional(),
 })
 
 export const registerRequestDtoSchema = z
@@ -18,7 +18,7 @@ export const registerRequestDtoSchema = z
     invitationToken: z.string().optional(),
     rememberMe: z.boolean().optional(),
     // The door they signed up through ("booking" opens the account in Madar Booking).
-    product: z.enum(["business", "booking"]).optional(),
+    product: z.enum(["business", "booking", "pos"]).optional(),
   })
   .refine((value) => Boolean(value.organizationName) || Boolean(value.invitationToken), {
     message: "organizationName is required unless registering via an invitation",

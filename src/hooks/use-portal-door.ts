@@ -4,7 +4,7 @@ import { useEffect, useSyncExternalStore } from "react"
 
 import { ROUTES } from "@/constants/routes"
 
-import type { Portal } from "./use-portal"
+import { type Portal, PORTALS } from "./use-portal"
 
 // Each portal has its own doors: the pages a visitor sees before signing in (sign up, sign in,
 // password reset) wear the portal's name and colour. The app cannot know the portal before
@@ -20,9 +20,11 @@ const listeners = new Set<() => void>()
 function fromLink(): Portal | null {
   try {
     const product = new URLSearchParams(window.location.search).get("product")
-    if (product === "booking" || product === "one") return product
+    const named = PORTALS.find((portal) => portal === product)
+    if (named) return named
     const path = window.location.pathname.replace(/\/+$/, "")
     if (path.startsWith("/auth/booking")) return "booking"
+    if (path.startsWith("/auth/pos")) return "pos"
     // Madar One's own addresses are Madar One's, whatever this device opened last: a portal's
     // name on another portal's address leaves its accounts with no page to sign in at.
     return path === ROUTES.login || path === ROUTES.register ? "one" : null
@@ -45,8 +47,14 @@ function read(): Portal {
   if (forStaff()) return "one"
   const linked = fromLink()
   if (linked) return linked
+  return remembered()
+}
+
+// The portal this device was last used in.
+function remembered(): Portal {
   try {
-    return window.localStorage.getItem(KEY) === "booking" ? "booking" : "one"
+    const kept = window.localStorage.getItem(KEY)
+    return PORTALS.find((portal) => portal === kept) ?? "one"
   } catch {
     return "one"
   }
@@ -90,6 +98,7 @@ export function usePortalDoorForStaff(): boolean {
 export const PORTAL_DOORS: Record<Portal, { login: string; register: string }> = {
   one: { login: ROUTES.login, register: ROUTES.register },
   booking: { login: ROUTES.bookingLogin, register: ROUTES.bookingRegister },
+  pos: { login: ROUTES.posLogin, register: ROUTES.posRegister },
 }
 
 // The sign-in page of the door this visitor is at (for the links back to it).
@@ -101,9 +110,5 @@ export function usePortalLogin(): string {
 // device was last used in (Madar's own staff console has no portal).
 export function signInPathFrom(pathname: string): string {
   if (pathname.startsWith(ROUTES.madarAdmin)) return ROUTES.login
-  try {
-    return PORTAL_DOORS[window.localStorage.getItem(KEY) === "booking" ? "booking" : "one"].login
-  } catch {
-    return ROUTES.login
-  }
+  return PORTAL_DOORS[remembered()].login
 }

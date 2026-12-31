@@ -5,10 +5,13 @@ import Image from "next/image"
 import { useRouter } from "next/navigation"
 import {
   BellRing,
+  Boxes,
   CalendarCheck,
   ChartNoAxesCombined,
+  Gift,
   Globe,
   Handshake,
+  ScanBarcode,
   ShieldCheck,
   Target,
   Users,
@@ -21,6 +24,7 @@ import { ASSETS } from "@/constants/assets"
 import { useBusinessDoor } from "../hooks/use-business-door"
 
 import { useBusinessShell } from "@/hooks/use-business-shell"
+import { PORTAL_PRODUCT, type PortalProduct, portalProductOf } from "@/hooks/use-portal"
 import { usePortalDoor } from "@/hooks/use-portal-door"
 
 // Madar Business has no apps page: it is one product, subscribed to from its billing page.
@@ -37,32 +41,39 @@ export function NotInBusiness({ children, to }: { children: ReactNode; to: strin
 // The logo on the pages before sign-in: Madar Business's for its own visitors.
 export function BrandLogo({ className }: { className?: string }) {
   const business = useBusinessDoor()
-  // Madar Booking's door: Madar's own mark with the portal's name beside it, in its colour.
-  const booking = usePortalDoor() === "booking"
+  // A portal's own door (Madar Booking, Madar POS): Madar's own mark with the portal's name
+  // beside it, in its colour when it has one.
+  const product = portalProductOf(usePortalDoor())
+  const look = product?.lookClassName ?? null
   useEffect(() => {
-    if (!booking) return
-    document.documentElement.classList.add("madar-booking")
-    return () => document.documentElement.classList.remove("madar-booking")
-  }, [booking])
+    if (!look) return
+    document.documentElement.classList.add(look)
+    return () => document.documentElement.classList.remove(look)
+  }, [look])
   // Madar Business's colours ride on <html> (the same switch its menu uses inside the app).
   useEffect(() => {
     if (!business) return
     document.documentElement.classList.add("madar-business")
     return () => document.documentElement.classList.remove("madar-business")
   }, [business])
-  if (booking) {
+  if (product) {
     return (
       <span className="inline-flex items-center gap-2.5" dir="rtl">
         <Image
           src={ASSETS.logo}
-          alt="مدار للحجوزات Madar Booking"
+          alt={product.alt}
           width={778}
           height={325}
           priority
           className={className}
         />
-        <span className="rounded-full bg-[#6d28d9] px-3 py-1 text-[13px] font-extrabold text-white">
-          للحجوزات
+        <span
+          className={cn(
+            "rounded-full px-3 py-1 text-[13px] font-extrabold text-white",
+            look ? "bg-[#6d28d9]" : "bg-blue-600"
+          )}
+        >
+          {product.badge}
         </span>
       </span>
     )
@@ -90,20 +101,11 @@ export function BrandLogo({ className }: { className?: string }) {
 
 // Whatever only Madar One's visitors should see (its own side panel, the Google button that
 // opens a Madar One account): Madar Business's visitors get `business` instead.
-export function BrandSwitch({
-  children,
-  business,
-  booking,
-}: {
-  children: ReactNode
-  business: ReactNode
-  // Madar Booking's own (its door: hooks/use-portal-door). Without it, its visitors get nothing
-  // of Madar One's here.
-  booking?: ReactNode
-}) {
+export function BrandSwitch({ children, business }: { children: ReactNode; business: ReactNode }) {
   const businessDoor = useBusinessDoor()
+  // A portal's own door (hooks/use-portal-door): its own brand side, nothing of Madar One's.
   const door = usePortalDoor()
-  if (door === "booking") return booking ?? null
+  if (door !== "one") return <PortalAuthPanel portal={door} />
   return businessDoor ? business : children
 }
 
@@ -130,41 +132,120 @@ const BOOKING_POINTS = [
   },
 ]
 
-// The brand side of the sign-in and sign-up pages for Madar Booking.
-export function BookingAuthPanel({ className }: { className?: string }) {
+const POS_POINTS = [
+  {
+    icon: ScanBarcode,
+    title: "كاشير سريع ومعتمد من هيئة الزكاة",
+    text: "فواتير إلكترونية معتمدة، باركود ودفع متعدد، ويعمل حتى بدون إنترنت.",
+  },
+  {
+    icon: Boxes,
+    title: "مخزون كل فرع تحت يدك",
+    text: "المنتجات والموردون والمشتريات والتحويل بين الفروع والجرد في مكان واحد.",
+  },
+  {
+    icon: Gift,
+    title: "ولاء وعروض تزيد مبيعاتك",
+    text: "نقاط ومكافآت لعملائك، وخصومات تلقائية يطبّقها الكاشير بنفسه.",
+  },
+  {
+    icon: ChartNoAxesCombined,
+    title: "محاسبة وتقارير جاهزة",
+    text: "قيود فواتيرك تُسجَّل تلقائيًا، مع المصروفات وصافي الدخل وإقرار الضريبة.",
+  },
+]
+
+// What each portal's brand side says, in its colour (the classes are written whole: Tailwind
+// reads them from the source).
+const PORTAL_PANEL: Record<
+  PortalProduct,
+  {
+    points: typeof BOOKING_POINTS
+    heading: string
+    highlight: string
+    description: string
+    background: string
+    glow: string
+    badge: string
+    accent: string
+    iconBox: string
+  }
+> = {
+  booking: {
+    points: BOOKING_POINTS,
+    heading: "مواعيدك كلها",
+    highlight: "تحت نظرك",
+    description:
+      "مدار للحجوزات نظام سحابي بالعربي للصالونات والعيادات والمراكز وكل نشاط يعمل بالمواعيد: من الحجز إلى التذكير إلى الفاتورة.",
+    background: "bg-[#150a33]",
+    glow: "bg-violet-500/25",
+    badge: "bg-violet-500",
+    accent: "text-violet-300",
+    iconBox: "border-violet-300/20 bg-violet-300/10 text-violet-200",
+  },
+  pos: {
+    points: POS_POINTS,
+    heading: "مبيعاتك ومخزونك",
+    highlight: "في نظام واحد",
+    description:
+      "مدار لنقاط البيع نظام كاشير سحابي بالعربي للمتاجر والمطاعم والمقاهي: من البيع والفاتورة إلى المخزون والمحاسبة والتقارير.",
+    background: "bg-[#07142e]",
+    glow: "bg-blue-500/25",
+    badge: "bg-blue-600",
+    accent: "text-sky-300",
+    iconBox: "border-sky-300/20 bg-sky-300/10 text-sky-200",
+  },
+}
+
+// The brand side of the sign-in and sign-up pages for a portal of its own (Madar Booking,
+// Madar POS).
+export function PortalAuthPanel({
+  portal,
+  className,
+}: {
+  portal: PortalProduct
+  className?: string
+}) {
+  const look = PORTAL_PANEL[portal]
   return (
     <div
       dir="rtl"
       lang="ar"
       className={cn(
-        "relative hidden overflow-hidden bg-[#150a33] text-slate-200 lg:flex",
+        "relative hidden overflow-hidden text-slate-200 lg:flex",
+        look.background,
         className
       )}
     >
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-x-0 top-0 mx-auto h-[420px] max-w-3xl rounded-full bg-violet-500/25 blur-[130px]"
+        className={cn(
+          "pointer-events-none absolute inset-x-0 top-0 mx-auto h-[420px] max-w-3xl rounded-full blur-[130px]",
+          look.glow
+        )}
       />
       <div className="relative mx-auto flex w-full max-w-[36rem] flex-col justify-center gap-10 px-10 py-12 xl:px-12">
         <p className="flex items-center gap-3 self-start text-2xl font-black text-white">
           مدار
-          <span className="rounded-full bg-violet-500 px-3.5 py-1 text-base font-extrabold">
-            للحجوزات
+          <span className={cn("rounded-full px-3.5 py-1 text-base font-extrabold", look.badge)}>
+            {PORTAL_PRODUCT[portal].badge}
           </span>
         </p>
         <div className="space-y-4">
           <h2 className="text-[34px] font-bold leading-[1.3] tracking-tight text-white xl:text-[38px]">
-            مواعيدك كلها <span className="text-violet-300">تحت نظرك</span>
+            {look.heading} <span className={look.accent}>{look.highlight}</span>
           </h2>
-          <p className="max-w-lg text-base leading-relaxed text-slate-300">
-            مدار للحجوزات نظام سحابي بالعربي للصالونات والعيادات والمراكز وكل نشاط يعمل بالمواعيد:
-            من الحجز إلى التذكير إلى الفاتورة.
-          </p>
+          <p className="max-w-lg text-base leading-relaxed text-slate-300">{look.description}</p>
         </div>
         <ul className="space-y-5">
-          {BOOKING_POINTS.map((point) => (
+          {look.points.map((point) => (
             <li key={point.title} className="flex items-start gap-3.5">
-              <span className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-violet-300/20 bg-violet-300/10 text-violet-200">
+              <span
+                className={cn(
+                  "flex size-11 shrink-0 items-center justify-center rounded-xl border",
+                  look.iconBox
+                )}
+              >
                 <point.icon className="size-5" />
               </span>
               <div>
@@ -175,7 +256,7 @@ export function BookingAuthPanel({ className }: { className?: string }) {
           ))}
         </ul>
         <p className="flex items-center gap-2 border-t border-white/10 pt-6 text-sm text-slate-300">
-          <ShieldCheck className="size-4 text-violet-300" />
+          <ShieldCheck className={cn("size-4", look.accent)} />
           بياناتك محفوظة ومشفّرة، ولا يراها غير فريقك.
         </p>
       </div>

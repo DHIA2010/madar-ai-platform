@@ -6,12 +6,37 @@
 //
 //   one      Madar One: the apps platform.
 //   booking  Madar Booking (مدار للحجوزات): the Booking app's features as a product of its own.
+//   pos      Madar POS (مدار لنقاط البيع): the cashier and everything that comes with it.
 
-export const PORTALS = ["one", "booking"] as const
+export const PORTALS = ["one", "booking", "pos"] as const
 export type Portal = (typeof PORTALS)[number]
+// A portal that is a product of its own (every one but Madar One).
+export type PortalProduct = Exclude<Portal, "one">
 
 // The application a portal is built on: tried on sign-up, and what its billing page sells.
-export const PORTAL_APPLICATION: Partial<Record<Portal, "booking">> = { booking: "booking" }
+export const PORTAL_APPLICATION: Record<PortalProduct, "booking" | "pos"> = {
+  booking: "booking",
+  pos: "pos",
+}
+export const portalApplicationOf = (portal: Portal) =>
+  portal === "one" ? undefined : PORTAL_APPLICATION[portal]
+
+// How a portal is called in an email, and to Madar's own sales team.
+export const PORTAL_BRAND: Record<PortalProduct, string> = {
+  booking: "Madar Booking",
+  pos: "Madar POS",
+}
+export const PORTAL_BRAND_AR: Record<PortalProduct, string> = {
+  booking: "مدار للحجوزات",
+  pos: "مدار لنقاط البيع",
+}
+export const isPortalProduct = (value: unknown): value is PortalProduct =>
+  isPortal(value) && value !== "one"
+
+// A portal's application is off Madar One's apps page. The cashier's prices stay on Madar's
+// website all the same (its buttons there lead to Madar POS's own sign-up): it is what most
+// visitors come for.
+export const APPLICATIONS_KEPT_ON_WEBSITE: readonly string[] = ["pos"]
 
 export const isPortal = (value: unknown): value is Portal =>
   typeof value === "string" && (PORTALS as readonly string[]).includes(value)
@@ -30,8 +55,9 @@ export const portalsSetting = (portals: readonly Portal[]) =>
 // The name an email to this organization's people wears: a portal's own when the organization is
 // in that portal alone, Madar's otherwise.
 export function emailProductOf(settings: Record<string, unknown> | null | undefined): {
-  product?: "booking"
+  product?: PortalProduct
 } {
   const portals = portalsOf(settings)
-  return portals.length === 1 && portals[0] === "booking" ? { product: "booking" } : {}
+  const only = portals.length === 1 ? portals[0] : "one"
+  return only === "one" ? {} : { product: only }
 }

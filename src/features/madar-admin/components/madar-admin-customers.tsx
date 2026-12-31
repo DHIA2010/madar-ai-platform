@@ -47,7 +47,7 @@ import { type MadarAdminKpi, MadarAdminKpiCard } from "./madar-admin-kpi-card"
 import { PlatformChip } from "./platform-chip"
 import { SubscriptionStatusBadge } from "./subscription-status-badge"
 
-import { PORTAL_NAME } from "@/hooks/use-portal"
+import { type Portal, PORTAL_NAME, PORTAL_PRODUCT } from "@/hooks/use-portal"
 
 const SELECT_TRIGGER_CLASSNAME = "h-10 w-[150px] rounded-[10px] text-sm"
 const INITIAL_FILTERS: AdminCustomerFilters = {
@@ -75,7 +75,13 @@ function firstSubscribedAt(customer: AdminCustomer): string | null {
 }
 
 // The portals an account can be put in from here.
-const PORTAL_CHOICES: Array<Array<"one" | "booking">> = [["one"], ["booking"], ["one", "booking"]]
+const PORTAL_CHOICES: Portal[][] = [
+  ["one"],
+  ["booking"],
+  ["pos"],
+  ["one", "booking"],
+  ["one", "pos"],
+]
 
 export function MadarAdminCustomers() {
   const onError = useCallback((message: string) => toast.error(message), [])
@@ -105,7 +111,7 @@ export function MadarAdminCustomers() {
   }
 
   // Which of Madar's portals the account opens in: one, or several (it then has a switch).
-  async function movePortals(id: string, name: string, portals: Array<"one" | "booking">) {
+  async function movePortals(id: string, name: string, portals: Portal[]) {
     const target = portals.map((portal) => PORTAL_NAME[portal]).join(" و")
     if (!window.confirm(`جعل «${name}» في ${target}؟ سيفتح حسابه هناك فقط.`)) return
     try {
@@ -262,9 +268,13 @@ export function MadarAdminCustomers() {
                 <AppTableCell>
                   <p className="font-medium text-foreground">
                     {customer.name}
-                    {(customer.portals ?? []).includes("booking") ? (
+                    {(customer.portals ?? []).some((portal) => portal !== "one") ? (
                       <span className="ms-2 rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-bold text-violet-700">
-                        {(customer.portals ?? []).includes("one") ? "ون + الحجوزات" : "الحجوزات"}
+                        {(customer.portals ?? [])
+                          .map((portal) =>
+                            portal === "one" ? "ون" : PORTAL_PRODUCT[portal].badge.replace(/^ل/, "")
+                          )
+                          .join(" + ")}
                       </span>
                     ) : null}
                   </p>

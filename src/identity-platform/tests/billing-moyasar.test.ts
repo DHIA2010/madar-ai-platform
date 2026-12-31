@@ -107,11 +107,15 @@ beforeEach(async () => {
     [USER_A]
   )
   await database.query(
-    `insert into organizations (id, name, owner_user_id, status) values ($1, 'Org A', $2, 'active')`,
+    // In Madar POS: the cashier, which these checkouts buy, is sold to that portal's accounts.
+    `insert into organizations (id, name, owner_user_id, status, settings)
+     values ($1, 'Org A', $2, 'active', '{"portals": "pos"}'::jsonb)`,
     [ORG_A, USER_A]
   )
   await database.query(
-    `insert into organizations (id, name, owner_user_id, status) values ($1, 'Org B', $2, 'active')`,
+    // In Madar POS: the cashier, which these checkouts buy, is sold to that portal's accounts.
+    `insert into organizations (id, name, owner_user_id, status, settings)
+     values ($1, 'Org B', $2, 'active', '{"portals": "pos"}'::jsonb)`,
     [ORG_B, USER_A]
   )
 

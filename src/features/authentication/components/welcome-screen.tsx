@@ -14,6 +14,7 @@ import { BrandLogo } from "@/features/business"
 
 import { useAuth } from "../hooks"
 
+import { PORTAL_HOME, portalProductOf } from "@/hooks/use-portal"
 import { usePortalDoor } from "@/hooks/use-portal-door"
 import { type Locale, localeDirection } from "@/i18n/locales"
 
@@ -39,6 +40,7 @@ export function WelcomeScreen() {
   const signupMethod = useSearchParams().get("signup")
   // The door they signed up through (Madar Booking has its own home and words).
   const door = usePortalDoor()
+  const product = portalProductOf(door)
   useEffect(() => {
     if (signupMethod !== "google") return
     if (!googleSignUpReported) {
@@ -82,8 +84,8 @@ export function WelcomeScreen() {
             {t("greeting", { name: currentUser?.fullName ?? "" })}
           </h1>
           <p className="mt-3 text-sm leading-[1.6] text-slate-600">
-            {door === "booking" ? (
-              "حسابك في مدار للحجوزات جاهز، وتجربتك المجانية بدأت. أضف خدماتك ومقدميها وافتح صفحة الحجز لعملائك."
+            {product ? (
+              product.welcome
             ) : (
               <>
                 {t("descriptionLine1")}
@@ -99,7 +101,7 @@ export function WelcomeScreen() {
             icon={<ArrowIcon className="size-4" />}
             iconPosition="end"
             className="mt-6 h-12 bg-gradient-to-r from-blue-600 to-blue-500 text-[15px] hover:from-blue-700 hover:to-blue-600"
-            onClick={() => router.push(door === "booking" ? ROUTES.booking : ROUTES.dashboard)}
+            onClick={() => router.push(PORTAL_HOME[door])}
           >
             {t("continueButton")}
           </AppButton>

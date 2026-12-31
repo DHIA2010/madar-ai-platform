@@ -120,8 +120,8 @@ export const platformAdminService = {
   // or several.
   setCustomerPortals(
     organizationId: string,
-    portals: Array<"one" | "booking">
-  ): Promise<{ organizationId: string; portals: Array<"one" | "booking"> }> {
+    portals: Array<"one" | "booking" | "pos">
+  ): Promise<{ organizationId: string; portals: Array<"one" | "booking" | "pos"> }> {
     return client.post(`${ENDPOINT}/customers/${encodeURIComponent(organizationId)}/portals`, {
       portals,
     })

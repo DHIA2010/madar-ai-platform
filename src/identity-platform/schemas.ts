@@ -70,7 +70,7 @@ export const registerSchema = z
     attribution: attributionSchema,
     // The door they signed up through. "business": from the Madar Business page (an ordinary
     // account). "booking": Madar Booking's own sign-up, the organization opens in that portal.
-    product: z.enum(["business", "booking"]).optional(),
+    product: z.enum(["business", "booking", "pos"]).optional(),
   })
   .refine((value) => Boolean(value.organizationName) || Boolean(value.invitationToken), {
     message: "organizationName is required unless registering via an invitation",
@@ -82,7 +82,7 @@ export const loginSchema = z.object({
   password: z.string().min(1),
   rememberMe: z.boolean().optional(),
   // The portal whose sign-in page this is (identity-platform/portals.ts).
-  portal: z.enum(["one", "booking"]).optional(),
+  portal: z.enum(["one", "booking", "pos"]).optional(),
 })
 
 export const refreshSchema = z.object({

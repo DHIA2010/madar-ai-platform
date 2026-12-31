@@ -56,7 +56,7 @@ export interface AdminCustomer {
   storeCount: number
   platforms: AdminStorePlatform[]
   // Madar's portals the organization is in (Madar One, Madar Booking).
-  portals?: Array<"one" | "booking">
+  portals?: Array<"one" | "booking" | "pos">
   lastActivityAt: string | null
 }
 

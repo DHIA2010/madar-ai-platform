@@ -12,6 +12,8 @@ const CONTENT: LeadLandingContent = {
   href: ROUTES.cashierLanding,
   formName: "madar_cashier_contact",
   registerMedium: "cashier-page",
+  // Its sign-up is Madar POS's own (a product of its own, see hooks/use-portal).
+  registerPath: ROUTES.posRegister,
   interest: "pos",
   badge: { icon: Store, text: "للمحلات والمطاعم والفروع المتعددة" },
   headlines: {

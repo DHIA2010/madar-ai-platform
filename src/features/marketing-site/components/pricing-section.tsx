@@ -7,7 +7,7 @@ import { ArrowLeft, Check, Crown, Gift, Sparkles } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { ROUTES } from "@/constants/routes"
 
-import { MADAR_REGISTER_URL } from "../marketing-constants"
+import { MADAR_POS_REGISTER_URL, MADAR_REGISTER_URL } from "../marketing-constants"
 import type { PublicApplicationPricing, PublicPackage } from "../pricing-data"
 
 const APP_LABEL: Record<string, string> = {
@@ -206,7 +206,8 @@ function PackageCard({
         </Link>
       ) : (
         <a
-          href={MADAR_REGISTER_URL}
+          // The cashier is Madar POS, with a sign-up of its own.
+          href={entry.application === "pos" ? MADAR_POS_REGISTER_URL : MADAR_REGISTER_URL}
           className={cn(
             "mt-8 rounded-full py-3.5 text-center text-[15px] font-bold transition-all hover:-translate-y-px",
             highlighted || single

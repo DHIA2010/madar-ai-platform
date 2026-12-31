@@ -10,7 +10,7 @@ import { ROUTES } from "@/constants/routes"
 import { localeDirection, type Locale } from "@/i18n/locales"
 import { NavMain } from "@/components/nav-main"
 import { cn } from "@/lib/utils"
-import { usePortal } from "@/hooks/use-portal"
+import { PORTAL_HOME, portalProductOf, usePortal } from "@/hooks/use-portal"
 import { SettingsHelpCard } from "@/components/settings-help-card"
 import {
   applicationsFromEntitlements,
@@ -74,11 +74,13 @@ import {
   NotebookPen,
   PackageSearch,
   Palette,
+  Puzzle,
   QrCode,
   Radio,
   ReceiptText,
   Repeat,
   RotateCcw,
+  ScanBarcode,
   Scale,
   Search,
   SendIcon,
@@ -782,8 +784,58 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
       ],
     },
   ].filter((item) => !item.permission || can(item.permission))
-  const shownNav = portal === "booking" ? bookingNav : navMain
-  const home = portal === "booking" ? ROUTES.booking : ROUTES.dashboard
+  // Madar POS's menu: the cashier and everything that comes with it, as Madar One shows each
+  // (stock, suppliers, the books, loyalty, discounts, the electronic menu, the plugins that are
+  // on), with the plugins' own page and the subscription in place of the apps page.
+  const posPages: string[] = [
+    ROUTES.dashboard,
+    ROUTES.pos,
+    ROUTES.invoices,
+    ROUTES.quotations,
+    ROUTES.products,
+    ROUTES.inventoryTransfers,
+    ROUTES.suppliers,
+    ROUTES.purchases,
+    ROUTES.expenses,
+    ROUTES.customers,
+    ROUTES.promotions,
+    ROUTES.loyalty,
+    ROUTES.menu,
+    ROUTES.delivery,
+    ROUTES.laundry,
+    ROUTES.repair,
+    ROUTES.accounting,
+    ROUTES.whatsappInbox,
+    "/reports",
+    ROUTES.administration,
+    ROUTES.settings,
+  ]
+  const posNav: Array<(typeof navMain)[number] | (typeof bookingNav)[number]> = []
+  for (const item of navMain) {
+    if (!posPages.includes(item.url)) continue
+    // The plugins' own page before the reports, the subscription before the settings.
+    if (item.url === "/reports" && can("settings:edit")) {
+      posNav.push({
+        title: t("plugins"),
+        url: ROUTES.addons,
+        icon: <Puzzle className="text-indigo-500" />,
+        permission: "settings:edit",
+      })
+    }
+    if (item.url === ROUTES.settings && can("settings:edit")) {
+      posNav.push({
+        title: t("portalBilling"),
+        url: ROUTES.accountBilling,
+        icon: <CreditCard className="text-emerald-600" />,
+        permission: "settings:edit",
+      })
+    }
+    posNav.push(item)
+  }
+  const shownNav = portal === "booking" ? bookingNav : portal === "pos" ? posNav : navMain
+  const home = PORTAL_HOME[portal]
+  // A portal of its own wears its name under Madar's mark.
+  const product = portalProductOf(portal)
 
   return (
     <div onMouseEnter={() => onHoverChange?.(true)} onMouseLeave={() => onHoverChange?.(false)}>
@@ -802,14 +854,14 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
               <SidebarMenuButton
                 size="lg"
                 asChild
-                className={cn("p-1 hover:bg-transparent", portal === "booking" && "h-auto")}
+                className={cn("p-1 hover:bg-transparent", product && "h-auto")}
               >
                 <Link
                   href={home}
                   className={cn(
                     "flex items-center justify-center",
                     // A portal's name sits under Madar's mark: beside it, the rail has no room.
-                    portal === "booking"
+                    product
                       ? "h-auto flex-col gap-1 group-data-[collapsible=icon]:flex-row"
                       : "gap-2.5"
                   )}
@@ -817,24 +869,26 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
                   <div className="hidden aspect-square size-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-violet-600 text-white shadow-sm group-data-[collapsible=icon]:flex">
                     {portal === "booking" ? (
                       <CalendarDays className="size-5" />
+                    ) : portal === "pos" ? (
+                      <ScanBarcode className="size-5" />
                     ) : (
                       <Sparkles className="size-5" />
                     )}
                   </div>
                   <Image
                     src={ASSETS.logo}
-                    alt={portal === "booking" ? "مدار للحجوزات Madar Booking" : "مدار MADAR"}
+                    alt={product ? product.alt : "مدار MADAR"}
                     width={778}
                     height={325}
                     priority
                     className={cn(
                       "w-auto group-data-[collapsible=icon]:hidden",
-                      portal === "booking" ? "h-10" : "h-12"
+                      product ? "h-10" : "h-12"
                     )}
                   />
-                  {portal === "booking" ? (
+                  {product ? (
                     <span className="rounded-full bg-primary px-3 py-0.5 text-[11.5px] font-extrabold whitespace-nowrap text-primary-foreground group-data-[collapsible=icon]:hidden">
-                      للحجوزات
+                      {product.badge}
                     </span>
                   ) : null}
                 </Link>
@@ -852,7 +906,7 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
                 // One or two apps with their own pages (the CRM alone, the CRM with WhatsApp):
                 // their pages laid open under each app's name; more keep their dropdowns.
                 openSections={
-                  portal !== "booking" &&
+                  portal === "one" &&
                   navMain.filter((item) => "items" in item && (item.items?.length ?? 0) > 0)
                     .length <= 2
                 }

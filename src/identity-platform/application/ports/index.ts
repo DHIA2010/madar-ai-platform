@@ -62,13 +62,13 @@ export interface EmailGateway {
     email: string
     token: string
     // The door they signed up through: the email and the page its link opens wear that brand.
-    product?: "business" | "booking"
+    product?: "business" | "booking" | "pos"
   }): Promise<void>
   sendPasswordResetEmail(input: {
     email: string
     token: string
     // The account's portal, when not Madar One: the email and its link wear that name.
-    product?: "booking"
+    product?: "booking" | "pos"
   }): Promise<void>
   sendInvitationEmail(input: {
     email: string
@@ -79,7 +79,7 @@ export interface EmailGateway {
     workspaceName?: string
     fullName?: string
     // The organization's portal, when not Madar One.
-    product?: "booking"
+    product?: "booking" | "pos"
   }): Promise<void>
   sendZidWelcomeEmail(input: {
     email: string

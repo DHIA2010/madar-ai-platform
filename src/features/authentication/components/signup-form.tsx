@@ -28,6 +28,7 @@ import {
 import { GoogleSignInButton } from "./google-sign-in-button"
 
 import { useApplicationServices } from "@/application"
+import { portalProductOf } from "@/hooks/use-portal"
 import { PORTAL_DOORS, usePortalDoor } from "@/hooks/use-portal-door"
 
 // A phone number reads left to right even on the Arabic page, with its icon staying where the
@@ -82,6 +83,8 @@ export function SignupForm({ className, ...props }: React.ComponentPropsWithoutR
 
   // Each portal has its own sign-up page (hooks/use-portal-door).
   const door = usePortalDoor()
+  // What a portal of its own (Madar Booking, Madar POS) says on this page.
+  const product = portalProductOf(door)
 
   const onSubmit = form.handleSubmit(async (formValues) => {
     setFormError(null)
@@ -93,11 +96,11 @@ export function SignupForm({ className, ...props }: React.ComponentPropsWithoutR
         organizationName: isInvitationMode ? undefined : formValues.companyName?.trim(),
         phone: isInvitationMode || !formValues.phone ? undefined : normalizePhone(formValues.phone),
         invitationToken: invitationToken ?? undefined,
-        // Madar Booking's own sign-up opens the account in that portal; a visitor from Madar
-        // Business's page (?product=business) is only marked as such.
+        // A portal's own sign-up (Madar Booking, Madar POS) opens the account in that portal; a
+        // visitor from Madar Business's page (?product=business) is only marked as such.
         product:
-          door === "booking" && !isInvitationMode
-            ? "booking"
+          door !== "one" && !isInvitationMode
+            ? door
             : searchParams.get("product") === "business"
               ? "business"
               : undefined,
@@ -181,8 +184,8 @@ export function SignupForm({ className, ...props }: React.ComponentPropsWithoutR
             {t("heading")}
           </h1>
           <p className="text-[15px] text-slate-500">
-            {door === "booking"
-              ? "أنشئ حساب نشاطك وابدأ باستقبال الحجوزات خلال دقائق."
+            {product
+              ? product.signupSubheading
               : businessDoor
                 ? "أنشئ حساب شركتك وابدأ باستخدام مدار للأعمال خلال دقيقة واحدة."
                 : t("subheading")}
@@ -202,7 +205,7 @@ export function SignupForm({ className, ...props }: React.ComponentPropsWithoutR
         </div>
       ) : null}
 
-      {isInvitationMode || businessDoor || door === "booking" ? null : (
+      {isInvitationMode || businessDoor || product ? null : (
         <div className="flex flex-col gap-4 [&_a]:h-12 [&_a]:rounded-xl [&_a]:text-[15px]">
           <GoogleSignInButton />
           <div className="flex items-center gap-3 text-xs font-medium text-slate-400">
@@ -231,10 +234,10 @@ export function SignupForm({ className, ...props }: React.ComponentPropsWithoutR
 
           {isInvitationMode ? null : (
             <AppInput
-              label={door === "booking" ? "اسم النشاط" : t("companyNameLabel")}
+              label={product ? product.companyLabel : t("companyNameLabel")}
               placeholder={
-                door === "booking"
-                  ? "اسم صالونك أو عيادتك أو مركزك"
+                product
+                  ? product.companyPlaceholder
                   : businessDoor
                     ? "أدخل اسم شركتك"
                     : t("companyNamePlaceholder")
@@ -317,7 +320,7 @@ export function SignupForm({ className, ...props }: React.ComponentPropsWithoutR
           loading={form.formState.isSubmitting}
           className={cn(
             "h-12 rounded-xl text-base font-semibold shadow-lg",
-            door === "booking"
+            product?.lookClassName
               ? "bg-[#6d28d9] shadow-violet-600/25 hover:bg-[#5b21b6]"
               : "bg-gradient-to-l from-blue-600 to-sky-500 shadow-blue-600/25 hover:from-blue-500 hover:to-sky-400"
           )}

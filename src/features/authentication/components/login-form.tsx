@@ -22,7 +22,7 @@ import { type LoginFormValues, loginSchema } from "../validators"
 import { GoogleSignInButton } from "./google-sign-in-button"
 
 import { useApplicationServices } from "@/application"
-import { type Portal, PORTAL_NAME } from "@/hooks/use-portal"
+import { type Portal, PORTAL_NAME, portalProductOf } from "@/hooks/use-portal"
 import { PORTAL_DOORS, usePortalDoor, usePortalDoorForStaff } from "@/hooks/use-portal-door"
 
 export function LoginForm({ className, ...props }: React.ComponentPropsWithoutRef<"div">) {
@@ -34,6 +34,8 @@ export function LoginForm({ className, ...props }: React.ComponentPropsWithoutRe
   // Each portal has its own sign-in page (Madar's own staff are asked for none).
   const door = usePortalDoor()
   const staffDoor = usePortalDoorForStaff()
+  // What a portal of its own (Madar Booking, Madar POS) says on this page.
+  const product = portalProductOf(door)
   const t = useTranslations("auth.login")
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -76,7 +78,9 @@ export function LoginForm({ className, ...props }: React.ComponentPropsWithoutRe
             ? (error.details as { portals?: unknown } | null)
             : null
         const own = Array.isArray(details?.portals) ? details.portals : []
-        setOtherPortal(own.includes("booking") ? "booking" : door === "booking" ? "one" : "booking")
+        // (An answer that names none: Madar One's, or Madar Booking's at Madar One's door.)
+        const named = own.find((entry): entry is Portal => entry in PORTAL_NAME && entry !== door)
+        setOtherPortal(named ?? (door === "one" ? "booking" : "one"))
         return
       }
       setFormError(
@@ -134,14 +138,14 @@ export function LoginForm({ className, ...props }: React.ComponentPropsWithoutRe
         <BrandLogo className="h-9 w-auto" />
         <div className="space-y-0.5">
           <h1 className="text-lg font-bold text-slate-900">
-            {door === "booking"
-              ? "مرحباً بك في مدار للحجوزات"
+            {product
+              ? product.loginHeading
               : businessDoor
                 ? "مرحباً بك في مدار للأعمال"
                 : t("heading")}
           </h1>
           <p className="text-[12.5px] text-slate-500">
-            {door === "booking" ? "سجّل الدخول لإدارة حجوزاتك ومواعيدك." : t("subheading")}
+            {product ? product.loginSubheading : t("subheading")}
           </p>
         </div>
       </div>
@@ -231,7 +235,7 @@ export function LoginForm({ className, ...props }: React.ComponentPropsWithoutRe
           loading={form.formState.isSubmitting || authStatus === "loading"}
           className={cn(
             "h-11 text-[15px] font-semibold shadow-md",
-            door === "booking"
+            product?.lookClassName
               ? "bg-[#6d28d9] shadow-violet-600/20 hover:bg-[#5b21b6]"
               : "bg-gradient-to-l from-blue-600 to-sky-500 shadow-blue-600/20 hover:from-blue-500 hover:to-sky-400"
           )}
@@ -239,7 +243,7 @@ export function LoginForm({ className, ...props }: React.ComponentPropsWithoutRe
           {t("submit")}
         </AppButton>
 
-        {door === "booking" ? null : (
+        {product ? null : (
           <div className="flex items-center gap-3 text-xs text-slate-400">
             <span className="h-px flex-1 bg-slate-200" />
             {t("orContinueWith")}
@@ -247,8 +251,8 @@ export function LoginForm({ className, ...props }: React.ComponentPropsWithoutRe
           </div>
         )}
 
-        {/* Google's button opens the account whatever its portal: Madar Booking's door leaves it out. */}
-        {door === "booking" ? null : <GoogleSignInButton />}
+        {/* Google's button opens the account whatever its portal: a portal's own door leaves it out. */}
+        {product ? null : <GoogleSignInButton />}
 
         <p className="text-center text-sm text-slate-600">
           {t("noAccount")}{" "}

@@ -87,6 +87,7 @@ import { MenuPush, registerMenuPush } from "../../menu/push"
 import { BusinessSearchService } from "../../business/search"
 import { BusinessService } from "../../business/service"
 import { BusinessCrmService } from "../../business/crm/service"
+import { APPLICATIONS_KEPT_ON_WEBSITE, isPortalProduct, PORTAL_BRAND_AR } from "../../portals"
 import { HubSpotCrmConnector } from "../../business/crm/hubspot"
 import { BusinessAutomationService, registerBusinessAutomations } from "../../business/automation"
 import { BusinessInboxService, ClaudeReplyWriter } from "../../business/inbox"
@@ -2946,9 +2947,10 @@ export function createIdentityApiServer(
           })
           // Invoices it paid before it had an account switch their apps on now.
           if (leadId) await activatePendingInvoices(container.infrastructure.database, leadId)
-          // Signed up through Madar Booking's door: the lead says so, for the sales team.
-          if (leadId && command.product === "booking") {
-            await markLeadInterest(container.infrastructure.database, leadId, "booking")
+          // Signed up through a portal's own door (Madar Booking, Madar POS): the lead says so,
+          // for the sales team.
+          if (leadId && isPortalProduct(command.product)) {
+            await markLeadInterest(container.infrastructure.database, leadId, command.product)
           }
           // A new account, of either product, is a lead of the account Madar sells from.
           void sendOwnLead({
@@ -2959,8 +2961,8 @@ export function createIdentityApiServer(
             notes:
               command.product === "business"
                 ? "مدار للأعمال: سجّل حسابًا جديدًا (تجربة مجانية)"
-                : command.product === "booking"
-                  ? "مدار للحجوزات: سجّل حسابًا جديدًا (تجربة مجانية)"
+                : isPortalProduct(command.product)
+                  ? `${PORTAL_BRAND_AR[command.product]}: سجّل حسابًا جديدًا (تجربة مجانية)`
                   : "مدار ون: سجّل حسابًا جديدًا (تجربة مجانية)",
             attribution: command.attribution ?? null,
             product: command.product === "business" ? "business" : "one",
@@ -3905,7 +3907,9 @@ export function createIdentityApiServer(
         return send(
           200,
           catalog
-            .filter((entry) => entry.visible)
+            .filter(
+              (entry) => entry.visible || APPLICATIONS_KEPT_ON_WEBSITE.includes(entry.application)
+            )
             .map((entry) => ({
               application: entry.application,
               mode: entry.mode,

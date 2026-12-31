@@ -22,8 +22,18 @@ const PANEL =
 
 // الإضافات: the sector plugins that complete the cashier, each switched on or off here.
 // embedded: inside the Apps page's "الإضافات" section (no title row of its own).
+// compact: small tiles (an icon, a name, a line and the switch), for the page of their own in a
+// portal with no Apps page (Madar POS).
 // hasPos: whether the organization has the cashier app (the plugins need it).
-export function PluginsPage({ embedded = false, hasPos }: { embedded?: boolean; hasPos: boolean }) {
+export function PluginsPage({
+  embedded = false,
+  compact = false,
+  hasPos,
+}: {
+  embedded?: boolean
+  compact?: boolean
+  hasPos: boolean
+}) {
   const locale = useLocale() as Locale
   const ar = locale === "ar"
   const tx = (arabic: string, english: string) => (ar ? arabic : english)
@@ -88,7 +98,7 @@ export function PluginsPage({ embedded = false, hasPos }: { embedded?: boolean; 
             )}
           </p>
           <Link
-            href={ROUTES.marketplaceDetails("pos")}
+            href={compact ? ROUTES.accountBilling : ROUTES.marketplaceDetails("pos")}
             className="mt-4 inline-flex h-11 items-center rounded-[12px] bg-[#2563eb] px-5 text-[13.5px] font-bold text-white hover:bg-[#1d4ed8]"
           >
             {tx("نقطة البيع", "Point of sale")}
@@ -99,7 +109,14 @@ export function PluginsPage({ embedded = false, hasPos }: { embedded?: boolean; 
           <Loader2 className="size-5 animate-spin" />
         </div>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div
+          className={cn(
+            "grid",
+            compact
+              ? "gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4"
+              : "gap-4 md:grid-cols-2 xl:grid-cols-3"
+          )}
+        >
           <PluginCard
             on={deliveryOn}
             disabled={!canToggle || busy === "delivery"}
@@ -131,6 +148,7 @@ export function PluginsPage({ embedded = false, hasPos }: { embedded?: boolean; 
             ]}
             href={ROUTES.delivery}
             openLabel={tx("افتح الطلبات", "Open orders")}
+            compact={compact}
             tx={tx}
           />
           <PluginCard
@@ -161,6 +179,7 @@ export function PluginsPage({ embedded = false, hasPos }: { embedded?: boolean; 
             ]}
             href={ROUTES.laundry}
             openLabel={tx("افتح المغسلة", "Open laundry")}
+            compact={compact}
             tx={tx}
           />
           <PluginCard
@@ -194,6 +213,7 @@ export function PluginsPage({ embedded = false, hasPos }: { embedded?: boolean; 
             ]}
             href={ROUTES.repair}
             openLabel={tx("افتح الصيانة", "Open repair")}
+            compact={compact}
             tx={tx}
           />
         </div>
@@ -222,8 +242,10 @@ function PluginCard({
   features,
   href,
   openLabel,
+  compact,
   tx,
 }: {
+  compact: boolean
   on: boolean
   disabled: boolean
   onToggle: (checked: boolean) => void
@@ -236,6 +258,38 @@ function PluginCard({
   openLabel: string
   tx: (arabic: string, english: string) => string
 }) {
+  if (compact) {
+    return (
+      <article
+        className={cn(
+          PANEL,
+          "flex items-center gap-3 p-3.5 transition",
+          on && "border-[#bfd3ff] bg-[#f7faff]"
+        )}
+      >
+        <span
+          className={cn(
+            "flex size-11 shrink-0 items-center justify-center rounded-xl [&_svg]:size-5",
+            iconClassName
+          )}
+        >
+          {icon}
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-[14px] font-extrabold text-[#0b1738]">{title}</h2>
+          <p className="line-clamp-2 text-[12px] leading-5 text-[#6b7b96]" title={description}>
+            {description}
+          </p>
+          {on ? (
+            <Link href={href} className="text-[12.5px] font-bold text-[#2563eb] hover:underline">
+              {openLabel}
+            </Link>
+          ) : null}
+        </div>
+        <AppSwitch checked={on} disabled={disabled} onCheckedChange={onToggle} aria-label={title} />
+      </article>
+    )
+  }
   return (
     <article className={cn(PANEL, "flex flex-col gap-3 p-5")}>
       <div className="flex items-start justify-between gap-3">

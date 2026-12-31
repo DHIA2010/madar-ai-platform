@@ -12,7 +12,7 @@ export interface RegisterUserCommand {
   language: string
   // The door they signed up through: "business" only says where the person came from;
   // "booking" opens the organization in the Madar Booking portal.
-  product?: "business" | "booking"
+  product?: "business" | "booking" | "pos"
 }
 
 export interface VerifyEmailCommand {
@@ -24,7 +24,7 @@ export interface LoginUserCommand {
   password: string
   rememberMe?: boolean
   // The portal whose sign-in page this is. An account of another portal is sent to its own.
-  portal?: "one" | "booking"
+  portal?: "one" | "booking" | "pos"
 }
 
 export interface RefreshSessionCommand {

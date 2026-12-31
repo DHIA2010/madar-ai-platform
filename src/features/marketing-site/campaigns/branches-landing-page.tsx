@@ -12,6 +12,8 @@ const CONTENT: LeadLandingContent = {
   href: ROUTES.branchesLanding,
   formName: "madar_branches_contact",
   registerMedium: "branches-page",
+  // Its sign-up is Madar POS's own (a product of its own, see hooks/use-portal).
+  registerPath: ROUTES.posRegister,
   interest: "pos",
   pageTag: "إدارة الفروع",
   badge: { icon: Building2, text: "للسلاسل والمحلات والمطاعم متعددة الفروع" },

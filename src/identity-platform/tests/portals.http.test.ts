@@ -66,7 +66,7 @@ async function call<T = Record<string, unknown>>(
   return { status: response.status, body: (await response.json()) as T }
 }
 
-async function register(email: string, name: string, product?: "booking" | "business") {
+async function register(email: string, name: string, product?: "booking" | "business" | "pos") {
   const registration = await call<{ verificationToken: string }>(
     "POST",
     "/v1/auth/register",
@@ -77,7 +77,7 @@ async function register(email: string, name: string, product?: "booking" | "busi
   await call("POST", "/v1/auth/verify-email", null, { token: registration.body.verificationToken })
 }
 
-const login = (email: string, portal?: "one" | "booking") =>
+const login = (email: string, portal?: "one" | "booking" | "pos") =>
   call<{
     session?: { accessToken: string }
     error?: { code: string; details?: { portals?: string[] } }
@@ -103,6 +103,9 @@ describe("Madar's portals", () => {
     expect(portalsOf({ portals: "booking,one" })).toEqual(["one", "booking"])
     expect(portalsOf({ portals: "nonsense" })).toEqual(["one"])
     expect(portalsSetting(["booking", "one"])).toBe("one,booking")
+    expect(portalsOf({ portals: "pos" })).toEqual(["pos"])
+    expect(portalsOf({ portals: "pos,booking,one" })).toEqual(["one", "booking", "pos"])
+    expect(emailProductOf({ portals: "pos" })).toEqual({ product: "pos" })
     // An email wears a portal's name only for an organization in that portal alone.
     expect(emailProductOf({ portals: "booking" })).toEqual({ product: "booking" })
     expect(emailProductOf({ portals: "one,booking" })).toEqual({})
@@ -126,6 +129,82 @@ describe("Madar's portals", () => {
     expect(new Date(String(organization?.settings.bookingTrialEndsAt)).getTime()).toBeGreaterThan(
       Date.now()
     )
+  })
+
+  it("opens a Madar POS sign-up in that portal, with the cashier and what comes with it on trial", async () => {
+    await register("grocer@madar.test", "بقالة الحي", "pos")
+    const signedIn = await login("grocer@madar.test", "pos")
+    expect(signedIn.status).toBe(200)
+    const organization = await organizationOf(signedIn.body.session!.accessToken)
+    expect(portalsOf(organization?.settings)).toEqual(["pos"])
+    expect(organization?.settings).toMatchObject({
+      posEnabled: true,
+      posTrialUsed: true,
+      loyaltyEnabled: true,
+      accountingEnabled: true,
+      promotionsEnabled: true,
+      menuEnabled: true,
+    })
+    expect(new Date(String(organization?.settings.posTrialEndsAt)).getTime()).toBeGreaterThan(
+      Date.now()
+    )
+    expect(organization?.settings.bookingEnabled).toBeUndefined()
+
+    // Its own sign-in page only: Madar One's and Madar Booking's send it back to its own.
+    for (const door of ["one", "booking"] as const) {
+      const refused = await login("grocer@madar.test", door)
+      expect(refused.status).toBe(403)
+      expect(JSON.stringify(refused.body)).toContain("AUTH_OTHER_PORTAL")
+      expect(JSON.stringify(refused.body)).toContain("pos")
+    }
+    // And a Madar One account is not taken at Madar POS's page.
+    await register("shop@madar.test", "متجر")
+    expect((await login("shop@madar.test", "pos")).status).toBe(403)
+  })
+
+  it("sells the cashier to Madar POS's accounts only, and keeps its prices on the website", async () => {
+    const pricing = new PricingService(database)
+    const pos = (await pricing.getCatalog({ includeInactive: false })).find(
+      (entry) => entry.application === "pos"
+    )
+    // Off Madar One's apps page, still on the public price list.
+    expect(pos?.visible).toBe(false)
+    const publicPrices = await call<Array<{ application: string }>>(
+      "GET",
+      "/v1/public/pricing",
+      null
+    )
+    const listed = publicPrices.body.map((entry) => entry.application)
+    expect(listed).toContain("pos")
+    expect(listed).not.toContain("booking")
+
+    const user = randomUUID()
+    await database.query(
+      `insert into users (id, email, password_hash, full_name, email_verified_at)
+       values ($1, 'pos-owner@madar.test', 'hash', 'Owner', now())`,
+      [user]
+    )
+    const purchase = async (settings: Record<string, unknown>) => {
+      const id = randomUUID()
+      await database.query(
+        `insert into organizations (id, name, owner_user_id, status, settings)
+         values ($1, 'نشاط', $2, 'active', $3::jsonb)`,
+        [id, user, JSON.stringify(settings)]
+      )
+      return pricing.resolvePurchase({
+        application: "pos",
+        packageId: pos!.packages[0].id,
+        interval: "yearly",
+        organizationId: id,
+      })
+    }
+    await expect(purchase({ ecommerceEnabled: true })).rejects.toMatchObject({
+      code: "PACKAGE_NOT_PURCHASABLE",
+    })
+    await expect(purchase({ portals: "booking" })).rejects.toMatchObject({
+      code: "PACKAGE_NOT_PURCHASABLE",
+    })
+    expect((await purchase({ portals: "pos" })).amountHalalas).toBeGreaterThan(0)
   })
 
   it("leaves an ordinary sign-up in Madar One, with nothing on trial", async () => {
@@ -257,6 +336,15 @@ describe("Madar's portals", () => {
       { portals: ["booking", "one"] }
     )
     expect(both).toMatchObject({ status: 200, body: { portals: ["one", "booking"] } })
+    // Madar POS too, alone or with the others.
+    expect(
+      await call("POST", `/v1/platform-admin/customers/${customer.organizationId}/portals`, staff, {
+        portals: ["pos", "one"],
+      })
+    ).toMatchObject({ status: 200, body: { portals: ["one", "pos"] } })
+    await call("POST", `/v1/platform-admin/customers/${customer.organizationId}/portals`, staff, {
+      portals: ["booking", "one"],
+    })
     expect(await settings()).toMatchObject({ portals: "one,booking", posEnabled: true })
 
     await call("POST", `/v1/platform-admin/customers/${customer.organizationId}/portals`, staff, {

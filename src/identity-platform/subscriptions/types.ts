@@ -43,6 +43,9 @@ export const INCLUDED_APPLICATIONS: Partial<
   Record<SubscriptionApplication, SubscriptionApplication[]>
 > = {
   booking: ["loyalty", "accounting"],
+  // Madar POS (31 December 2026): the cashier comes with the books, the loyalty programme, the
+  // automatic discounts and the electronic menu.
+  pos: ["loyalty", "accounting", "promotions", "menu"],
 }
 
 // The organizations.settings flags a purchase of `application` switches on.

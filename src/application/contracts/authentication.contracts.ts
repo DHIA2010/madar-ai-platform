@@ -53,7 +53,7 @@ export interface LoginRequestDto {
   password: string
   rememberMe?: boolean
   // The portal whose sign-in page this is: an account of another portal is sent to its own.
-  portal?: "one" | "booking"
+  portal?: "one" | "booking" | "pos"
 }
 
 export interface RegisterRequestDto {
@@ -65,7 +65,7 @@ export interface RegisterRequestDto {
   invitationToken?: string
   rememberMe?: boolean
   // The door they signed up through: Madar Business's page, or Madar Booking's own sign-up.
-  product?: "business" | "booking"
+  product?: "business" | "booking" | "pos"
 }
 
 export interface ForgotPasswordRequestDto {
