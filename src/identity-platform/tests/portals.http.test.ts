@@ -125,6 +125,8 @@ describe("Madar's portals", () => {
       // What comes with the booking package is tried with it.
       loyaltyEnabled: true,
       accountingEnabled: true,
+      // The WhatsApp chat and its AI assistant are a service of Madar Booking.
+      whatsappEnabled: true,
     })
     expect(new Date(String(organization?.settings.bookingTrialEndsAt)).getTime()).toBeGreaterThan(
       Date.now()

@@ -43,6 +43,8 @@ const PAGES: Partial<
       ROUTES.booking,
       ROUTES.loyalty,
       ROUTES.accounting,
+      // Its add-ons page (the middle of the menu's three parts).
+      ROUTES.addons,
       ROUTES.customers,
       ROUTES.invoices,
       "/reports",

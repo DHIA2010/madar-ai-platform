@@ -11,6 +11,23 @@ export const MADAR_REGISTER_URL = `${MADAR_APP_URL}${ROUTES.register}`
 export const MADAR_LOGIN_URL = `${MADAR_APP_URL}${ROUTES.login}`
 // Madar POS's own sign-up: where the cashier's prices and pages lead.
 export const MADAR_POS_REGISTER_URL = `${MADAR_APP_URL}${ROUTES.posRegister}`
+
+// The product a page of the website is about, when it is one with doors of its own (Madar
+// Booking, Madar POS): every sign-up and sign-in link on that page leads to that product's own
+// pages, not Madar One's.
+export type MarketingDoor = "booking" | "pos"
+export function marketingDoorUrls(door?: MarketingDoor | null) {
+  if (door === "booking") {
+    return {
+      register: `${MADAR_APP_URL}${ROUTES.bookingRegister}`,
+      login: `${MADAR_APP_URL}${ROUTES.bookingLogin}`,
+    }
+  }
+  if (door === "pos") {
+    return { register: MADAR_POS_REGISTER_URL, login: `${MADAR_APP_URL}${ROUTES.posLogin}` }
+  }
+  return { register: MADAR_REGISTER_URL, login: MADAR_LOGIN_URL }
+}
 // Madar's demo meeting on Cal.com, booked right after the "talk to sales" form.
 export const MADAR_DEMO_CAL_LINK = "madar/30min"
 // Madar's Google Tag Manager container (ad pixels and conversion tracking): on the whole marketing

@@ -57,6 +57,10 @@ export const BUSINESS_PARTS: BusinessPart[] = [
 ]
 // How many conversations the AI answers in a month of a free trial.
 export const TRIAL_AI_CONVERSATIONS = 100
+// How many it answers in a month of a paid booking subscription (Madar Booking comes with the
+// WhatsApp chat and its AI): the same as the WhatsApp app's own AI package, until Madar
+// Booking's packages are set.
+export const BOOKING_AI_CONVERSATIONS = 500
 
 export interface OrganizationEntitlements {
   invoiceReader: boolean
@@ -265,6 +269,17 @@ export async function loadOrganizationEntitlements(
       merged.businessAgent = true
       merged.businessSupport = true
       merged.businessAi = true
+      channelLimits.push(Infinity)
+    }
+    // Madar Booking comes with the WhatsApp chat and its AI assistant (31 December 2026): what
+    // the WhatsApp app's AI package opens, on the booking subscription itself.
+    if (row.application === "booking") {
+      merged.whatsappCampaigns = true
+      merged.whatsappAi = true
+      merged.businessAgent = true
+      merged.businessSupport = true
+      merged.businessAi = true
+      aiLimits.push(onTrial ? TRIAL_AI_CONVERSATIONS : BOOKING_AI_CONVERSATIONS)
       channelLimits.push(Infinity)
     }
     // Suppliers, purchases and expenses are part of every cashier package, whatever it is

@@ -6,9 +6,9 @@ import { ROUTES } from "@/constants/routes"
 
 import {
   MADAR_CONTACT_EMAIL,
-  MADAR_LOGIN_URL,
-  MADAR_REGISTER_URL,
   MARKETING_NAV_LINKS,
+  type MarketingDoor,
+  marketingDoorUrls,
 } from "../marketing-constants"
 import { SOLUTION_PAGES } from "../solutions/solution-pages"
 
@@ -16,7 +16,9 @@ const CURRENT_YEAR = new Date().getFullYear()
 
 const LINK = "text-[15px] text-slate-600 transition-colors hover:text-[#0b1738]"
 
-export function MarketingFooter() {
+// `door`: the page is about a product with doors of its own, and its sign-up and sign-in lead there.
+export function MarketingFooter({ door }: { door?: MarketingDoor | null } = {}) {
+  const { register: MADAR_REGISTER_URL, login: MADAR_LOGIN_URL } = marketingDoorUrls(door)
   return (
     <footer dir="rtl" lang="ar" className="border-t border-slate-200 bg-[#f7f9fc]">
       <div className="mx-auto w-full max-w-7xl px-4 py-16 sm:px-6 lg:px-8">

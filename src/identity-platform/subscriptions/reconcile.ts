@@ -111,6 +111,7 @@ export async function reconcileSubscriptionsFromSettings(db: PostgresDatabase): 
 // the same whoever makes it.
 //
 //   booking_accounting  Accounting with the booking package (31 December 2026).
+//   booking_whatsapp    The WhatsApp chat and its AI with the booking package (31 December 2026).
 //   pos_included        Loyalty, Accounting, Promotions and the Menu with the cashier (Madar POS,
 //                       31 December 2026).
 const INCLUDED_LAUNCHES: Array<{
@@ -119,6 +120,7 @@ const INCLUDED_LAUNCHES: Array<{
   brings: SubscriptionApplication[]
 }> = [
   { key: "booking_accounting", application: "booking", brings: ["accounting"] },
+  { key: "booking_whatsapp", application: "booking", brings: ["whatsapp"] },
   {
     key: "pos_included",
     application: "pos",

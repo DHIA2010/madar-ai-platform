@@ -6,6 +6,7 @@ import { ROUTES } from "@/constants/routes"
 
 import { MarketingFooter } from "../components/marketing-footer"
 import { MarketingHeader } from "../components/marketing-header"
+import type { MarketingDoor } from "../marketing-constants"
 import { BlogCover, CATEGORY_ICON } from "./blog-cover"
 import {
   BLOG_CATEGORIES,
@@ -16,12 +17,19 @@ import {
   readingLabel,
 } from "./posts"
 
-export function BlogShell({ children }: { children: React.ReactNode }) {
+export function BlogShell({
+  children,
+  door,
+}: {
+  children: React.ReactNode
+  // The product the page is about, when it has doors of its own (Madar Booking, Madar POS).
+  door?: MarketingDoor | null
+}) {
   return (
     <div lang="ar" dir="rtl" className="min-h-screen bg-white text-[#0b1738] antialiased">
-      <MarketingHeader />
+      <MarketingHeader door={door} />
       <main>{children}</main>
-      <MarketingFooter />
+      <MarketingFooter door={door} />
     </div>
   )
 }

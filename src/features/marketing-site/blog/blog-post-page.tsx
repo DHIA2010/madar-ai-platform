@@ -7,7 +7,7 @@ import { ROUTES } from "@/constants/routes"
 
 import { MarketingFooter } from "../components/marketing-footer"
 import { MarketingHeader } from "../components/marketing-header"
-import { MADAR_REGISTER_URL } from "../marketing-constants"
+import { type MarketingDoor, marketingDoorUrls } from "../marketing-constants"
 import { BlogCover } from "./blog-cover"
 import { BlogCtaLink, BlogLeadForm, BlogTracker } from "./blog-engagement"
 import {
@@ -79,15 +79,24 @@ const CATEGORY_APP: Record<BlogCategory, BlogCtaApp> = {
   booking: "booking",
 }
 
+// An article about bookings leads to Madar Booking's own sign-up and sign-in, and one about the
+// cashier (its invoices and stock with it) to Madar POS's: products with doors of their own.
+const APP_DOOR: Partial<Record<BlogCtaApp, MarketingDoor>> = {
+  booking: "booking",
+  pos: "pos",
+  invoicing: "pos",
+  inventory: "pos",
+}
+
 // The sign-up link, tagged so the CRM knows which article (and which button) brought it.
-function registerUrl(slug: string, spot: string) {
+function registerUrl(slug: string, spot: string, app: BlogCtaApp) {
   const params = new URLSearchParams({
     utm_source: "blog",
     utm_medium: "article",
     utm_campaign: slug,
     utm_content: spot,
   })
-  return `${MADAR_REGISTER_URL}?${params.toString()}`
+  return `${marketingDoorUrls(APP_DOOR[app]).register}?${params.toString()}`
 }
 
 // A slim button between paragraphs (top and middle of the article).
@@ -102,7 +111,7 @@ function InlineCta({ slug, spot, app }: { slug: string; spot: string; app: BlogC
       <BlogCtaLink
         slug={slug}
         spot={spot}
-        href={registerUrl(slug, spot)}
+        href={registerUrl(slug, spot, app)}
         className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full bg-[#2878ff] px-6 py-3 text-[15.5px] font-extrabold text-white transition-transform hover:-translate-y-0.5"
       >
         {copy.button}
@@ -266,7 +275,7 @@ export function BlogPostPage({ post, allPosts }: { post: BlogPost; allPosts: Blo
         }}
       />
       <BlogTracker slug={post.slug} />
-      <MarketingHeader />
+      <MarketingHeader door={APP_DOOR[app]} />
       <main>
         <header className="bg-[#f7f9fc] pt-12 pb-10 sm:pt-16">
           <div className="mx-auto max-w-4xl px-4 sm:px-6">
@@ -350,7 +359,7 @@ export function BlogPostPage({ post, allPosts }: { post: BlogPost; allPosts: Blo
                 <BlogCtaLink
                   slug={post.slug}
                   spot="end"
-                  href={registerUrl(post.slug, "end")}
+                  href={registerUrl(post.slug, "end", app)}
                   className="mt-6 inline-flex items-center gap-2 rounded-full bg-white px-7 py-3.5 text-[16px] font-extrabold text-[#0b1738] transition-transform hover:-translate-y-0.5"
                 >
                   {copy.button}
@@ -380,7 +389,7 @@ export function BlogPostPage({ post, allPosts }: { post: BlogPost; allPosts: Blo
                   <BlogCtaLink
                     slug={post.slug}
                     spot="sidebar"
-                    href={registerUrl(post.slug, "sidebar")}
+                    href={registerUrl(post.slug, "sidebar", app)}
                     className="mt-6 flex items-center justify-center gap-2 rounded-2xl bg-[#2878ff] px-4 py-3 text-[14.5px] font-extrabold text-white transition-colors hover:bg-[#1f63d6]"
                   >
                     {copy.button}
@@ -423,7 +432,7 @@ export function BlogPostPage({ post, allPosts }: { post: BlogPost; allPosts: Blo
           </section>
         ) : null}
       </main>
-      <MarketingFooter />
+      <MarketingFooter door={APP_DOOR[app]} />
     </div>
   )
 }

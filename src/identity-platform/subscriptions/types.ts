@@ -42,7 +42,9 @@ export const BUSINESS_TRIAL_DAYS = 14
 export const INCLUDED_APPLICATIONS: Partial<
   Record<SubscriptionApplication, SubscriptionApplication[]>
 > = {
-  booking: ["loyalty", "accounting"],
+  // With WhatsApp too (31 December 2026): the chat inbox and its AI assistant are a service of
+  // Madar Booking (what the booking subscription opens of it: subscriptions/entitlements.ts).
+  booking: ["loyalty", "accounting", "whatsapp"],
   // Madar POS (31 December 2026): the cashier comes with the books, the loyalty programme, the
   // automatic discounts and the electronic menu.
   pos: ["loyalty", "accounting", "promotions", "menu"],

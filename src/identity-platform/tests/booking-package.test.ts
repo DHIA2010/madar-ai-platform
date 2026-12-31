@@ -29,7 +29,12 @@ import { enabledSettingsKeysFor } from "../subscriptions/types"
 
 describe("the Booking package", () => {
   it("covers Loyalty and Accounting but not the cashier, and only Booking brings anything", () => {
-    expect(applicationsCoveredBy("booking")).toEqual(["booking", "loyalty", "accounting"])
+    expect(applicationsCoveredBy("booking")).toEqual([
+      "booking",
+      "loyalty",
+      "accounting",
+      "whatsapp",
+    ])
     // The cashier brings its own (Madar POS): the books, loyalty, discounts and the menu.
     expect(applicationsCoveredBy("pos")).toEqual([
       "pos",
@@ -44,6 +49,7 @@ describe("the Booking package", () => {
       "bookingEnabled",
       "loyaltyEnabled",
       "accountingEnabled",
+      "whatsappEnabled",
     ])
     expect(BRANCH_APPLICATIONS).toContain("booking")
   })
@@ -56,6 +62,8 @@ describe("the Booking package", () => {
       loyaltyTrialEndsAt: "",
       accountingEnabled: true,
       accountingTrialEndsAt: "",
+      whatsappEnabled: true,
+      whatsappTrialEndsAt: "",
     })
   })
 
@@ -64,20 +72,26 @@ describe("the Booking package", () => {
       bookingEnabled: false,
       loyaltyEnabled: false,
       accountingEnabled: false,
+      whatsappEnabled: false,
     })
     // They also pay for Loyalty on its own: it stays.
     expect(deactivationSettingsPatch("booking", new Set(["loyalty"] as const))).toEqual({
       bookingEnabled: false,
       accountingEnabled: false,
+      whatsappEnabled: false,
     })
   })
 
   it("tries Loyalty and Accounting along with a Booking trial, and leaves the cashier alone", () => {
     const endsAt = "2026-12-01T00:00:00.000Z"
+    // (The books and the WhatsApp chat, which come with it too.)
     const accounting = {
       accountingEnabled: true,
       accountingTrialEndsAt: endsAt,
       accountingTrialUsed: true,
+      whatsappEnabled: true,
+      whatsappTrialEndsAt: endsAt,
+      whatsappTrialUsed: true,
     }
     expect(includedTrialSettingsPatch({}, "booking", endsAt)).toEqual({
       loyaltyEnabled: true,
@@ -198,7 +212,12 @@ describe("the Booking package in the database", () => {
       .sort()
 
   it("gives Loyalty and Accounting no subscription of their own for coming with Booking", async () => {
-    const on = { bookingEnabled: true, loyaltyEnabled: true, accountingEnabled: true }
+    const on = {
+      bookingEnabled: true,
+      loyaltyEnabled: true,
+      accountingEnabled: true,
+      whatsappEnabled: true,
+    }
     const withBooking = await organization(on)
     await subscription(withBooking, "booking", "active")
     // Switched on some older way, with nothing recorded: these still get their rows.
@@ -228,7 +247,9 @@ describe("the Booking package in the database", () => {
     const cashier = await organization({ posEnabled: true, loyaltyEnabled: true })
     await subscription(cashier, "pos", "active")
 
-    expect(await openIncludedForRunningSubscriptions(database)).toBe(3)
+    // (Two changes for each booking -- the books, then the WhatsApp chat -- and one for the
+    // cashier.)
+    expect(await openIncludedForRunningSubscriptions(database)).toBe(5)
     expect(await settingsOf(cashier)).toMatchObject({
       posEnabled: true,
       loyaltyEnabled: true,
@@ -240,8 +261,11 @@ describe("the Booking package in the database", () => {
     expect(await settingsOf(paying)).toMatchObject({
       accountingEnabled: true,
       accountingTrialEndsAt: "",
+      whatsappEnabled: true,
+      whatsappTrialEndsAt: "",
       loyaltyEnabled: true,
     })
+    expect((await settingsOf(cashier)).whatsappEnabled).toBeUndefined()
     // On trial until the booking trial ends.
     const tried = await settingsOf(trying)
     expect(tried.accountingEnabled).toBe(true)
@@ -262,6 +286,11 @@ describe("the Booking package in the database", () => {
     const trying = await organization({ bookingEnabled: true })
     await subscription(trying, "booking", "trial")
     expect(await loadOrganizationEntitlements(database, trying)).toMatchObject({
+      // The WhatsApp chat and its AI come with Madar Booking: a trial answers a few conversations.
+      whatsappAi: true,
+      whatsappCampaigns: true,
+      businessAgent: true,
+      aiConversations: 100,
       shiftCash: false,
       customRoles: true,
       customReports: true,

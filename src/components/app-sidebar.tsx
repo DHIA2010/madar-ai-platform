@@ -3,6 +3,7 @@
 import * as React from "react"
 import Image from "next/image"
 import Link from "next/link"
+import { usePathname, useRouter } from "next/navigation"
 import { useLocale, useTranslations } from "next-intl"
 
 import { ASSETS } from "@/constants/assets"
@@ -84,6 +85,7 @@ import {
   Scale,
   Search,
   SendIcon,
+  Settings,
   Settings2,
   ShieldCheck,
   Shirt,
@@ -837,6 +839,84 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
   // A portal of its own wears its name under Madar's mark.
   const product = portalProductOf(portal)
 
+  // A portal's menu is in three parts, switched by the three small icons above it: the product's
+  // own features, its add-ons (the cashier's plugins and their pages. Madar Booking's are still
+  // to come), and everything about the account (settings, the team, the subscription).
+  const pathname = usePathname()
+  const router = useRouter()
+  const addonPages: string[] = [ROUTES.addons, ROUTES.delivery, ROUTES.laundry, ROUTES.repair]
+  const settingsPages: string[] = [
+    ROUTES.settings,
+    ROUTES.bookingSettings,
+    ROUTES.administration,
+    ROUTES.accountBilling,
+  ]
+  const accountItems = [
+    {
+      title: t("settings"),
+      url: ROUTES.settings,
+      icon: <Settings2 className="text-slate-500" />,
+    },
+    {
+      title: t("portalTeam"),
+      url: ROUTES.administration,
+      icon: <ShieldCheck className="text-red-600" />,
+      permission: "users:view",
+    },
+    {
+      title: t("portalBilling"),
+      url: ROUTES.accountBilling,
+      icon: <CreditCard className="text-emerald-600" />,
+      permission: "settings:edit",
+    },
+  ].filter((item) => !item.permission || can(item.permission))
+  const portalSections = product
+    ? {
+        home: shownNav.filter(
+          (item) => !addonPages.includes(item.url) && !settingsPages.includes(item.url)
+        ),
+        addons: [
+          {
+            title: t("plugins"),
+            url: ROUTES.addons,
+            icon: <Puzzle className="text-indigo-500" />,
+          },
+          ...shownNav.filter((item) => item.url !== ROUTES.addons && addonPages.includes(item.url)),
+        ],
+        settings:
+          portal === "booking"
+            ? [
+                {
+                  title: t("bookingSettings"),
+                  url: ROUTES.bookingSettings,
+                  icon: <CalendarDays className="text-violet-600" />,
+                },
+                { ...accountItems[0], title: t("portalAccountSettings") },
+                ...accountItems.slice(1),
+              ]
+            : accountItems,
+      }
+    : null
+  // The part the page on screen belongs to: the one holding the longest address that leads it.
+  const within = (url: string) => pathname === url || pathname.startsWith(`${url}/`)
+  const sectionOfPage = (["home", "addons", "settings"] as const)
+    .flatMap((section) =>
+      (portalSections?.[section] ?? []).flatMap((item) => [
+        { section, url: item.url },
+        ...("items" in item && item.items
+          ? item.items.map((leaf) => ({ section, url: leaf.url }))
+          : []),
+      ])
+    )
+    .filter((entry) => within(entry.url))
+    .sort((a, b) => b.url.length - a.url.length)[0]?.section
+  const section = sectionOfPage ?? "home"
+  const sectionTabs = [
+    { key: "home" as const, label: t("home"), icon: <House className="size-[19px]" /> },
+    { key: "addons" as const, label: t("plugins"), icon: <Blocks className="size-[19px]" /> },
+    { key: "settings" as const, label: t("settings"), icon: <Settings className="size-[19px]" /> },
+  ]
+
   return (
     <div onMouseEnter={() => onHoverChange?.(true)} onMouseLeave={() => onHoverChange?.(false)}>
       <Sidebar
@@ -901,8 +981,39 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
               lets the rail scroll sideways; as a block it stays the rail's width. */}
           <ScrollArea className="h-full [&_[data-slot=scroll-area-viewport]>div]:block!">
             <div className="flex min-h-full flex-col">
+              {portalSections ? (
+                <div
+                  role="tablist"
+                  aria-label={product?.alt}
+                  dir={dir}
+                  className="mx-3 mt-3 grid grid-cols-3 gap-1 rounded-2xl bg-sidebar-accent/70 p-1 group-data-[collapsible=icon]:mx-1.5 group-data-[collapsible=icon]:grid-cols-1"
+                >
+                  {sectionTabs.map((tab) => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={section === tab.key}
+                      aria-label={tab.label}
+                      title={tab.label}
+                      onClick={() => {
+                        const first = portalSections[tab.key][0]
+                        if (first && section !== tab.key) router.push(first.url)
+                      }}
+                      className={cn(
+                        "flex h-10 items-center justify-center rounded-xl transition",
+                        section === tab.key
+                          ? "bg-background text-primary shadow-sm"
+                          : "text-muted-foreground hover:bg-background/60 hover:text-foreground"
+                      )}
+                    >
+                      {tab.icon}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
               <NavMain
-                items={shownNav}
+                items={portalSections ? portalSections[section] : shownNav}
                 // One or two apps with their own pages (the CRM alone, the CRM with WhatsApp):
                 // their pages laid open under each app's name; more keep their dropdowns.
                 openSections={

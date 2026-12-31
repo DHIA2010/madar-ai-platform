@@ -9,9 +9,11 @@ import { cn } from "@/lib/utils"
 import { ASSETS } from "@/constants/assets"
 import { ROUTES } from "@/constants/routes"
 
-import { MADAR_LOGIN_URL, MADAR_REGISTER_URL, MARKETING_NAV_LINKS } from "../marketing-constants"
+import { MARKETING_NAV_LINKS, type MarketingDoor, marketingDoorUrls } from "../marketing-constants"
 
-export function MarketingHeader() {
+// `door`: the page is about a product with doors of its own, and its sign-up and sign-in lead there.
+export function MarketingHeader({ door }: { door?: MarketingDoor | null } = {}) {
+  const { register: MADAR_REGISTER_URL, login: MADAR_LOGIN_URL } = marketingDoorUrls(door)
   const [isScrolled, setIsScrolled] = useState(false)
   const [isMenuOpen, setIsMenuOpen] = useState(false)
 
