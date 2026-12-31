@@ -40,6 +40,7 @@ const PAGES: Partial<
     allowed: [
       ROUTES.booking,
       ROUTES.loyalty,
+      ROUTES.accounting,
       ROUTES.customers,
       ROUTES.invoices,
       "/reports",

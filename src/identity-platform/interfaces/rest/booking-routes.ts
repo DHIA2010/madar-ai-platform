@@ -5,6 +5,7 @@ import {
   bookingActiveSchema,
   bookingImageSchema,
   bookingCouponSchema,
+  bookingPromotionSchema,
   bookingCreateSchema,
   bookingGiftCardSchema,
   bookingListQuerySchema,
@@ -344,6 +345,38 @@ export async function handleBookingRoute(input: {
     }
     if (method === "DELETE") {
       await service.extras.removeCoupon(org, couponMatch[1])
+      return send(200, { ok: true })
+    }
+  }
+  // Automatic offers.
+  if (path === "/promotions") {
+    if (method === "GET") {
+      requireView()
+      return send(200, { items: await service.extras.listPromotions(org) })
+    }
+    if (method === "POST") {
+      requireManage()
+      return send(
+        201,
+        await service.extras.createPromotion(org, bookingPromotionSchema.parse(await body()))
+      )
+    }
+  }
+  const promotionMatch = path.match(/^\/promotions\/([^/]+)$/)
+  if (promotionMatch) {
+    requireManage()
+    if (method === "PUT") {
+      return send(
+        200,
+        await service.extras.updatePromotion(
+          org,
+          promotionMatch[1],
+          bookingPromotionSchema.parse(await body())
+        )
+      )
+    }
+    if (method === "DELETE") {
+      await service.extras.removePromotion(org, promotionMatch[1])
       return send(200, { ok: true })
     }
   }

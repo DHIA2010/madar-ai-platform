@@ -342,6 +342,18 @@ export const bookingCouponSchema = z.object({
   isActive: z.boolean().default(true),
 })
 
+export const bookingPromotionSchema = z.object({
+  name: text(80).min(2),
+  kind: z.enum(["percent", "fixed"]),
+  value: z.number().positive().max(1_000_000),
+  maxDiscount: z.number().positive().max(1_000_000).nullable().default(null),
+  startsOn: day.nullable().default(null),
+  endsOn: day.nullable().default(null),
+  daysOfWeek: z.array(z.number().int().min(0).max(6)).max(7).default([]),
+  serviceIds: z.array(uuid).max(500).default([]),
+  isActive: z.boolean().default(true),
+})
+
 export const bookingGiftCardSchema = z.object({
   amount: z.number().positive().max(1_000_000),
   code: text(40).nullish(),

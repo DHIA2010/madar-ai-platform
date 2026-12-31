@@ -9,7 +9,6 @@ import { CheckCircle2, Lock } from "lucide-react"
 import { useForm } from "react-hook-form"
 
 import { cn } from "@/lib/utils"
-import { ROUTES } from "@/constants/routes"
 
 import { AppButton, AppForm, AppPasswordInput } from "@/components/app"
 
@@ -18,9 +17,13 @@ import { BrandLogo } from "@/features/business"
 import { useAuthRecovery } from "../hooks"
 import { type ResetPasswordFormValues, resetPasswordSchema } from "../validators"
 
+import { usePortalLogin } from "@/hooks/use-portal-door"
+
 type ResetPasswordFormProps = React.ComponentPropsWithoutRef<"div">
 
 export function ResetPasswordForm({ className, ...props }: ResetPasswordFormProps) {
+  // The sign-in page of this visitor's portal.
+  const signIn = usePortalLogin()
   const searchParams = useSearchParams()
   const token = searchParams.get("token") ?? ""
   const recovery = useAuthRecovery()
@@ -79,7 +82,7 @@ export function ResetPasswordForm({ className, ...props }: ResetPasswordFormProp
             asChild
             className="h-11 bg-gradient-to-l from-blue-600 to-sky-500 text-base font-semibold shadow-md shadow-blue-600/20 hover:from-blue-500 hover:to-sky-400"
           >
-            <Link href={ROUTES.login}>{t("goToLogin")}</Link>
+            <Link href={signIn}>{t("goToLogin")}</Link>
           </AppButton>
         </div>
       ) : (
@@ -118,7 +121,7 @@ export function ResetPasswordForm({ className, ...props }: ResetPasswordFormProp
 
           <p className="text-center text-sm text-slate-600">
             <Link
-              href={ROUTES.login}
+              href={signIn}
               className="font-semibold text-blue-600 underline-offset-4 hover:underline"
             >
               {t("backToLogin")}

@@ -255,7 +255,7 @@ export function LoginForm({ className, ...props }: React.ComponentPropsWithoutRe
           <Link
             href={
               invitationToken
-                ? `${ROUTES.register}?invitation=${encodeURIComponent(invitationToken)}`
+                ? `${PORTAL_DOORS[door].register}?invitation=${encodeURIComponent(invitationToken)}`
                 : zidInstallToken
                   ? `${ROUTES.register}?zidInstall=${encodeURIComponent(zidInstallToken)}`
                   : PORTAL_DOORS[door].register

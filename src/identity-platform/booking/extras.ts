@@ -10,7 +10,8 @@ import type { LoyaltyService } from "../loyalty/service"
 // itself, so what a customer is shown is what they are charged.
 //
 // How a price is reached, in order: the chosen option's price (or the service's own) for each
-// person, plus the add-ons -- the subtotal. A coupon takes its discount off that. Points spent
+// person, plus the add-ons -- the subtotal. An automatic offer running on the day of the visit
+// takes its discount off that by itself, then a coupon takes its own off what is left. Points spent
 // take more off. A gift card then pays what it can of the rest. A package or membership instead
 // covers the whole visit: nothing else applies and nothing is owed.
 
@@ -87,6 +88,28 @@ export interface CouponView {
   isActive: boolean
 }
 export type CouponInput = Omit<CouponView, "id" | "usedCount">
+
+// An automatic offer: a discount that needs no code (see `quote`).
+export interface PromotionView {
+  id: string
+  name: string
+  kind: "percent" | "fixed"
+  // A percentage, or an amount off each person's visit.
+  value: number
+  maxDiscount: number | null
+  // The days of the visit it runs on.
+  startsOn: string | null
+  endsOn: string | null
+  // 0 is Sunday. Empty means every day of the week.
+  daysOfWeek: number[]
+  // Empty means every service.
+  serviceIds: string[]
+  isActive: boolean
+  // How it has done: the bookings it discounted (cancelled ones left out) and what it took off.
+  bookingCount: number
+  discountTotal: number
+}
+export type PromotionInput = Omit<PromotionView, "id" | "bookingCount" | "discountTotal">
 
 export interface GiftCardView {
   id: string
@@ -176,12 +199,69 @@ export interface Quote {
   subtotal: number
   discount: number
   coupon: { id: string; code: string } | null
+  // The automatic offer that applied, and its part of `discount`.
+  promotion: { id: string; name: string } | null
+  promotionDiscount: number
   loyaltyPoints: number
   loyaltyDiscount: number
   gift: { id: string; code: string } | null
   giftAmount: number
   customerPlanId: string | null
   total: number
+}
+
+const mapPromotion = (row: Row): PromotionView => ({
+  id: String(row.id),
+  name: String(row.name),
+  kind: row.kind === "fixed" ? "fixed" : "percent",
+  value: Number(row.value),
+  maxDiscount: row.max_discount === null ? null : Number(row.max_discount),
+  startsOn: dayText(row.starts_on),
+  endsOn: dayText(row.ends_on),
+  daysOfWeek: parseJsonList<number>(row.days_of_week).map(Number),
+  serviceIds: list(row.service_ids),
+  isActive: row.is_active === true,
+  bookingCount: Number(row.booking_count ?? 0),
+  discountTotal: Number(row.discount_total ?? 0),
+})
+
+// Whether an offer runs for this service on this day of visit.
+const promotionRuns = (offer: PromotionView, serviceId: string, day: string) =>
+  offer.isActive &&
+  (offer.serviceIds.length === 0 || offer.serviceIds.includes(serviceId)) &&
+  (offer.startsOn === null || offer.startsOn <= day) &&
+  (offer.endsOn === null || offer.endsOn >= day) &&
+  (offer.daysOfWeek.length === 0 ||
+    offer.daysOfWeek.includes(new Date(`${day}T00:00:00.000Z`).getUTCDay()))
+
+// The offer a service wears on the public page before a day is chosen: of those already running
+// for it, the one that takes most off its price.
+export function shownPromotion(
+  offers: PromotionView[],
+  serviceId: string,
+  price: number,
+  today: string
+): PromotionView | null {
+  return (
+    offers
+      .filter(
+        (offer) =>
+          offer.isActive &&
+          (offer.serviceIds.length === 0 || offer.serviceIds.includes(serviceId)) &&
+          (offer.startsOn === null || offer.startsOn <= today) &&
+          (offer.endsOn === null || offer.endsOn >= today)
+      )
+      .map((offer) => ({ offer, amount: promotionAmount(offer, price, 1) }))
+      .filter((entry) => entry.amount > 0)
+      .sort((a, b) => b.amount - a.amount)[0]?.offer ?? null
+  )
+}
+
+// What an offer takes off a subtotal for this many people.
+function promotionAmount(offer: PromotionView, subtotal: number, partySize: number) {
+  let amount = offer.kind === "percent" ? (subtotal * offer.value) / 100 : offer.value * partySize
+  if (offer.maxDiscount !== null) amount = Math.min(amount, offer.maxDiscount)
+  return money(Math.min(amount, subtotal))
 }
 
 const mapCoupon = (row: Row): CouponView => ({
@@ -320,6 +400,107 @@ export class BookingExtras {
       organizationId,
       id,
     ])
+  }
+
+  // ---- Automatic offers ----
+
+  async listPromotions(organizationId: string): Promise<PromotionView[]> {
+    const result = await this.db.query<Row>(
+      `SELECT * FROM booking_promotions WHERE organization_id = $1 ORDER BY created_at DESC`,
+      [organizationId]
+    )
+    if (result.rows.length === 0) return []
+    const used = await this.db.query<Row>(
+      `SELECT promotion_id, status, promotion_discount FROM bookings
+        WHERE organization_id = $1 AND promotion_id IS NOT NULL`,
+      [organizationId]
+    )
+    return result.rows.map((row) => {
+      const mine = used.rows.filter(
+        (booking) => booking.promotion_id === row.id && booking.status !== "cancelled"
+      )
+      return mapPromotion({
+        ...row,
+        booking_count: mine.length,
+        discount_total: money(
+          mine.reduce((total, booking) => total + Number(booking.promotion_discount ?? 0), 0)
+        ),
+      })
+    })
+  }
+
+  private async promotion(organizationId: string, id: string): Promise<PromotionView> {
+    const found = (await this.listPromotions(organizationId)).find((entry) => entry.id === id)
+    if (!found) throw notFound("Offer")
+    return found
+  }
+
+  private promotionValues(input: PromotionInput) {
+    if (input.kind === "percent" && input.value > 100) {
+      throw invalid("BOOKING_COUPON_PERCENT", "A percentage discount cannot be above 100.")
+    }
+    if (input.startsOn && input.endsOn && input.endsOn < input.startsOn) {
+      throw invalid("BOOKING_OFFER_DATES", "The offer ends before it starts.")
+    }
+    return [
+      input.name.trim(),
+      input.kind,
+      input.value,
+      input.kind === "percent" ? (input.maxDiscount ?? null) : null,
+      input.startsOn ?? null,
+      input.endsOn ?? null,
+      JSON.stringify([...new Set(input.daysOfWeek ?? [])].sort()),
+      JSON.stringify(input.serviceIds ?? []),
+      input.isActive,
+    ]
+  }
+
+  async createPromotion(organizationId: string, input: PromotionInput): Promise<PromotionView> {
+    const id = randomUUID()
+    await this.db.query(
+      `INSERT INTO booking_promotions
+         (id, organization_id, name, kind, value, max_discount, starts_on, ends_on, days_of_week,
+          service_ids, is_active)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11)`,
+      [id, organizationId, ...this.promotionValues(input)]
+    )
+    return this.promotion(organizationId, id)
+  }
+
+  async updatePromotion(
+    organizationId: string,
+    id: string,
+    input: PromotionInput
+  ): Promise<PromotionView> {
+    await this.promotion(organizationId, id)
+    await this.db.query(
+      `UPDATE booking_promotions SET
+         name = $3, kind = $4, value = $5, max_discount = $6, starts_on = $7, ends_on = $8,
+         days_of_week = $9::jsonb, service_ids = $10::jsonb, is_active = $11
+       WHERE organization_id = $1 AND id = $2`,
+      [organizationId, id, ...this.promotionValues(input)]
+    )
+    return this.promotion(organizationId, id)
+  }
+
+  // Bookings it already discounted keep their price and its name.
+  async removePromotion(organizationId: string, id: string): Promise<void> {
+    await this.promotion(organizationId, id)
+    await this.db.query(`DELETE FROM booking_promotions WHERE organization_id = $1 AND id = $2`, [
+      organizationId,
+      id,
+    ])
+  }
+
+  // The offers a customer can still get, for the public page: running now or later.
+  async openPromotions(organizationId: string): Promise<PromotionView[]> {
+    const today = this.today()
+    const result = await this.db.query<Row>(
+      `SELECT * FROM booking_promotions WHERE organization_id = $1 AND is_active = true
+        ORDER BY created_at DESC`,
+      [organizationId]
+    )
+    return result.rows.map(mapPromotion).filter((offer) => !offer.endsOn || offer.endsOn >= today)
   }
 
   // ---- Gift cards ----
@@ -621,6 +802,8 @@ export class BookingExtras {
       subtotal,
       discount: 0,
       coupon: null,
+      promotion: null,
+      promotionDiscount: 0,
       loyaltyPoints: 0,
       loyaltyDiscount: 0,
       gift: null,
@@ -648,6 +831,19 @@ export class BookingExtras {
       }
       return { ...quote, customerPlanId: held.id, discount: subtotal, total: 0 }
     }
+
+    // The automatic offer running on the day of the visit: the one that takes most off.
+    const running = (await this.openPromotions(organizationId))
+      .filter((offer) => promotionRuns(offer, service.id, input.day))
+      .map((offer) => ({ offer, amount: promotionAmount(offer, subtotal, input.partySize) }))
+      .sort((a, b) => b.amount - a.amount)[0]
+    if (running && running.amount > 0) {
+      quote.promotion = { id: running.offer.id, name: running.offer.name }
+      quote.promotionDiscount = running.amount
+      quote.discount = running.amount
+    }
+    // What a coupon works on: the price after the offer.
+    const offered = money(subtotal - quote.promotionDiscount)
 
     if (input.couponCode?.trim()) {
       const code = normalizeCode(input.couponCode)
@@ -682,9 +878,9 @@ export class BookingExtras {
         const mine = counted.filter((row) => me.length > 0 && key(row.customer_phone) === me).length
         if (mine >= found.perCustomerLimit) throw refuse("customer")
       }
-      let discount = found.kind === "percent" ? (subtotal * found.value) / 100 : found.value
+      let discount = found.kind === "percent" ? (offered * found.value) / 100 : found.value
       if (found.maxDiscount !== null) discount = Math.min(discount, found.maxDiscount)
-      quote.discount = money(Math.min(discount, subtotal))
+      quote.discount = money(quote.promotionDiscount + Math.min(discount, offered))
       quote.coupon = { id: found.id, code: found.code }
     }
     let due = money(subtotal - quote.discount)

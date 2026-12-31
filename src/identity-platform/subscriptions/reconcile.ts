@@ -101,3 +101,55 @@ export async function reconcileSubscriptionsFromSettings(db: PostgresDatabase): 
   }
   return created
 }
+
+// Accounting came to the booking package on 31 December 2026 (INCLUDED_APPLICATIONS). A new trial
+// or payment opens it by itself; this opens it, once per environment, for the organizations whose
+// booking subscription was already running: on until that subscription ends, a trial's end
+// carried over. One that already has Accounting some other way is left as it is. Done here rather
+// than in a migration because pg-mem cannot build the settings change in SQL. Safe to run from
+// several backend tasks at once: the change is the same whoever makes it.
+const BOOKING_ACCOUNTING_LAUNCH = "booking_accounting"
+export async function openAccountingForRunningBookings(db: PostgresDatabase): Promise<number> {
+  const done = await db.query("SELECT key FROM platform_launches WHERE key = $1", [
+    BOOKING_ACCOUNTING_LAUNCH,
+  ])
+  if (done.rows.length > 0) return 0
+  const running = await db.query<{
+    organization_id: string
+    status: string
+    trial_ends_at: unknown
+  }>(
+    `SELECT organization_id, status, trial_ends_at FROM organization_subscriptions
+      WHERE application = 'booking' AND status IN ('trial', 'active')`
+  )
+  let opened = 0
+  for (const row of running.rows) {
+    const found = await db.query<{ settings: Record<string, unknown> | null }>(
+      "SELECT settings FROM organizations WHERE id = $1 AND deleted_at IS NULL",
+      [row.organization_id]
+    )
+    if (found.rows.length === 0) continue
+    const settings = found.rows[0].settings ?? {}
+    if (settings.accountingEnabled === true) continue
+    const trialEndsAt =
+      row.status === "trial" && row.trial_ends_at
+        ? new Date(
+            row.trial_ends_at instanceof Date ? row.trial_ends_at : String(row.trial_ends_at)
+          ).toISOString()
+        : ""
+    await db.query("UPDATE organizations SET settings = $2::jsonb WHERE id = $1", [
+      row.organization_id,
+      JSON.stringify({
+        ...settings,
+        accountingEnabled: true,
+        accountingTrialEndsAt: trialEndsAt,
+        ...(trialEndsAt ? { accountingTrialUsed: true } : {}),
+      }),
+    ])
+    opened += 1
+  }
+  await db.query("INSERT INTO platform_launches (key) VALUES ($1) ON CONFLICT (key) DO NOTHING", [
+    BOOKING_ACCOUNTING_LAUNCH,
+  ])
+  return opened
+}

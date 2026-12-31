@@ -9,18 +9,23 @@ import type { Portal } from "./use-portal"
 // Each portal has its own doors: the pages a visitor sees before signing in (sign up, sign in,
 // password reset) wear the portal's name and colour. The app cannot know the portal before
 // sign-in, so it goes by the door the visitor came through: Madar Booking's own addresses
-// (/auth/booking/...) and links carrying ?product=booking, and the device remembers it
-// afterwards. A device last used by an account of another portal follows that account (see
-// admin-layout).
+// (/auth/booking/...), Madar One's own sign-in and sign-up addresses, and links carrying
+// ?product=..., and the device remembers it afterwards for the pages every portal shares
+// (password reset, email confirmation) and for where a signed-out visitor is sent. A device last
+// used by an account of another portal follows that account (see portal-shell).
 
 const KEY = "madar-portal-door"
 const listeners = new Set<() => void>()
 
 function fromLink(): Portal | null {
   try {
-    if (window.location.pathname.startsWith("/auth/booking")) return "booking"
     const product = new URLSearchParams(window.location.search).get("product")
-    return product === "booking" ? "booking" : product === "one" ? "one" : null
+    if (product === "booking" || product === "one") return product
+    const path = window.location.pathname.replace(/\/+$/, "")
+    if (path.startsWith("/auth/booking")) return "booking"
+    // Madar One's own addresses are Madar One's, whatever this device opened last: a portal's
+    // name on another portal's address leaves its accounts with no page to sign in at.
+    return path === ROUTES.login || path === ROUTES.register ? "one" : null
   } catch {
     return null
   }
@@ -85,4 +90,20 @@ export function usePortalDoorForStaff(): boolean {
 export const PORTAL_DOORS: Record<Portal, { login: string; register: string }> = {
   one: { login: ROUTES.login, register: ROUTES.register },
   booking: { login: ROUTES.bookingLogin, register: ROUTES.bookingRegister },
+}
+
+// The sign-in page of the door this visitor is at (for the links back to it).
+export function usePortalLogin(): string {
+  return PORTAL_DOORS[usePortalDoor()].login
+}
+
+// Where a visitor who is signed out of a page of the app is sent to sign in: the portal this
+// device was last used in (Madar's own staff console has no portal).
+export function signInPathFrom(pathname: string): string {
+  if (pathname.startsWith(ROUTES.madarAdmin)) return ROUTES.login
+  try {
+    return PORTAL_DOORS[window.localStorage.getItem(KEY) === "booking" ? "booking" : "one"].login
+  } catch {
+    return ROUTES.login
+  }
 }

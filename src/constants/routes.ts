@@ -96,6 +96,7 @@ export const ROUTES = {
   bookingResources: "/booking/resources",
   bookingWaitlist: "/booking/waitlist",
   bookingOffers: "/booking/offers",
+  bookingPromotions: "/booking/promotions",
   bookingPlans: "/booking/plans",
   bookingReviews: "/booking/reviews",
   bookingSettings: "/booking/settings",

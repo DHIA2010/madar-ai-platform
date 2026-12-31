@@ -164,7 +164,7 @@ export function SignupForm({ className, ...props }: React.ComponentPropsWithoutR
   })
 
   const signInHref = invitationToken
-    ? `${ROUTES.login}?invitation=${encodeURIComponent(invitationToken)}`
+    ? `${PORTAL_DOORS[door].login}?invitation=${encodeURIComponent(invitationToken)}`
     : zidInstallToken
       ? `${ROUTES.login}?zidInstall=${encodeURIComponent(zidInstallToken)}`
       : PORTAL_DOORS[door].login

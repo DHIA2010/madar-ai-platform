@@ -253,10 +253,16 @@ export function BookingDetails({
               {[
                 t("before", { amount: format.money(booking.subtotal) }),
                 booking.customerPlanId ? t("byPlan") : null,
-                !booking.customerPlanId && booking.discount > 0
+                !booking.customerPlanId && booking.promotionDiscount > 0
+                  ? t("byOffer", {
+                      name: booking.promotionName ?? "",
+                      amount: format.money(booking.promotionDiscount),
+                    })
+                  : null,
+                !booking.customerPlanId && booking.discount > booking.promotionDiscount
                   ? t("byCoupon", {
                       code: booking.couponCode ?? "",
-                      amount: format.money(booking.discount),
+                      amount: format.money(booking.discount - booking.promotionDiscount),
                     })
                   : null,
                 booking.loyaltyDiscount > 0

@@ -1935,3 +1935,134 @@ describe("the Booking app: the customer's account", () => {
     ).toBe(404)
   })
 })
+
+describe("the Booking app: automatic offers", () => {
+  it("takes the best running offer off the price by itself, with a coupon on top", async () => {
+    const { token } = await signIn("booking-offers@madar.test", "Offers")
+    const { haircut, beard, sami } = await salon(token)
+    await call("PUT", "/v1/booking/settings", token, { slug: "offer-spa", onlineEnabled: true })
+    const otherDay = new Date(new Date(`${DAY}T00:00:00Z`).getTime() + 86_400_000)
+      .toISOString()
+      .slice(0, 10)
+
+    // A quarter off everything on the visit's weekday, and 30 off a haircut on any day.
+    const quarter = (
+      await call("POST", "/v1/booking/promotions", token, {
+        name: "عرض اليوم",
+        kind: "percent",
+        value: 25,
+        daysOfWeek: [WEEKDAY],
+      })
+    ).body
+    expect(quarter).toMatchObject({ name: "عرض اليوم", isActive: true, bookingCount: 0 })
+    expect(
+      (
+        await call("POST", "/v1/booking/promotions", token, {
+          name: "أكثر من الكل",
+          kind: "percent",
+          value: 120,
+        })
+      ).body.code
+    ).toBe("BOOKING_COUPON_PERCENT")
+    const quote = (serviceId: string, date: string, couponCode?: string) =>
+      call("POST", "/v1/booking/quote", token, { serviceId, date, couponCode })
+
+    expect((await quote(haircut.id, DAY)).body).toMatchObject({
+      subtotal: 80,
+      discount: 20,
+      promotionDiscount: 20,
+      promotion: { id: quarter.id, name: "عرض اليوم" },
+      total: 60,
+    })
+    // Another day of the week: no offer.
+    expect((await quote(haircut.id, otherDay)).body).toMatchObject({
+      discount: 0,
+      promotion: null,
+      total: 80,
+    })
+
+    const thirty = (
+      await call("POST", "/v1/booking/promotions", token, {
+        name: "عرض القص",
+        kind: "fixed",
+        value: 30,
+        serviceIds: [haircut.id],
+      })
+    ).body
+    // The one that takes most off wins, and the other service keeps the first offer.
+    expect((await quote(haircut.id, DAY)).body).toMatchObject({
+      promotionDiscount: 30,
+      promotion: { name: "عرض القص" },
+      total: 50,
+    })
+    expect((await quote(beard.id, DAY)).body).toMatchObject({ promotionDiscount: 7.5, total: 22.5 })
+
+    // A coupon works on what is left after the offer: a tenth of 50.
+    await call("POST", "/v1/booking/coupons", token, { code: "TENTH", kind: "percent", value: 10 })
+    expect((await quote(haircut.id, DAY, "TENTH")).body).toMatchObject({
+      discount: 35,
+      promotionDiscount: 30,
+      total: 45,
+    })
+
+    // The customer on the public page gets the same, and the service wears its offer.
+    const page = (await call("GET", "/v1/public/booking/pages/offer-spa")).body
+    expect(
+      page.services.find((service: { id: string }) => service.id === haircut.id).offer
+    ).toMatchObject({ name: "عرض القص", kind: "fixed", value: 30, daysOfWeek: [] })
+    // The other service wears the one offer that covers it, with the days it is for.
+    expect(
+      page.services.find((service: { id: string }) => service.id === beard.id).offer
+    ).toMatchObject({ name: "عرض اليوم", kind: "percent", value: 25, daysOfWeek: [WEEKDAY] })
+    expect(
+      (
+        await call("POST", "/v1/public/booking/pages/offer-spa/quote", undefined, {
+          serviceId: haircut.id,
+          date: DAY,
+        })
+      ).body
+    ).toMatchObject({ promotionDiscount: 30, total: 50 })
+
+    const booking = (
+      await book(token, {
+        serviceId: haircut.id,
+        providerId: sami.id,
+        startsAt: at("10:00"),
+        couponCode: "TENTH",
+      })
+    ).body
+    expect(booking).toMatchObject({
+      price: 45,
+      discount: 35,
+      promotionName: "عرض القص",
+      promotionDiscount: 30,
+      couponCode: "TENTH",
+    })
+    const listed = async () =>
+      (await call("GET", "/v1/booking/promotions", token)).body.items.find(
+        (entry: { id: string }) => entry.id === thirty.id
+      )
+    expect(await listed()).toMatchObject({ bookingCount: 1, discountTotal: 30 })
+
+    // A cancelled booking is not counted, a stopped offer no longer applies, and a deleted one
+    // leaves the bookings it discounted as they were.
+    await call("POST", `/v1/booking/bookings/${booking.id}/status`, token, { status: "cancelled" })
+    expect(await listed()).toMatchObject({ bookingCount: 0, discountTotal: 0 })
+    const stopped = await call("PUT", `/v1/booking/promotions/${thirty.id}`, token, {
+      name: "عرض القص",
+      kind: "fixed",
+      value: 30,
+      serviceIds: [haircut.id],
+      isActive: false,
+    })
+    expect(stopped.body.isActive).toBe(false)
+    expect((await quote(haircut.id, DAY)).body).toMatchObject({
+      promotionDiscount: 20,
+      promotion: { name: "عرض اليوم" },
+    })
+    expect((await call("DELETE", `/v1/booking/promotions/${thirty.id}`, token)).status).toBe(200)
+    expect(
+      (await call("GET", `/v1/booking/bookings/${booking.id}`, token)).body.promotionName
+    ).toBe("عرض القص")
+  })
+})

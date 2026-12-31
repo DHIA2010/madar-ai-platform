@@ -11,6 +11,8 @@ import { useWorkspace } from "@/features/workspace"
 
 import { useAuth } from "../hooks"
 
+import { signInPathFrom } from "@/hooks/use-portal-door"
+
 interface ProtectedRouteProps {
   children: React.ReactNode
   redirectTo?: string
@@ -22,7 +24,7 @@ interface ProtectedRouteProps {
 
 export function ProtectedRoute({
   children,
-  redirectTo = ROUTES.login,
+  redirectTo,
   requireWorkspace = false,
   requirePlatformAdmin = false,
 }: ProtectedRouteProps) {
@@ -40,8 +42,10 @@ export function ProtectedRoute({
       // login page: the error redirect landed here first, then this replace wiped it.
       const query = searchParams.toString()
       const current = `${pathname}${query ? `?${query}` : ""}`
-      const separator = redirectTo.includes("?") ? "&" : "?"
-      router.replace(`${redirectTo}${separator}next=${encodeURIComponent(current)}`)
+      // Each portal's accounts sign in at their own page.
+      const signIn = redirectTo ?? signInPathFrom(pathname)
+      const separator = signIn.includes("?") ? "&" : "?"
+      router.replace(`${signIn}${separator}next=${encodeURIComponent(current)}`)
     }
   }, [authStatus, redirectTo, router, pathname, searchParams])
 

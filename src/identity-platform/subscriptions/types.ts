@@ -32,8 +32,9 @@ export type PurchasableApplication = (typeof PURCHASABLE_APPLICATIONS)[number]
 export const BUSINESS_TRIAL_DAYS = 14
 
 // Applications that come with another application's subscription, at no extra charge: Booking
-// is sold as one package that also opens Loyalty. It is switched on with it, tried with its free
-// trial, and switched off when it ends unless the customer also has it some other way.
+// is sold as one package that also opens Loyalty and Accounting (the books of its invoices; added
+// 31 December 2026 for Madar Booking). They are switched on with it, tried with its free trial,
+// and switched off when it ends unless the customer also has them some other way.
 //
 // The cashier does not come with Booking (decided 22 November 2026, after a day of it doing so):
 // Booking gets only the invoices side of it -- a finished visit's tax invoice, the invoices list
@@ -41,7 +42,7 @@ export const BUSINESS_TRIAL_DAYS = 14
 export const INCLUDED_APPLICATIONS: Partial<
   Record<SubscriptionApplication, SubscriptionApplication[]>
 > = {
-  booking: ["loyalty"],
+  booking: ["loyalty", "accounting"],
 }
 
 // The organizations.settings flags a purchase of `application` switches on.

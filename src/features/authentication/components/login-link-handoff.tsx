@@ -7,11 +7,11 @@ import { useTranslations } from "next-intl"
 import { Link2 } from "lucide-react"
 
 import { ASSETS } from "@/constants/assets"
-import { ROUTES } from "@/constants/routes"
 
 import { AppCard } from "@/components/app"
 
 import { useApplicationServices } from "@/application"
+import { usePortalLogin } from "@/hooks/use-portal-door"
 
 // The workspace store persists the last selected organization/workspace ("workspace-context") --
 // left in place, a browser that was signed in to another account restores *that* account's
@@ -34,6 +34,8 @@ interface LoginLinkHandoffProps {
 // hard-navigates on, so AuthProvider restores the new session on a fresh page load (same as
 // ZidAutoLoginHandoff).
 export function LoginLinkHandoff({ token }: LoginLinkHandoffProps) {
+  // The sign-in page of this visitor's portal.
+  const signIn = usePortalLogin()
   const t = useTranslations("auth.loginLink")
   const { authenticationApplicationService } = useApplicationServices()
   const [failed, setFailed] = useState(false)
@@ -78,7 +80,7 @@ export function LoginLinkHandoff({ token }: LoginLinkHandoffProps) {
                 subtitle={t("errorDescription")}
                 icon={<Link2 className="h-6 w-6" />}
               >
-                <Link href={ROUTES.login} className="text-sm font-medium text-violet-600 underline">
+                <Link href={signIn} className="text-sm font-medium text-violet-600 underline">
                   {t("goToLogin")}
                 </Link>
               </AppCard>

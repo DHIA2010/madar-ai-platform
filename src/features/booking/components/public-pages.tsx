@@ -981,10 +981,16 @@ export function PublicBookingPageView({ slug }: { slug: string }) {
                       <dt>{t("price.before")}</dt>
                       <dd>{format.money(quote.subtotal)}</dd>
                     </div>
-                    {quote.discount > 0 ? (
+                    {quote.promotion && quote.promotionDiscount > 0 ? (
+                      <div className="flex justify-between font-semibold text-[#137a41]">
+                        <dt>{t("price.offer", { name: quote.promotion.name })}</dt>
+                        <dd>−{format.money(quote.promotionDiscount)}</dd>
+                      </div>
+                    ) : null}
+                    {quote.discount > quote.promotionDiscount ? (
                       <div className="flex justify-between">
                         <dt>{t("price.coupon")}</dt>
-                        <dd>−{format.money(quote.discount)}</dd>
+                        <dd>−{format.money(quote.discount - quote.promotionDiscount)}</dd>
                       </div>
                     ) : null}
                     {quote.giftAmount > 0 ? (

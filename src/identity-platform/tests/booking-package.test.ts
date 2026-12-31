@@ -1,9 +1,9 @@
 // @vitest-environment node
 //
 // Booking is sold as one package that also opens Loyalty (migration 180, subscriptions/types.ts's
-// INCLUDED_APPLICATIONS): it is switched on with it, tried with its free trial, switched off with
-// it unless the customer has it some other way, and never given a subscription of its own for
-// being on. From the cashier it gets only the invoices side (migration 185, app-access.ts).
+// INCLUDED_APPLICATIONS) and Accounting (31 December 2026): they are switched on with it, tried
+// with its free trial, switched off with it unless the customer has them some other way, and
+// never given a subscription of their own for being on. From the cashier it gets only the invoices side (migration 185, app-access.ts).
 
 import { randomUUID } from "node:crypto"
 
@@ -21,24 +21,33 @@ import {
 } from "../subscriptions/activation"
 import { BRANCH_APPLICATIONS } from "../subscriptions/branches"
 import { loadOrganizationEntitlements } from "../subscriptions/entitlements"
-import { reconcileSubscriptionsFromSettings } from "../subscriptions/reconcile"
+import {
+  openAccountingForRunningBookings,
+  reconcileSubscriptionsFromSettings,
+} from "../subscriptions/reconcile"
 import { enabledSettingsKeysFor } from "../subscriptions/types"
 
 describe("the Booking package", () => {
-  it("covers Loyalty but not the cashier, and only Booking brings anything", () => {
-    expect(applicationsCoveredBy("booking")).toEqual(["booking", "loyalty"])
+  it("covers Loyalty and Accounting but not the cashier, and only Booking brings anything", () => {
+    expect(applicationsCoveredBy("booking")).toEqual(["booking", "loyalty", "accounting"])
     expect(applicationsCoveredBy("pos")).toEqual(["pos"])
     expect(applicationsCoveredBy("loyalty")).toEqual(["loyalty"])
-    expect(enabledSettingsKeysFor("booking")).toEqual(["bookingEnabled", "loyaltyEnabled"])
+    expect(enabledSettingsKeysFor("booking")).toEqual([
+      "bookingEnabled",
+      "loyaltyEnabled",
+      "accountingEnabled",
+    ])
     expect(BRANCH_APPLICATIONS).toContain("booking")
   })
 
-  it("switches both on when paid, clearing any trial marker", () => {
+  it("switches them all on when paid, clearing any trial marker", () => {
     expect(activationSettingsPatch("booking", null)).toEqual({
       bookingEnabled: true,
       bookingTrialEndsAt: "",
       loyaltyEnabled: true,
       loyaltyTrialEndsAt: "",
+      accountingEnabled: true,
+      accountingTrialEndsAt: "",
     })
   })
 
@@ -46,19 +55,27 @@ describe("the Booking package", () => {
     expect(deactivationSettingsPatch("booking", new Set())).toEqual({
       bookingEnabled: false,
       loyaltyEnabled: false,
+      accountingEnabled: false,
     })
     // They also pay for Loyalty on its own: it stays.
     expect(deactivationSettingsPatch("booking", new Set(["loyalty"] as const))).toEqual({
       bookingEnabled: false,
+      accountingEnabled: false,
     })
   })
 
-  it("tries Loyalty along with a Booking trial, and leaves the cashier alone", () => {
+  it("tries Loyalty and Accounting along with a Booking trial, and leaves the cashier alone", () => {
     const endsAt = "2026-12-01T00:00:00.000Z"
+    const accounting = {
+      accountingEnabled: true,
+      accountingTrialEndsAt: endsAt,
+      accountingTrialUsed: true,
+    }
     expect(includedTrialSettingsPatch({}, "booking", endsAt)).toEqual({
       loyaltyEnabled: true,
       loyaltyTrialEndsAt: endsAt,
       loyaltyTrialUsed: true,
+      ...accounting,
     })
     // A Loyalty trial ending later is not cut short; one ending sooner runs to the Booking
     // trial's end.
@@ -68,14 +85,19 @@ describe("the Booking package", () => {
         "booking",
         endsAt
       )
-    ).toEqual({})
+    ).toEqual(accounting)
     expect(
       includedTrialSettingsPatch(
         { loyaltyEnabled: true, loyaltyTrialEndsAt: "2026-11-25T00:00:00.000Z" },
         "booking",
         endsAt
       )
-    ).toEqual({ loyaltyEnabled: true, loyaltyTrialEndsAt: endsAt, loyaltyTrialUsed: true })
+    ).toEqual({
+      loyaltyEnabled: true,
+      loyaltyTrialEndsAt: endsAt,
+      loyaltyTrialUsed: true,
+      ...accounting,
+    })
     // No other app brings anything with it.
     expect(includedTrialSettingsPatch({}, "pos", endsAt)).toEqual({})
   })
@@ -159,8 +181,8 @@ describe("the Booking package in the database", () => {
       .map((row) => row.application)
       .sort()
 
-  it("gives Loyalty no subscription of its own for coming with Booking", async () => {
-    const on = { bookingEnabled: true, loyaltyEnabled: true }
+  it("gives Loyalty and Accounting no subscription of their own for coming with Booking", async () => {
+    const on = { bookingEnabled: true, loyaltyEnabled: true, accountingEnabled: true }
     const withBooking = await organization(on)
     await subscription(withBooking, "booking", "active")
     // Switched on some older way, with nothing recorded: these still get their rows.
@@ -170,6 +192,43 @@ describe("the Booking package in the database", () => {
 
     expect(await applicationsOf(withBooking)).toEqual(["booking"])
     expect(await applicationsOf(older)).toEqual(["loyalty", "pos"])
+  })
+
+  it("opens Accounting once for the bookings already running, and for no one else", async () => {
+    const settingsOf = async (id: string) =>
+      (
+        await database.query<{ settings: Record<string, unknown> }>(
+          "select settings from organizations where id = $1",
+          [id]
+        )
+      ).rows[0].settings
+    const paying = await organization({ bookingEnabled: true, loyaltyEnabled: true })
+    await subscription(paying, "booking", "active")
+    const trying = await organization({ bookingEnabled: true })
+    await subscription(trying, "booking", "trial")
+    const cashierOnly = await organization({ posEnabled: true })
+    await subscription(cashierOnly, "pos", "active")
+
+    expect(await openAccountingForRunningBookings(database)).toBe(2)
+    expect(await settingsOf(paying)).toMatchObject({
+      accountingEnabled: true,
+      accountingTrialEndsAt: "",
+      loyaltyEnabled: true,
+    })
+    // On trial until the booking trial ends.
+    const tried = await settingsOf(trying)
+    expect(tried.accountingEnabled).toBe(true)
+    expect(new Date(String(tried.accountingTrialEndsAt)).getTime()).toBeGreaterThan(Date.now())
+    expect((await settingsOf(cashierOnly)).accountingEnabled).toBeUndefined()
+    // It comes with Booking: no subscription of its own.
+    await reconcileSubscriptionsFromSettings(database)
+    expect(await applicationsOf(paying)).toEqual(["booking"])
+
+    // Once only: an account that later has it switched off keeps it off.
+    const later = await organization({ bookingEnabled: true })
+    await subscription(later, "booking", "active")
+    expect(await openAccountingForRunningBookings(database)).toBe(0)
+    expect((await settingsOf(later)).accountingEnabled).toBeUndefined()
   })
 
   it("opens roles and reports, not the cashier's extras, during a Booking trial", async () => {

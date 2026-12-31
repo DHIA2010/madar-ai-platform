@@ -110,8 +110,31 @@ function ServiceRow({ service, onPick }: { service: Service; onPick: () => void 
             </span>
           ) : null}
         </span>
+        {service.offer && service.offer.daysOfWeek.length > 0 ? (
+          <span className="mt-1 block text-[12px] font-bold text-[#be123c]">
+            {t("offerDays", {
+              days: [6, 0, 1, 2, 3, 4, 5]
+                .filter((day) => service.offer?.daysOfWeek.includes(day))
+                .map((day) => format.weekday(day))
+                .join("، "),
+            })}
+          </span>
+        ) : null}
       </span>
       <span className="flex shrink-0 flex-col items-end gap-2">
+        {service.offer ? (
+          <span
+            className="rounded-full bg-[#fff1f2] px-2.5 py-1 text-[11.5px] font-extrabold text-[#be123c]"
+            title={service.offer.name}
+          >
+            {t("offer", {
+              value:
+                service.offer.kind === "percent"
+                  ? `${service.offer.value}%`
+                  : format.money(service.offer.value),
+            })}
+          </span>
+        ) : null}
         <span className="text-[15px] font-black text-[#101828]">{price}</span>
         <span className="inline-flex h-9 items-center gap-1 rounded-full bg-[var(--bk-accent)] px-4 text-[13px] font-extrabold text-white transition group-hover:brightness-95">
           {t("book")}

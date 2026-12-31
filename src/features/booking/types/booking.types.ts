@@ -199,6 +199,9 @@ export interface Booking {
   subtotal: number
   discount: number
   couponCode: string | null
+  // The automatic offer that applied, and its part of the discount.
+  promotionName: string | null
+  promotionDiscount: number
   giftAmount: number
   loyaltyPoints: number
   loyaltyDiscount: number
@@ -247,6 +250,9 @@ export interface BookingQuote {
   subtotal: number
   discount: number
   coupon: { id: string; code: string } | null
+  // The automatic offer that applied, and its part of `discount`.
+  promotion: { id: string; name: string } | null
+  promotionDiscount: number
   loyaltyPoints: number
   loyaltyDiscount: number
   gift: { id: string; code: string } | null
@@ -254,6 +260,26 @@ export interface BookingQuote {
   customerPlanId: string | null
   total: number
 }
+
+// An automatic offer: a discount on a visit's price that needs no code.
+export interface BookingPromotion {
+  id: string
+  name: string
+  kind: "percent" | "fixed"
+  value: number
+  maxDiscount: number | null
+  // The days of the visit it runs on.
+  startsOn: string | null
+  endsOn: string | null
+  // 0 is Sunday. Empty means every day of the week.
+  daysOfWeek: number[]
+  // Empty means every service.
+  serviceIds: string[]
+  isActive: boolean
+  bookingCount: number
+  discountTotal: number
+}
+export type BookingPromotionInput = Omit<BookingPromotion, "id" | "bookingCount" | "discountTotal">
 
 export interface BookingCoupon {
   id: string
@@ -432,6 +458,15 @@ export interface PublicBookingPage {
     capacity: number
     options: Array<Required<ServiceOption> & { id: string }>
     addons: Array<Required<ServiceAddon> & { id: string }>
+    // The automatic offer running on it (the best one). With days of the week, it is for visits
+    // on those days only.
+    offer: {
+      name: string
+      kind: "percent" | "fixed"
+      value: number
+      daysOfWeek: number[]
+      endsOn: string | null
+    } | null
     providerIds: string[]
   }>
   providers: Array<{ id: string; name: string; title: string | null; imageUrl: string | null }>

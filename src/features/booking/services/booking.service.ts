@@ -10,6 +10,8 @@ import type {
   BookingPlan,
   BookingPlanInput,
   BookingPricingInput,
+  BookingPromotion,
+  BookingPromotionInput,
   BookingProvider,
   BookingProviderInput,
   BookingQuote,
@@ -163,6 +165,13 @@ export const bookingService = {
   updateCoupon: (id: string, input: BookingCouponInput) =>
     client.put<BookingCouponInput, BookingCoupon>(path("coupons", id), input),
   removeCoupon: (id: string) => client.delete<{ ok: true }>(path("coupons", id)),
+  promotions: async () =>
+    (await client.get<{ items: BookingPromotion[] }>(path("promotions"))).items,
+  createPromotion: (input: BookingPromotionInput) =>
+    client.post<BookingPromotionInput, BookingPromotion>(path("promotions"), input),
+  updatePromotion: (id: string, input: BookingPromotionInput) =>
+    client.put<BookingPromotionInput, BookingPromotion>(path("promotions", id), input),
+  removePromotion: (id: string) => client.delete<{ ok: true }>(path("promotions", id)),
 
   giftCards: async () => (await client.get<{ items: BookingGiftCard[] }>(path("gift-cards"))).items,
   createGiftCard: (input: {

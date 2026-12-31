@@ -596,10 +596,16 @@ export function BookingDialog({
                       <dd>−{format.money(quote.subtotal)}</dd>
                     </div>
                   ) : null}
-                  {!quote.customerPlanId && quote.discount > 0 ? (
+                  {!quote.customerPlanId && quote.promotion && quote.promotionDiscount > 0 ? (
+                    <div className="flex justify-between text-[#137a41]">
+                      <dt>{t("offerDiscount", { name: quote.promotion.name })}</dt>
+                      <dd>−{format.money(quote.promotionDiscount)}</dd>
+                    </div>
+                  ) : null}
+                  {!quote.customerPlanId && quote.discount > quote.promotionDiscount ? (
                     <div className="flex justify-between text-[#137a41]">
                       <dt>{t("couponDiscount")}</dt>
-                      <dd>−{format.money(quote.discount)}</dd>
+                      <dd>−{format.money(quote.discount - quote.promotionDiscount)}</dd>
                     </div>
                   ) : null}
                   {quote.loyaltyDiscount > 0 ? (

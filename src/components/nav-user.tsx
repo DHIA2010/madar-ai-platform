@@ -34,6 +34,7 @@ import { useAuth } from "@/features/authentication/hooks/use-auth"
 import { ROUTES } from "@/constants/routes"
 import { useBusinessShell } from "@/hooks/use-business-shell"
 import { PORTAL_NAME, usePortal } from "@/hooks/use-portal"
+import { PORTAL_DOORS } from "@/hooks/use-portal-door"
 import { cn } from "@/lib/utils"
 
 function getInitials(fullName: string | undefined, fallback: string) {
@@ -82,7 +83,8 @@ export function NavUser({ variant = "sidebar" }: NavUserProps) {
     try {
       await logout()
     } finally {
-      router.replace("/auth/basic/login")
+      // Back to the sign-in page of the portal the account was in.
+      router.replace(PORTAL_DOORS[portal].login)
       setIsLoggingOut(false)
     }
   }

@@ -121,6 +121,7 @@ describe("Madar's portals", () => {
       bookingTrialUsed: true,
       // What comes with the booking package is tried with it.
       loyaltyEnabled: true,
+      accountingEnabled: true,
     })
     expect(new Date(String(organization?.settings.bookingTrialEndsAt)).getTime()).toBeGreaterThan(
       Date.now()

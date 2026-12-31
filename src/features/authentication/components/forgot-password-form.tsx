@@ -8,7 +8,6 @@ import { Mail } from "lucide-react"
 import { useForm } from "react-hook-form"
 
 import { cn } from "@/lib/utils"
-import { ROUTES } from "@/constants/routes"
 
 import { AppButton, AppForm, AppInput } from "@/components/app"
 
@@ -17,9 +16,13 @@ import { BrandLogo } from "@/features/business"
 import { useAuthRecovery } from "../hooks"
 import { type ForgotPasswordFormValues, forgotPasswordSchema } from "../validators"
 
+import { usePortalLogin } from "@/hooks/use-portal-door"
+
 const RESEND_COOLDOWN_SECONDS = 60
 
 export function ForgotPasswordForm({ className, ...props }: React.ComponentPropsWithoutRef<"div">) {
+  // The sign-in page of this visitor's portal.
+  const signIn = usePortalLogin()
   const recovery = useAuthRecovery()
   const t = useTranslations("auth.forgotPassword")
   const [formError, setFormError] = useState<string | null>(null)
@@ -111,7 +114,7 @@ export function ForgotPasswordForm({ className, ...props }: React.ComponentProps
 
           <p className="text-center text-sm text-slate-600">
             <Link
-              href={ROUTES.login}
+              href={signIn}
               className="font-semibold text-blue-600 underline-offset-4 hover:underline"
             >
               {t("backToLogin")}
@@ -144,7 +147,7 @@ export function ForgotPasswordForm({ className, ...props }: React.ComponentProps
 
           <p className="text-center text-sm text-slate-600">
             <Link
-              href={ROUTES.login}
+              href={signIn}
               className="font-semibold text-blue-600 underline-offset-4 hover:underline"
             >
               {t("backToLogin")}

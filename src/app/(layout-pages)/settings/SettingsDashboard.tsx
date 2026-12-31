@@ -49,6 +49,7 @@ import { useWorkspace } from "@/features/workspace"
 import type { OrganizationSettings } from "@/features/workspace"
 import { localeDirection, type Locale } from "@/i18n/locales"
 import { ROUTES } from "@/constants/routes"
+import { signInPathFrom } from "@/hooks/use-portal-door"
 import { cn } from "@/lib/utils"
 
 const CARD =
@@ -263,7 +264,7 @@ function ChangePasswordForm() {
       // The backend revokes every other active session on a successful change, and the current
       // one isn't excluded -- redirect to login rather than leave the UI on a stale session.
       window.setTimeout(() => {
-        window.location.href = "/auth/basic/login/"
+        window.location.href = `${signInPathFrom(window.location.pathname)}/`
       }, 1200)
     } catch {
       setErrorText(t("currentIncorrect"))

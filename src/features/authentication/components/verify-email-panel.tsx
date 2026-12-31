@@ -6,15 +6,18 @@ import { useSearchParams } from "next/navigation"
 import { CheckCircle2, Loader2, XCircle } from "lucide-react"
 
 import { cn } from "@/lib/utils"
-import { ROUTES } from "@/constants/routes"
 
 import { AppButton, AppCard } from "@/components/app"
 
 import { useAuthRecovery } from "../hooks"
 
+import { usePortalLogin } from "@/hooks/use-portal-door"
+
 type VerifyState = "verifying" | "success" | "error" | "missing-token"
 
 export function VerifyEmailPanel({ className, ...props }: React.ComponentPropsWithoutRef<"div">) {
+  // The sign-in page of this visitor's portal.
+  const signIn = usePortalLogin()
   const searchParams = useSearchParams()
   const token = searchParams.get("token")
   const recovery = useAuthRecovery()
@@ -58,7 +61,7 @@ export function VerifyEmailPanel({ className, ...props }: React.ComponentPropsWi
           icon={<CheckCircle2 className="h-6 w-6 text-emerald-600" />}
         >
           <AppButton fullWidth asChild>
-            <Link href={ROUTES.login}>متابعة إلى تسجيل الدخول</Link>
+            <Link href={signIn}>متابعة إلى تسجيل الدخول</Link>
           </AppButton>
         </AppCard>
       </div>
@@ -77,7 +80,7 @@ export function VerifyEmailPanel({ className, ...props }: React.ComponentPropsWi
             إذا كان حسابك يعمل، فربما تم تأكيده من قبل. جرّب تسجيل الدخول.
           </p>
           <AppButton fullWidth asChild>
-            <Link href={ROUTES.login}>العودة إلى تسجيل الدخول</Link>
+            <Link href={signIn}>العودة إلى تسجيل الدخول</Link>
           </AppButton>
         </AppCard>
       </div>
@@ -88,7 +91,7 @@ export function VerifyEmailPanel({ className, ...props }: React.ComponentPropsWi
     <div dir="rtl" className={cn("flex flex-col gap-6", className)} {...props}>
       <AppCard title="أكّد بريدك الإلكتروني" subtitle="أرسلنا رابط التأكيد إلى بريدك.">
         <p className="text-center text-sm">
-          <Link className="underline underline-offset-4" href={ROUTES.login}>
+          <Link className="underline underline-offset-4" href={signIn}>
             العودة إلى تسجيل الدخول
           </Link>
         </p>

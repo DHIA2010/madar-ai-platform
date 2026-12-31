@@ -4,7 +4,7 @@ import Link from "next/link"
 
 import { AppButton, AppCard } from "@/components/app"
 import { cn } from "@/lib/utils"
-import { ROUTES } from "@/constants/routes"
+import { usePortalLogin } from "@/hooks/use-portal-door"
 import { CheckCircle2 } from "lucide-react"
 import { BrandLogo } from "@/features/business"
 
@@ -12,6 +12,8 @@ export function PasswordResetSuccess({
   className,
   ...props
 }: React.ComponentPropsWithoutRef<"div">) {
+  // The sign-in page of this visitor's portal.
+  const signIn = usePortalLogin()
   return (
     <div className="bg-muted min-h-svh w-full flex items-center justify-center p-6 md:p-10">
       <div className="w-full max-w-lg">
@@ -30,7 +32,7 @@ export function PasswordResetSuccess({
             >
               <div className="grid gap-4">
                 <AppButton fullWidth asChild>
-                  <Link href={ROUTES.login}>Go to login</Link>
+                  <Link href={signIn}>Go to login</Link>
                 </AppButton>
               </div>
             </AppCard>

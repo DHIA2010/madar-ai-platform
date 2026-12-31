@@ -12,6 +12,7 @@ import {
   type Quote,
   type ServiceAddon,
   type ServiceOption,
+  shownPromotion,
 } from "./extras"
 import type {
   bookingCreateSchema,
@@ -239,6 +240,9 @@ export interface BookingView {
   subtotal: number
   discount: number
   couponCode: string | null
+  // The automatic offer that applied, and its part of the discount.
+  promotionName: string | null
+  promotionDiscount: number
   giftAmount: number
   loyaltyPoints: number
   loyaltyDiscount: number
@@ -1531,6 +1535,8 @@ export class BookingService {
       subtotal: Number(row.subtotal ?? row.price),
       discount: Number(row.discount ?? 0),
       couponCode: text(row.coupon_code),
+      promotionName: text(row.promotion_name),
+      promotionDiscount: Number(row.promotion_discount ?? 0),
       giftAmount: Number(row.gift_amount ?? 0),
       loyaltyPoints: Number(row.loyalty_points ?? 0),
       loyaltyDiscount: Number(row.loyalty_discount ?? 0),
@@ -1830,10 +1836,10 @@ export class BookingService {
             notes, customer_notes, public_token, created_by, option_id, option_name, addons,
             subtotal, discount, coupon_id, coupon_code, gift_card_id, gift_amount,
             customer_plan_id, loyalty_points, loyalty_discount, payment_status, series_id,
-            payment_due, payment_expires_at)
+            payment_due, payment_expires_at, promotion_id, promotion_name, promotion_discount)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
                  $19, $20, $21, $22::jsonb, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33,
-                 $34, $35)`,
+                 $34, $35, $36, $37, $38)`,
         [
           id,
           organizationId,
@@ -1873,6 +1879,9 @@ export class BookingService {
           due > 0
             ? new Date(this.now().getTime() + PAYMENT_HOLD_MINUTES * MINUTE).toISOString()
             : null,
+          quote.promotion?.id ?? null,
+          quote.promotion?.name ?? null,
+          quote.promotionDiscount,
         ]
       )
       // Whoever was waiting for a time that day has one now.
@@ -2595,6 +2604,25 @@ export class BookingService {
       this.listProviders(organizationId),
     ])
     const active = providers.filter((provider) => provider.isActive)
+    // The offers still to come, so a service wears its offer before a day is chosen.
+    const offers = await this.extras.openPromotions(organizationId)
+    const today = dayOf(this.now().getTime())
+    const offerOf = (service: { id: string; price: number; options: Array<{ price: number }> }) => {
+      const price =
+        service.options.length > 0
+          ? Math.min(...service.options.map((option) => option.price))
+          : service.price
+      const shown = shownPromotion(offers, service.id, price, today)
+      return shown
+        ? {
+            name: shown.name,
+            kind: shown.kind,
+            value: shown.value,
+            daysOfWeek: shown.daysOfWeek,
+            endsOn: shown.endsOn,
+          }
+        : null
+    }
     return {
       name: settings.displayName ?? organization.name,
       logoUrl: settings.logoUrl ?? organization.logoUrl,
@@ -2626,6 +2654,7 @@ export class BookingService {
           capacity: service.capacity,
           options: service.options,
           addons: service.addons,
+          offer: offerOf(service),
           providerIds: active
             .filter((provider) => provider.serviceIds.includes(service.id))
             .map((provider) => provider.id),

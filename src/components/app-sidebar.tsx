@@ -90,6 +90,7 @@ import {
   Sparkles,
   Star,
   Tags,
+  Ticket,
   Target,
   TrendingUp,
   Truck,
@@ -387,7 +388,8 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
         { title: t("bookingProviders"), url: ROUTES.bookingProviders, icon: <Users /> },
         { title: t("bookingResources"), url: ROUTES.bookingResources, icon: <LayoutGrid /> },
         { title: t("bookingPlans"), url: ROUTES.bookingPlans, icon: <Tags /> },
-        { title: t("bookingOffers"), url: ROUTES.bookingOffers, icon: <BadgePercent /> },
+        { title: t("bookingPromotions"), url: ROUTES.bookingPromotions, icon: <BadgePercent /> },
+        { title: t("bookingOffers"), url: ROUTES.bookingOffers, icon: <Ticket /> },
         { title: t("bookingReviews"), url: ROUTES.bookingReviews, icon: <ClipboardCheck /> },
         { title: t("bookingSettings"), url: ROUTES.bookingSettings, icon: <Settings2 /> },
       ],
@@ -698,9 +700,15 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
       permission: "booking:view",
     },
     {
+      title: t("bookingPromotions"),
+      url: ROUTES.bookingPromotions,
+      icon: <BadgePercent className="text-rose-500" />,
+      permission: "booking:view",
+    },
+    {
       title: t("bookingOffers"),
       url: ROUTES.bookingOffers,
-      icon: <BadgePercent className="text-rose-500" />,
+      icon: <Ticket className="text-orange-500" />,
       permission: "booking:view",
     },
     {
@@ -743,6 +751,9 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
       icon: <FileText className="text-blue-600" />,
       permission: "pos:view",
     },
+    // The books of the business's invoices: the same group Madar One shows (it comes with the
+    // booking package, subscriptions/types.ts).
+    ...navMain.filter((item) => item.url === ROUTES.accounting),
     {
       title: t("reports"),
       url: "/reports",
