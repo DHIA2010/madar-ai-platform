@@ -11,6 +11,7 @@ import type { PlatformSettingsRepository } from "../platform-settings/types"
 import type { PricingService } from "../pricing/service"
 import { ReceiptService } from "../billing/receipts"
 import { CouponService, MINIMUM_CHARGE_HALALAS, normalizeCouponCode } from "../coupons/service"
+import { PORTAL_APPLICATIONS } from "../portals"
 import { activationSettingsPatch } from "../subscriptions/activation"
 import { activatePaid, addBillingInterval } from "../subscriptions/lifecycle"
 import { PostgresOrganizationSubscriptionRepository } from "../subscriptions/repository"
@@ -788,12 +789,18 @@ export class SalesDocumentsService {
     }
   }
 
-  // What the quote editor can offer: every application sold in packages or at a fixed price.
+  // What the quote editor can offer: every application sold in packages or at a fixed price --
+  // the ones on Madar One's apps page, and the portals' own products (Madar POS, Madar Booking),
+  // which are off that page but sold all the same.
   async catalog(actor: AuthenticatedActor) {
     requirePlatformPermission(actor, "crm:manage")
     const catalog = await this.pricing.getCatalog({ includeInactive: false })
     return catalog
-      .filter((entry) => entry.visible && (entry.mode === "packages" || entry.mode === "fixed"))
+      .filter(
+        (entry) =>
+          (entry.visible || PORTAL_APPLICATIONS.includes(entry.application)) &&
+          (entry.mode === "packages" || entry.mode === "fixed")
+      )
       .map((entry) => ({
         application: entry.application,
         packages: (entry.mode === "fixed" ? entry.packages.slice(0, 1) : entry.packages).map(

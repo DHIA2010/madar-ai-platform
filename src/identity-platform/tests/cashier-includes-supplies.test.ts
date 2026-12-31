@@ -53,7 +53,9 @@ describe("the cashier includes suppliers, purchases and expenses", () => {
     for (const application of ["procurement", "expenses", "invoicing"]) {
       expect(catalog.find((entry) => entry.application === application)?.visible).toBe(false)
     }
-    expect(catalog.find((entry) => entry.application === "pos")?.visible).toBe(true)
+    // The cashier itself is Madar POS, a product of its own: off the apps page too, its packages
+    // still there for its own billing page.
+    expect(catalog.find((entry) => entry.application === "pos")?.visible).toBe(false)
     const pos = catalog.find((entry) => entry.application === "pos")!.packages
     const starter = pos.find((pkg) => pkg.legacyPlanTier === "starter")!
     const pro = pos.find((pkg) => pkg.legacyPlanTier === "pro")!

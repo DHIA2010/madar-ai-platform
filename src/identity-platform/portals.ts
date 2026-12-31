@@ -18,6 +18,9 @@ export const PORTAL_APPLICATION: Record<PortalProduct, "booking" | "pos"> = {
   booking: "booking",
   pos: "pos",
 }
+// The applications that are a portal's own product: off Madar One's apps page, still sold (on
+// the portal's billing page, and by Madar's sales team in a quote).
+export const PORTAL_APPLICATIONS: readonly string[] = Object.values(PORTAL_APPLICATION)
 export const portalApplicationOf = (portal: Portal) =>
   portal === "one" ? undefined : PORTAL_APPLICATION[portal]
 

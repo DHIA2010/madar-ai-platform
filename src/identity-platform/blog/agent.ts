@@ -17,6 +17,7 @@ import {
   type BlogPostKind,
 } from "./types"
 import { WHATS_NEW, type WhatsNewEntry } from "./whats-new"
+import { PORTAL_APPLICATIONS } from "../portals"
 
 // The blog agent. Every Sunday (Riyadh) it plans the week's articles, writes each one as a
 // draft and tells the team on WhatsApp. Nothing goes out until a person approves it in Madar
@@ -562,7 +563,9 @@ export function formatPrices(
   const lines: string[] = []
   const values: number[] = []
   for (const app of catalog) {
-    if (!app.visible) continue
+    // Off Madar One's apps page, unless it is a portal's own product (Madar POS, Madar Booking):
+    // those are sold, and written about, all the same.
+    if (!app.visible && !PORTAL_APPLICATIONS.includes(app.application)) continue
     if (app.mode === "free") {
       lines.push(`- ${app.application}: مجاني`)
       continue
