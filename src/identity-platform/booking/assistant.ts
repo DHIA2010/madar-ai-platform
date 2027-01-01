@@ -53,6 +53,11 @@ export type AssistantActionKind =
   | "set_booking_status"
   | "move_booking"
   | "request_payment"
+  | "create_provider"
+  | "update_service"
+  | "create_time_off"
+  // Not a change: a short form the assistant shows when it needs details from the person.
+  | "ask"
 type ActionStatus = "pending" | "done" | "declined" | "failed"
 
 // What the card shows, in the person's own terms (names, not ids).
@@ -69,6 +74,31 @@ export interface AssistantActionView {
   status?: string
   // A booking being moved: where it is now.
   previousStartsAt?: string
+  // A new staff member: what they give, the days they work (0 is Sunday) and between which
+  // minutes of the day.
+  serviceNames?: string[]
+  workDays?: number[]
+  startMinute?: number
+  endMinute?: number
+  // Time off: until when, and why.
+  endsAt?: string
+  note?: string | null
+  // A service being changed: only what changes.
+  newName?: string
+  newPrice?: number
+  newDurationMinutes?: number
+  newActive?: boolean
+  // A form: its title and the details asked for.
+  title?: string
+  fields?: AssistantFormField[]
+}
+
+export interface AssistantFormField {
+  key: string
+  label: string
+  type: "text" | "number" | "phone" | "choice" | "date" | "time"
+  options?: string[]
+  required?: boolean
 }
 
 export interface AssistantMessageView {
@@ -248,6 +278,85 @@ const TOOLS: Anthropic.Tool[] = [
       type: "object",
       properties: { bookingId: { type: "string" } },
       required: ["bookingId"],
+    },
+  },
+  {
+    name: "prepare_staff_member",
+    description:
+      "Prepares adding a staff member who takes bookings, for the person to confirm. Needs a name; the services they give (left out: every service), the days they work (left out: every day) and their hours (left out: 09:00 to 22:00) can be given. NOT added until they press confirm.",
+    input_schema: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        title: { type: "string", description: "Their job title, if given." },
+        phone: { type: "string" },
+        serviceIds: { type: "array", items: { type: "string" } },
+        workDays: {
+          type: "array",
+          items: { type: "number" },
+          description: "Days of the week they work: 0 Sunday to 6 Saturday.",
+        },
+        startTime: { type: "string", description: "HH:MM, 24-hour." },
+        endTime: { type: "string", description: "HH:MM, 24-hour." },
+      },
+      required: ["name"],
+    },
+  },
+  {
+    name: "prepare_service_change",
+    description:
+      "Prepares a change to an existing service for the person to confirm: its name, price, duration, or switching it on or off. Give only what changes. NOT changed until they press confirm.",
+    input_schema: {
+      type: "object",
+      properties: {
+        serviceId: { type: "string" },
+        name: { type: "string" },
+        price: { type: "number" },
+        durationMinutes: { type: "number" },
+        isActive: { type: "boolean" },
+      },
+      required: ["serviceId"],
+    },
+  },
+  {
+    name: "prepare_time_off",
+    description:
+      "Prepares time off for the person to confirm: a staff member away, or the whole business closed (no providerId), between two moments. No bookings are offered in it. NOT saved until they press confirm.",
+    input_schema: {
+      type: "object",
+      properties: {
+        providerId: { type: "string", description: "Left out: the whole business." },
+        startsAt: { type: "string", description: "ISO date and time with the +03:00 offset." },
+        endsAt: { type: "string", description: "ISO date and time with the +03:00 offset." },
+        note: { type: "string" },
+      },
+      required: ["startsAt", "endsAt"],
+    },
+  },
+  {
+    name: "ask_form",
+    description:
+      "Shows the person a short form to fill when you need two or more details from them (for example the service, the customer's name and mobile for a booking). Use it instead of asking several questions in text. Offer choices as options where you know them (the services' names, the staff's names).",
+    input_schema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "What the form is for, in the person's language." },
+        fields: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              key: { type: "string" },
+              label: { type: "string" },
+              type: { type: "string", enum: ["text", "number", "phone", "choice", "date", "time"] },
+              options: { type: "array", items: { type: "string" } },
+              required: { type: "boolean" },
+            },
+            required: ["key", "label", "type"],
+          },
+        },
+      },
+      required: ["title", "fields"],
     },
   },
 ]
@@ -714,7 +823,196 @@ export class BookingAssistant {
         },
       }
     }
+    if (name === "prepare_staff_member") {
+      const staffName = text(input.name)
+      if (!staffName) return "Error: the staff member's name is needed."
+      const minute = (value: unknown, fallback: number) => {
+        const match = /^(\d{1,2}):(\d{2})$/.exec(text(value) ?? "")
+        if (!match) return fallback
+        const total = Number(match[1]) * 60 + Number(match[2])
+        return total >= 0 && total <= 1440 ? total : fallback
+      }
+      const startMinute = minute(input.startTime, 9 * 60)
+      const endMinute = minute(input.endTime, 22 * 60)
+      if (endMinute <= startMinute) return "Error: the end of the day must be after its start."
+      const days = Array.isArray(input.workDays)
+        ? [...new Set(input.workDays.map(Number))].filter((day) => day >= 0 && day <= 6).sort()
+        : []
+      const workDays = days.length > 0 ? days : [0, 1, 2, 3, 4, 5, 6]
+      const services = (await this.bookings.listServices(org)).filter((one) => one.isActive)
+      const wanted = Array.isArray(input.serviceIds) ? input.serviceIds.filter(isId) : []
+      const given = wanted.length > 0 ? services.filter((one) => wanted.includes(one.id)) : services
+      return {
+        kind: "create_provider",
+        input: {
+          name: staffName.slice(0, 120),
+          title: text(input.title),
+          phone: text(input.phone),
+          serviceIds: given.map((one) => one.id),
+          workDays,
+          startMinute,
+          endMinute,
+        },
+        view: {
+          kind: "create_provider",
+          providerName: staffName.slice(0, 120),
+          customerPhone: text(input.phone),
+          serviceNames: given.map((one) => one.name),
+          workDays,
+          startMinute,
+          endMinute,
+        },
+      }
+    }
+    if (name === "prepare_service_change") {
+      if (!isId(input.serviceId)) return "Error: a service is needed. Call list_services."
+      const service = (await this.bookings.listServices(org)).find(
+        (one) => one.id === input.serviceId
+      )
+      if (!service) return "Error: no such service. Call list_services."
+      const newName = text(input.name)?.slice(0, 120)
+      const newPrice = typeof input.price === "number" ? input.price : undefined
+      const newDuration =
+        typeof input.durationMinutes === "number" ? Math.round(input.durationMinutes) : undefined
+      const newActive = typeof input.isActive === "boolean" ? input.isActive : undefined
+      if (
+        (newPrice !== undefined && !(newPrice >= 0 && newPrice <= 1_000_000)) ||
+        (newDuration !== undefined && !(newDuration >= 5 && newDuration <= 720))
+      ) {
+        return "Error: a price of 0 or more and a duration of 5 to 720 minutes are needed."
+      }
+      if (
+        newName === undefined &&
+        newPrice === undefined &&
+        newDuration === undefined &&
+        newActive === undefined
+      ) {
+        return "Error: say what to change: the name, the price, the duration, or on/off."
+      }
+      return {
+        kind: "update_service",
+        input: {
+          serviceId: service.id,
+          name: newName ?? null,
+          price: newPrice ?? null,
+          durationMinutes: newDuration ?? null,
+          isActive: newActive ?? null,
+        },
+        view: {
+          kind: "update_service",
+          serviceName: service.name,
+          newName,
+          newPrice,
+          newDurationMinutes: newDuration,
+          newActive,
+        },
+      }
+    }
+    if (name === "prepare_time_off") {
+      const startsAt = text(input.startsAt)
+      const endsAt = text(input.endsAt)
+      if (
+        !startsAt ||
+        !endsAt ||
+        Number.isNaN(Date.parse(startsAt)) ||
+        Number.isNaN(Date.parse(endsAt)) ||
+        Date.parse(endsAt) <= Date.parse(startsAt)
+      ) {
+        return "Error: a start and a later end are needed."
+      }
+      const providers = await this.bookings.listProviders(org)
+      const provider = isId(input.providerId)
+        ? providers.find((one) => one.id === input.providerId)
+        : null
+      if (isId(input.providerId) && !provider) return "Error: no such staff member."
+      return {
+        kind: "create_time_off",
+        input: {
+          providerId: provider?.id ?? null,
+          startsAt: new Date(startsAt).toISOString(),
+          endsAt: new Date(endsAt).toISOString(),
+          note: text(input.note),
+        },
+        view: {
+          kind: "create_time_off",
+          providerName: provider?.name ?? null,
+          startsAt: new Date(startsAt).toISOString(),
+          endsAt: new Date(endsAt).toISOString(),
+          note: text(input.note),
+        },
+      }
+    }
     return "Error: unknown tool."
+  }
+
+  // A form the assistant shows instead of asking several questions: checked and trimmed, so a
+  // careless answer from the model cannot put anything odd on the page.
+  private form(input: Record<string, unknown>): StoredAction | string {
+    const title = text(input.title)
+    const given = Array.isArray(input.fields)
+      ? (input.fields as Array<Record<string, unknown>>)
+      : []
+    const kinds = ["text", "number", "phone", "choice", "date", "time"]
+    const fields: AssistantFormField[] = []
+    for (const field of given.slice(0, 8)) {
+      const key = text(field.key)
+      const label = text(field.label)
+      const type = text(field.type)
+      if (!key || !label || !type || !kinds.includes(type)) continue
+      const options = Array.isArray(field.options)
+        ? field.options
+            .map((option) => text(option))
+            .filter((option): option is string => Boolean(option))
+            .slice(0, 30)
+        : []
+      if (type === "choice" && options.length === 0) continue
+      fields.push({
+        key: key.slice(0, 40),
+        label: label.slice(0, 80),
+        type: type as AssistantFormField["type"],
+        ...(type === "choice" ? { options } : {}),
+        required: field.required === true,
+      })
+    }
+    if (!title || fields.length === 0) return "Error: a title and at least one field are needed."
+    return { kind: "ask", input: {}, view: { kind: "ask", title: title.slice(0, 120), fields } }
+  }
+
+  // The person filled the form: it is closed, and their answers go on as their next message.
+  async answerForm(
+    person: Person,
+    messageId: string,
+    answers: Record<string, string>
+  ): Promise<AssistantConversation> {
+    const found = await this.db.query<Row>(
+      `SELECT * FROM booking_assistant_messages
+        WHERE id = $1 AND organization_id = $2 AND user_id = $3`,
+      [messageId, person.organizationId, person.userId]
+    )
+    const row = found.rows[0]
+    const action = (row?.action ?? null) as StoredAction | null
+    if (!row || !action || action.kind !== "ask") {
+      throw refuse("BOOKING_ASSISTANT_ACTION_NOT_FOUND", "No such form.", 404)
+    }
+    if (row.action_status !== "pending") {
+      throw refuse("BOOKING_ASSISTANT_ACTION_DECIDED", "That form was already answered.")
+    }
+    const lines: string[] = []
+    for (const field of action.view.fields ?? []) {
+      const value = text(answers[field.key])?.slice(0, 200)
+      if (!value) {
+        if (field.required) {
+          throw refuse("BOOKING_ASSISTANT_FORM_INCOMPLETE", "Fill the required fields.", 422)
+        }
+        continue
+      }
+      lines.push(`${field.label}: ${value}`)
+    }
+    if (lines.length === 0) {
+      throw refuse("BOOKING_ASSISTANT_FORM_INCOMPLETE", "Fill the form.", 422)
+    }
+    await this.finish(messageId, "done", null)
+    return this.send(person, lines.join("\n"))
   }
 
   private async look(
@@ -800,8 +1098,10 @@ export class BookingAssistant {
       "Answer in the language the person writes in (Saudi Arabic by default), briefly and plainly, with the figures first. Money is in Saudi riyals.",
       "Write plain text only: no Markdown, no asterisks, no tables. Use short lines, and a new line per item when listing.",
       "Use the tools for every fact about the business: never guess a booking, a time, a price or a name. If a tool gives nothing, say so.",
-      "You cannot change anything yourself. To book, move a booking, add a service, change a booking's state or make a payment link, call the matching prepare_ tool once: it puts a card under your message with a confirm button. Then say in one short line what you prepared and that it waits for their confirmation. Never say it is done.",
+      "You cannot change anything yourself. To book, move a booking, add or change a service, add a staff member, record time off, change a booking's state or make a payment link, call the matching prepare_ tool once: it puts a card under your message with a confirm button. Then say in one short line what you prepared and that it waits for their confirmation. Never say it is done.",
       "Before preparing a booking, find the service, then a free time with find_free_times. Ask for what is missing (the customer's name, which service) instead of inventing it. Prepare one thing at a time.",
+      "When two or more details are missing, do not ask for them in text: call ask_form with one field for each, and give choices as options where you know them (the services' names, the staff's names). For a single missing detail, just ask.",
+      "If the person asks for a change you have no tool for, say which page of Madar Booking does it.",
       "Lines in square brackets in the conversation are the system's notes on what became of a prepared action; rely on them.",
       "Keep to this business's bookings, customers, services, staff and sales. For anything else, say it is outside what you do here.",
       ...known,
@@ -868,6 +1168,13 @@ export class BookingAssistant {
       model: this.model,
       executeTool: async (name, input) => {
         try {
+          if (name === "ask_form") {
+            if (prepared) return "Error: one thing at a time."
+            const form = this.form(input)
+            if (typeof form === "string") return form
+            prepared = form
+            return "FORM SHOWN under your message. Say one short line asking the person to fill it, and stop."
+          }
           if (name.startsWith("prepare_")) {
             if (prepared)
               return "Error: one action at a time. Wait for the person to decide on the first."
@@ -902,6 +1209,10 @@ export class BookingAssistant {
     if (!accept) {
       await this.finish(messageId, "declined", null)
       return this.conversation(person)
+    }
+    // A form is answered, not confirmed.
+    if (action.kind === "ask") {
+      throw refuse("BOOKING_ASSISTANT_ACTION_NOT_FOUND", "No such action.", 404)
     }
     if (!person.canManage) {
       throw ERRORS.forbidden()
@@ -1001,6 +1312,60 @@ export class BookingAssistant {
           [provider.id, service.id, org]
         )
       }
+      return {}
+    }
+    if (action.kind === "create_provider") {
+      const days = (input.workDays as number[]) ?? []
+      await this.bookings.createProvider(org, person.workspaceId, {
+        name: String(input.name),
+        title: text(input.title),
+        phone: text(input.phone),
+        isActive: true,
+        commissionRate: 0,
+        serviceIds: (input.serviceIds as string[]) ?? [],
+        hours: days.map((weekday) => ({
+          weekday,
+          startMinute: Number(input.startMinute),
+          endMinute: Number(input.endMinute),
+        })),
+      })
+      return {}
+    }
+    if (action.kind === "update_service") {
+      const service = (await this.bookings.listServices(org)).find(
+        (one) => one.id === String(input.serviceId)
+      )
+      if (!service) throw refuse("BOOKING_NOT_FOUND", "Service not found.", 404)
+      await this.bookings.updateService(org, service.id, {
+        name: text(input.name) ?? service.name,
+        description: service.description,
+        category: service.category,
+        durationMinutes:
+          typeof input.durationMinutes === "number"
+            ? input.durationMinutes
+            : service.durationMinutes,
+        price: typeof input.price === "number" ? input.price : service.price,
+        bufferMinutes: service.bufferMinutes,
+        capacity: service.capacity,
+        color: service.color,
+        imageUrl: service.imageUrl,
+        visibility: service.visibility,
+        isActive: typeof input.isActive === "boolean" ? input.isActive : service.isActive,
+        options: service.options,
+        addons: service.addons,
+        bundleServiceIds: service.bundleServiceIds,
+        resourceIds: service.resourceIds,
+      })
+      return {}
+    }
+    if (action.kind === "create_time_off") {
+      await this.bookings.createTimeOff(org, {
+        providerId: text(input.providerId),
+        startsAt: String(input.startsAt),
+        endsAt: String(input.endsAt),
+        kind: "other",
+        note: text(input.note),
+      })
       return {}
     }
     const booking = await this.bookings.setStatus(

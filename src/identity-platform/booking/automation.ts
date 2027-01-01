@@ -649,6 +649,134 @@ export class BookingInvoicer {
     return this.bookings.getBooking(organizationId, bookingId)
   }
 
+  // The branch a cashier sells from: the person's own, else the business's first.
+  async branchOf(organizationId: string, workspaceId: string | null): Promise<string | null> {
+    return this.workspaceOf(organizationId, workspaceId ? { workspace_id: workspaceId } : {})
+  }
+
+  // The business's products a cashier sale can carry beside its services (prices as the customer
+  // pays them, tax included). A product that is already a booking service is sold as a service.
+  async saleProducts(organizationId: string) {
+    return (await this.bookings.linkableProducts(organizationId))
+      .filter((product) => !product.isService)
+      .map((product) => ({
+        id: product.id,
+        name: product.name,
+        category: product.category,
+        price: product.price,
+      }))
+  }
+
+  // One tax invoice for a whole cashier sale: a line for each visit sold and a line for each
+  // product. The visits are marked as invoiced and paid, so finishing them issues nothing more.
+  async issueSale(
+    organizationId: string,
+    sale: {
+      bookingIds: string[]
+      products: Array<{ productId: string; quantity: number }>
+      methodCode: string
+      userId: string | null
+      customerName: string | null
+      customerPhone: string | null
+    }
+  ): Promise<{ id: string; invoiceNumber: string }> {
+    const refuse = (code: string, message: string) =>
+      new IdentityError(code, 409, "business", message)
+    const visits = await Promise.all(
+      sale.bookingIds.map((id) => this.bookings.getBooking(organizationId, id))
+    )
+    const first = sale.bookingIds[0]
+      ? (
+          await this.db.query<Row>(
+            `SELECT workspace_id FROM bookings WHERE organization_id = $1 AND id = $2`,
+            [organizationId, sale.bookingIds[0]]
+          )
+        ).rows[0]
+      : undefined
+    const workspaceId = await this.workspaceOf(organizationId, first ?? {})
+    if (!workspaceId) {
+      throw refuse("BOOKING_INVOICE_NO_BRANCH", "The organization has no branch to invoice from.")
+    }
+    const organization = await this.db.query<Row>(
+      `SELECT settings FROM organizations WHERE id = $1`,
+      [organizationId]
+    )
+    const raw = organization.rows[0]?.settings
+    const settings = (typeof raw === "string" ? JSON.parse(raw) : (raw ?? {})) as Row
+    const rate =
+      settings.taxAutoApplyToProducts === false
+        ? 0
+        : await this.taxRates.getDefaultRatePercent(organizationId)
+
+    // A visit's line: what it was sold for, before tax, under its service's name.
+    const visitLines = visits
+      .map((booking) => ({
+        productId: null as string | null,
+        productName: [booking.serviceName, booking.optionName]
+          .filter(Boolean)
+          .join(" - ")
+          .slice(0, 200),
+        unitPrice:
+          Math.round((booking.subtotal - booking.discount - booking.loyaltyDiscount) * 100) /
+          100 /
+          (1 + rate),
+        quantity: 1,
+      }))
+      .filter((line) => line.unitPrice > 0)
+    // A product's line carries the product itself, at its own listed price (the invoice knows
+    // whether that price holds tax), so its stock and its sales reports follow.
+    const productLines: Array<{
+      productId: string | null
+      productName: string
+      unitPrice: number
+      quantity: number
+    }> = []
+    for (const wanted of sale.products) {
+      const found = await this.db.query<Row>(
+        `SELECT id, name, sell_price FROM products
+          WHERE organization_id = $1 AND id = $2 AND deleted_at IS NULL`,
+        [organizationId, wanted.productId]
+      )
+      const product = found.rows[0]
+      if (!product) throw refuse("BOOKING_CASHIER_ITEM", "A product is no longer there.")
+      productLines.push({
+        productId: String(product.id),
+        productName: String(product.name).slice(0, 200),
+        unitPrice: Number(product.sell_price ?? 0),
+        quantity: wanted.quantity,
+      })
+    }
+    const items = [...visitLines, ...productLines]
+    if (items.length === 0) throw refuse("BOOKING_INVOICE_NOTHING", "Nothing to invoice.")
+
+    const invoice = await this.invoices.createForApp(
+      {
+        organizationId,
+        workspaceId,
+        cashierUserId: sale.userId,
+        customerName: sale.customerName,
+        customerPhone: sale.customerPhone,
+        customerId: visits[0]?.customerId ?? null,
+        payments: [],
+        discountAmount: 0,
+        notes: visits.length > 0 ? `حجز رقم ${visits.map((one) => one.number).join("، ")}` : null,
+        notesLines: null,
+        items,
+        idempotencyKey: sale.bookingIds[0] ? `booking-sale:${sale.bookingIds[0]}` : null,
+      },
+      { restMethodCode: sale.methodCode }
+    )
+    for (const booking of visits) {
+      await this.db.query(
+        `UPDATE bookings SET invoice_id = $3, invoice_number = $4, payment_status = 'paid',
+                payment_method = $5, updated_at = now()
+          WHERE organization_id = $1 AND id = $2`,
+        [organizationId, booking.id, invoice.id, invoice.invoiceNumber, sale.methodCode]
+      )
+    }
+    return { id: invoice.id, invoiceNumber: invoice.invoiceNumber }
+  }
+
   // The invoice's own link (its PDF), for the staff to open or send.
   linkFor(invoiceId: string): string {
     return `${appUrl()}/i/${invoiceLinkToken(invoiceId)}`

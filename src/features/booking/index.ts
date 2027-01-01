@@ -1,3 +1,4 @@
+export { BookingAbandonedPage } from "./components/abandoned-page"
 export { PublicBookingAccountView } from "./components/account-page"
 export { BookingAssistantPage } from "./components/assistant-page"
 export { BookingListPage } from "./components/bookings-page"
@@ -14,6 +15,7 @@ export { PublicBookingManageView, PublicBookingPageView } from "./components/pub
 export { BookingReportsPage } from "./components/reports-page"
 export { BookingResourcesPage } from "./components/resources-page"
 export { BookingReviewsPage } from "./components/reviews-page"
+export { BookingSeoPage } from "./components/seo-page"
 export { BookingServicesPage } from "./components/services-page"
 export { BookingSettingsPage } from "./components/settings-page"
 export { BookingWaitlistPage } from "./components/waitlist-page"

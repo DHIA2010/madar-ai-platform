@@ -17,6 +17,7 @@ import { accountMemory } from "../services/account-memory"
 import { publicBookingService } from "../services/booking.service"
 import { removeMoyasarForm, showMoyasarForm } from "../services/moyasar-form"
 import { normalPhone } from "../services/phone"
+import { loadBookingPixels, trackBooking } from "../services/pixels"
 import type {
   BookingQuote,
   OpenDay,
@@ -154,6 +155,11 @@ export function PublicBookingPageView({ slug }: { slug: string }) {
   const [missing, setMissing] = useState(false)
   const [failed, setFailed] = useState(false)
   const [pageTurn, setPageTurn] = useState(0)
+  // The business's own advertising pixels, once the page is known.
+  const pixels = page?.pixels
+  useEffect(() => {
+    loadBookingPixels(pixels)
+  }, [pixels])
   // Asked for again when a time turned out to be taken, or after a failed load.
   const [turn, setTurn] = useState(0)
   const [slotsFailed, setSlotsFailed] = useState(false)
@@ -418,6 +424,8 @@ export function PublicBookingPageView({ slug }: { slug: string }) {
         accountToken: accountMemory.read(slug),
       })
       accountMemory.keep(slug, result.accountToken)
+      // The business's own ad pixels hear of the booking.
+      trackBooking(page?.pixels, result.booking?.price ?? 0)
       // Something is due online: the customer's own booking page takes the payment.
       if (result.token && result.booking?.payment) {
         window.location.assign(ROUTES.publicBookingManage(result.token))

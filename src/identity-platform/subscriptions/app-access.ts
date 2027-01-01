@@ -39,6 +39,8 @@ const RULES: AccessRule[] = [
   { prefix: "/v1/pos/invoices", applications: ["pos", "ecommerce", "booking"] },
   { prefix: "/v1/pos/payment-methods", applications: ["pos", "ecommerce", "booking"] },
   { prefix: "/v1/pos/settings", applications: ["pos", "ecommerce", "booking"] },
+  // The booking cashier opens and closes its drawer with the same shifts.
+  { prefix: "/v1/pos/shifts", applications: ["pos", "booking"] },
   { prefix: "/v1/pos/", applications: ["pos"] },
   { prefix: "/v1/zatca/", applications: ["pos", "ecommerce", "invoicing", "booking"] },
   // WhatsApp campaigns: the WhatsApp app sells them, and the CRM's audiences use them.
@@ -48,10 +50,14 @@ const RULES: AccessRule[] = [
   },
   { prefix: "/v1/customers", applications: ["pos", "ecommerce", "invoicing", "booking"] },
   // Purchases need the product list and stock too; quotations and invoices pick products.
-  { prefix: "/v1/products", applications: ["pos", "ecommerce", "procurement", "invoicing"] },
+  // Booking sells products at its cashier beside its services (1 January 2027).
+  {
+    prefix: "/v1/products",
+    applications: ["pos", "ecommerce", "procurement", "invoicing", "booking"],
+  },
   {
     prefix: "/v1/product-categories",
-    applications: ["pos", "ecommerce", "procurement", "invoicing"],
+    applications: ["pos", "ecommerce", "procurement", "invoicing", "booking"],
   },
   { prefix: "/v1/invoicing/", applications: ["invoicing"] },
   { prefix: "/v1/accounting/", applications: ["accounting"] },
@@ -64,7 +70,7 @@ const RULES: AccessRule[] = [
   { prefix: "/v1/repair/", applications: ["pos"] },
   { prefix: "/v1/delivery/", applications: ["pos"] },
   { prefix: "/v1/plugins", applications: ["pos"] },
-  { prefix: "/v1/inventory/", applications: ["pos", "ecommerce", "procurement"] },
+  { prefix: "/v1/inventory/", applications: ["pos", "ecommerce", "procurement", "booking"] },
   { prefix: "/v1/orders", applications: ["ecommerce"] },
   { prefix: "/v1/stores", applications: ["ecommerce"] },
   { prefix: "/v1/tracking/live-", applications: ["ecommerce"] },

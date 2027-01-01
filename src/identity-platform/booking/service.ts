@@ -2198,6 +2198,24 @@ export class BookingService {
     })
   }
 
+  // The business's customers whose name or mobile holds what was typed (the cashier's picker).
+  async searchCustomers(organizationId: string, query: string) {
+    const needle = query.trim().toLowerCase()
+    if (needle.length < 2) return []
+    const found = await this.db.query<Row>(
+      `SELECT id, name, phone FROM customers
+        WHERE organization_id = $1 AND deleted_at IS NULL
+          AND (lower(name) LIKE $2 OR phone LIKE $2)
+        ORDER BY name LIMIT 8`,
+      [organizationId, `%${needle.replace(/[%_]/g, "")}%`]
+    )
+    return found.rows.map((row) => ({
+      id: String(row.id),
+      name: String(row.name ?? ""),
+      phone: text(row.phone),
+    }))
+  }
+
   // What the staff need to know about a customer while booking: their packages and points.
   async lookupCustomer(organizationId: string, phone: string) {
     const typed = phone.trim()

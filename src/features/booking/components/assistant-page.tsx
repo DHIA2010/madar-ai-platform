@@ -72,6 +72,39 @@ function ActionCard({
     rows.push([t("card.service"), view.serviceName ?? ""])
     if (view.durationMinutes) rows.push([t("card.duration"), format.duration(view.durationMinutes)])
     if (view.price !== undefined) rows.push([t("card.price"), format.money(view.price)])
+  } else if (view.kind === "create_provider") {
+    rows.push([t("card.name"), view.providerName ?? ""])
+    if (view.customerPhone) rows.push([t("card.phone"), view.customerPhone])
+    if (view.serviceNames?.length) rows.push([t("card.services"), view.serviceNames.join("، ")])
+    if (view.workDays?.length) {
+      rows.push([
+        t("card.days"),
+        view.workDays.length === 7
+          ? t("card.everyDay")
+          : view.workDays.map((day) => format.weekday(day, "short")).join("، "),
+      ])
+    }
+    if (view.startMinute !== undefined && view.endMinute !== undefined) {
+      rows.push([
+        t("card.hours"),
+        `${format.clock(view.startMinute)} – ${format.clock(view.endMinute)}`,
+      ])
+    }
+  } else if (view.kind === "update_service") {
+    rows.push([t("card.service"), view.serviceName ?? ""])
+    if (view.newName) rows.push([t("card.newName"), view.newName])
+    if (view.newPrice !== undefined) rows.push([t("card.newPrice"), format.money(view.newPrice)])
+    if (view.newDurationMinutes !== undefined) {
+      rows.push([t("card.newDuration"), format.duration(view.newDurationMinutes)])
+    }
+    if (view.newActive !== undefined) {
+      rows.push([t("card.newState"), t(view.newActive ? "card.on" : "card.off")])
+    }
+  } else if (view.kind === "create_time_off") {
+    rows.push([t("card.who"), view.providerName ?? t("card.wholeBusiness")])
+    if (when) rows.push([t("card.from"), when])
+    if (view.endsAt) rows.push([t("card.to"), moment(view.endsAt)])
+    if (view.note) rows.push([t("card.reason"), view.note])
   } else {
     rows.push([t("card.booking"), `#${view.bookingNumber ?? ""} · ${view.customerName ?? ""}`])
     rows.push([t("card.service"), view.serviceName ?? ""])
@@ -88,6 +121,13 @@ function ActionCard({
     }
   }
   const link = action.link
+  // Where the thing that was made or changed can be seen.
+  const open =
+    view.kind === "create_service" || view.kind === "update_service"
+      ? { href: ROUTES.bookingServices, label: t("card.openServices") }
+      : view.kind === "create_provider" || view.kind === "create_time_off"
+        ? { href: ROUTES.bookingProviders, label: t("card.openStaff") }
+        : { href: ROUTES.bookingList, label: t("card.openBookings") }
 
   return (
     <div className="mt-2 rounded-[14px] border border-[#ddd6fe] bg-[#faf8ff] p-4">
@@ -136,10 +176,10 @@ function ActionCard({
               {t("card.done")}
             </span>
             <Link
-              href={view.kind === "create_service" ? ROUTES.bookingServices : ROUTES.bookingList}
+              href={open.href}
               className="font-semibold text-[#6d28d9] underline-offset-4 hover:underline"
             >
-              {view.kind === "create_service" ? t("card.openServices") : t("card.openBookings")}
+              {open.label}
             </Link>
           </p>
           {link ? (
@@ -187,6 +227,100 @@ function ActionCard({
         </p>
       ) : null}
     </div>
+  )
+}
+
+// A form the assistant shows when it needs several details: filled here and sent as one answer.
+function FormCard({
+  message,
+  busy,
+  onAnswer,
+}: {
+  message: AssistantMessage
+  busy: boolean
+  onAnswer: (answers: Record<string, string>) => void
+}) {
+  const t = useTranslations("booking.assistant")
+  const [answers, setAnswers] = useState<Record<string, string>>({})
+  const action = message.action
+  if (!action || action.view.kind !== "ask") return null
+  const fields = action.view.fields ?? []
+  const set = (key: string, value: string) =>
+    setAnswers((current) => ({ ...current, [key]: value }))
+  const ready = fields.every((field) => !field.required || (answers[field.key] ?? "").trim())
+
+  return (
+    <form
+      className="mt-2 space-y-3 rounded-[14px] border border-[#ddd6fe] bg-[#faf8ff] p-4"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (action.status === "pending" && ready) onAnswer(answers)
+      }}
+    >
+      <p className="text-[13.5px] font-extrabold text-[#0b1738]">{action.view.title}</p>
+      {action.status !== "pending" ? (
+        <p className={cn("text-[12.5px] font-semibold", MUTED)}>
+          {t(action.status === "done" ? "form.answered" : "form.closed")}
+        </p>
+      ) : (
+        <>
+          {fields.map((field) => (
+            <div key={field.key}>
+              <label
+                className="mb-1.5 block text-[12.5px] font-semibold text-[#344054]"
+                htmlFor={`form-${message.id}-${field.key}`}
+              >
+                {field.label}
+                {field.required ? <span className="text-[#b42318]"> *</span> : null}
+              </label>
+              {field.type === "choice" ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {(field.options ?? []).map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      aria-pressed={answers[field.key] === option}
+                      onClick={() => set(field.key, option)}
+                      className={cn(
+                        "min-h-9 rounded-full border px-3 py-1 text-[12.5px] font-semibold transition",
+                        answers[field.key] === option
+                          ? "border-[#6d28d9] bg-[#6d28d9] text-white"
+                          : "border-[#e1e7f0] bg-white text-[#3b4a66] hover:bg-[#f7f9fc]"
+                      )}
+                    >
+                      {option}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <AppInput
+                  id={`form-${message.id}-${field.key}`}
+                  className={FIELD}
+                  dir={field.type === "text" ? undefined : "ltr"}
+                  inputMode={
+                    field.type === "number" ? "decimal" : field.type === "phone" ? "tel" : undefined
+                  }
+                  placeholder={
+                    field.type === "date"
+                      ? "2027-01-31"
+                      : field.type === "time"
+                        ? "17:30"
+                        : undefined
+                  }
+                  maxLength={200}
+                  value={answers[field.key] ?? ""}
+                  onChange={(event) => set(field.key, event.target.value)}
+                />
+              )}
+            </div>
+          ))}
+          <button type="submit" className={cn(PRIMARY_BUTTON, "h-10")} disabled={busy || !ready}>
+            {busy ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}
+            {t("form.send")}
+          </button>
+        </>
+      )}
+    </form>
   )
 }
 
@@ -462,6 +596,17 @@ export function BookingAssistantPage() {
     }
   }
 
+  const answerForm = async (id: string, answers: Record<string, string>) => {
+    setDeciding(id)
+    try {
+      setConversation(await bookingService.answerAssistantForm(id, answers))
+    } catch (error) {
+      toast.error(explain(error))
+    } finally {
+      setDeciding(null)
+    }
+  }
+
   const startOver = async () => {
     try {
       setConversation(await bookingService.clearAssistant())
@@ -497,8 +642,8 @@ export function BookingAssistantPage() {
         <p className={cn(PANEL, "p-5 text-[14px] leading-7 text-[#52607a]")}>{t("unavailable")}</p>
       ) : null}
       {conversation?.available ? (
-        <div className={cn(PANEL, "flex min-h-[60vh] flex-col")}>
-          <div className="flex-1 space-y-4 p-4 sm:p-5">
+        <div className={cn(PANEL, "flex h-[calc(100dvh-230px)] min-h-[420px] flex-col")}>
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 sm:p-5">
             {empty ? (
               <div className="mx-auto max-w-[560px] py-8 text-center">
                 <span className="mx-auto flex size-12 items-center justify-center rounded-full bg-[#f5f3ff] text-[#6d28d9]">
@@ -533,12 +678,20 @@ export function BookingAssistantPage() {
                     <p className="rounded-[16px] rounded-se-[4px] bg-[#f4f6fa] px-4 py-2.5 text-[14px] leading-7 whitespace-pre-wrap text-[#0b1738]">
                       {message.content}
                     </p>
-                    <ActionCard
-                      message={message}
-                      canManage={canManage}
-                      busy={deciding === message.id}
-                      onDecide={(accept) => decide(message.id, accept)}
-                    />
+                    {message.action?.view.kind === "ask" ? (
+                      <FormCard
+                        message={message}
+                        busy={deciding === message.id}
+                        onAnswer={(answers) => answerForm(message.id, answers)}
+                      />
+                    ) : (
+                      <ActionCard
+                        message={message}
+                        canManage={canManage}
+                        busy={deciding === message.id}
+                        onDecide={(accept) => decide(message.id, accept)}
+                      />
+                    )}
                   </div>
                 </div>
               )

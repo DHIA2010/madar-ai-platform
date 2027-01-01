@@ -4922,7 +4922,9 @@ export function createIdentityApiServer(
           payments: bookingPayments,
           applePay: bookingApplePay,
           assistant: bookingAssistant,
-          cashier: bookingService ? new BookingCashier(bookingService, bookingInvoicer) : null,
+          cashier: bookingService
+            ? new BookingCashier(bookingService, bookingInvoicer, undefined, posShiftsService)
+            : null,
           directory: bookingDirectory,
           assistantSpeech: bookingAssistantSpeech,
           assistantWhatsApp: bookingAssistantWhatsApp,

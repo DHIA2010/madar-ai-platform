@@ -26,6 +26,11 @@ async function ask<T>(...parts: string[]): Promise<T | null> {
 }
 
 interface PageLook {
+  seoTitle?: string | null
+  seoDescription?: string | null
+  address?: string | null
+  phone?: string | null
+  mapUrl?: string | null
   accentColor?: string | null
   name: string
   logoUrl: string | null
@@ -68,8 +73,8 @@ export async function bookingPagePreview(
   if (!page) return { ...plainPreview(fallback.title, fallback.description), manifest }
   return {
     ...plainPreview(
-      page.name || fallback.title,
-      page.tagline || page.description || fallback.description,
+      page.seoTitle || page.name || fallback.title,
+      page.seoDescription || page.tagline || page.description || fallback.description,
       page.logoUrl || page.coverUrl
     ),
     manifest,

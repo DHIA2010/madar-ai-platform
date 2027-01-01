@@ -300,7 +300,8 @@ describe("the Booking package in the database", () => {
       whatsappCampaigns: true,
       businessAgent: true,
       aiConversations: 100,
-      shiftCash: false,
+      // Its cashier's drawer: shifts and their cash.
+      shiftCash: true,
       customRoles: true,
       customReports: true,
       invoicing: false,

@@ -95,6 +95,8 @@ export const ROUTES = {
   bookingCheckIn: "/booking/checkin",
   bookingReports: "/booking/reports",
   bookingMarketing: "/booking/marketing",
+  bookingAbandoned: "/booking/abandoned",
+  bookingSeo: "/booking/seo",
   bookingList: "/booking/list",
   bookingServices: "/booking/services",
   bookingProviders: "/booking/providers",

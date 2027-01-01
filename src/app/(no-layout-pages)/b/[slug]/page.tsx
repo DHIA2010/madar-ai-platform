@@ -1,7 +1,7 @@
 import type { Metadata } from "next"
 
 import { PublicBookingPageView } from "@/features/booking"
-import { bookingPagePreview } from "@/features/booking/services/link-preview"
+import { bookingPageLook, bookingPagePreview } from "@/features/booking/services/link-preview"
 
 export const dynamic = "force-dynamic"
 
@@ -18,5 +18,31 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function Page({ params }: Props) {
   const { slug } = await params
-  return <PublicBookingPageView slug={decodeURIComponent(slug)} />
+  const name = decodeURIComponent(slug)
+  // What search engines read off the page without running it: the business as structured data.
+  const look = await bookingPageLook(name)
+  const data = look
+    ? {
+        "@context": "https://schema.org",
+        "@type": "LocalBusiness",
+        name: look.name,
+        description: look.seoDescription || look.tagline || look.description || undefined,
+        image: look.logoUrl || look.coverUrl || undefined,
+        telephone: look.phone || undefined,
+        address: look.address || undefined,
+        hasMap: look.mapUrl || undefined,
+      }
+    : null
+  return (
+    <>
+      {data ? (
+        <script
+          type="application/ld+json"
+          // Text only: "<" is escaped so the data can never end the script early.
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(data).replace(/</g, "\\u003c") }}
+        />
+      ) : null}
+      <PublicBookingPageView slug={name} />
+    </>
+  )
 }

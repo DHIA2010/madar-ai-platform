@@ -53,7 +53,8 @@ const GROUPS: Array<{ title: string; tools: Tool[] }> = [
       {
         icon: ShoppingCart,
         title: "السلات المتروكة",
-        text: "تذكير من بدأ الحجز ولم يكمله.",
+        text: "من بدأ الحجز ولم يدفع: ذكّره على واتساب برابط يكمل منه.",
+        href: ROUTES.bookingAbandoned,
       },
       {
         icon: PhoneCall,
@@ -78,8 +79,9 @@ const GROUPS: Array<{ title: string; tools: Tool[] }> = [
       },
       {
         icon: Search,
-        title: "تحسين محركات البحث",
-        text: "ظهور صفحة حجزك في نتائج بحث جوجل.",
+        title: "تحسين محركات البحث وبكسلات الإعلانات",
+        text: "درجة ظهور صفحة حجزك في جوجل وما ينقصها، وبكسلات ميتا وسناب وتيك توك وجوجل.",
+        href: ROUTES.bookingSeo,
       },
       {
         icon: Megaphone,

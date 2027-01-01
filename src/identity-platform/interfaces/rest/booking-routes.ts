@@ -15,9 +15,12 @@ import {
   bookingAssistantCodeSchema,
   bookingCancelAnswerSchema,
   bookingCashierSaleSchema,
+  bookingCashierShiftSchema,
   bookingCheckInSchema,
+  bookingPageExtrasSchema,
   bookingDirectorySchema,
   bookingAssistantDecisionSchema,
+  bookingAssistantFormSchema,
   bookingAssistantMessageSchema,
   bookingAssistantPhoneSchema,
   bookingAssistantVoiceSchema,
@@ -59,6 +62,8 @@ import {
   registeredBookingMessenger,
 } from "../../booking/automation"
 import type { BookingAccounts } from "../../booking/accounts"
+import { BookingAbandonedCarts } from "../../booking/abandoned"
+import { BookingPageExtras } from "../../booking/page-extras"
 import type { BookingApplePay } from "../../booking/apple-pay"
 import type { BookingAssistant } from "../../booking/assistant"
 import type { AssistantSpeech, AssistantWhatsApp } from "../../booking/assistant-channels"
@@ -165,6 +170,26 @@ export async function handleBookingRoute(input: {
     return send(200, await service.getSettings(org))
   }
 
+  // The booking page's search-engine wording and its advertising pixels.
+  if (path === "/page-extras" && input.database) {
+    const extras = new BookingPageExtras(input.database)
+    if (method === "GET") {
+      requireView()
+      return send(200, await extras.get(org))
+    }
+    if (method === "PUT") {
+      requireManage()
+      await service.getSettings(org)
+      return send(200, await extras.save(org, bookingPageExtrasSchema.parse(await body())))
+    }
+  }
+
+  // السلات المتروكة: online bookings never paid for, and whether the customer came back.
+  if (method === "GET" && path === "/abandoned") {
+    requireView()
+    return send(200, await new BookingAbandonedCarts(service).list(org))
+  }
+
   // «احجز مع مدار»: whether the business is listed in Madar's public directory, and asking.
   if (path === "/directory" && input.directory) {
     if (method === "GET") {
@@ -175,6 +200,25 @@ export async function handleBookingRoute(input: {
       requireManage()
       await service.getSettings(org)
       return send(200, await input.directory.save(org, bookingDirectorySchema.parse(await body())))
+    }
+  }
+
+  // The cashier's drawer: this person's open shift, opening one and closing it.
+  if (path.startsWith("/cashier/shift") && input.cashier) {
+    const by = { userId: actor.userId, workspaceId: actor.workspaceId ?? null }
+    if (method === "GET" && path === "/cashier/shift") {
+      requireView()
+      return send(200, { shift: await input.cashier.shift(org, by) })
+    }
+    if (method === "POST" && path === "/cashier/shift") {
+      requireManage()
+      const { cash } = bookingCashierShiftSchema.parse(await body())
+      return send(201, { shift: await input.cashier.openShift(org, by, cash) })
+    }
+    if (method === "POST" && path === "/cashier/shift/close") {
+      requireManage()
+      const { cash } = bookingCashierShiftSchema.parse(await body())
+      return send(200, await input.cashier.closeShift(org, by, cash))
     }
   }
 
@@ -237,6 +281,12 @@ export async function handleBookingRoute(input: {
     if (method === "POST" && decision) {
       const { accept } = bookingAssistantDecisionSchema.parse(await body())
       return send(200, await whole(await input.assistant.decide(person, decision[1], accept)))
+    }
+    // The person's answers to a form the assistant showed.
+    const form = path.match(/^\/assistant\/forms\/([^/]+)$/)
+    if (method === "POST" && form) {
+      const { answers } = bookingAssistantFormSchema.parse(await body())
+      return send(200, await whole(await input.assistant.answerForm(person, form[1], answers)))
     }
     // The person's own WhatsApp number: a code goes to it, the code proves it, or it is let go.
     if (input.assistantWhatsApp) {
@@ -440,6 +490,12 @@ export async function handleBookingRoute(input: {
       200,
       await service.quoteBooking(org, bookingQuoteSchema.parse(await body()), { online: false })
     )
+  }
+  if (method === "GET" && path === "/customers/search") {
+    requireView()
+    return send(200, {
+      items: await service.searchCustomers(org, url.searchParams.get("q") ?? ""),
+    })
   }
   if (method === "GET" && path === "/customers/lookup") {
     requireView()
@@ -878,7 +934,12 @@ export async function handlePublicBookingRoute(input: {
   const page = path.match(/^\/pages\/([^/]+)(\/(availability|days|bookings|quote|waitlist))?$/)
   if (!page) return false
   const slug = decodeURIComponent(page[1])
-  if (method === "GET" && !page[3]) return send(200, await service.publicPage(slug))
+  if (method === "GET" && !page[3]) {
+    // The page, with its search-engine wording and its advertising pixels.
+    const found = await service.publicPage(slug)
+    const extras = input.database ? await new BookingPageExtras(input.database).publicFor(slug) : {}
+    return send(200, { ...found, ...extras })
+  }
   if (method === "GET" && page[3] === "availability") {
     const parsed = availabilityQuerySchema.parse(query(url))
     return send(200, await service.publicAvailability(slug, parsed))

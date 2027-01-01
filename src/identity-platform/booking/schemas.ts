@@ -406,17 +406,37 @@ export const bookingDirectorySchema = z.object({
   city: z.string().trim().max(60).nullish(),
   category: z.enum(["salon", "barber", "clinic", "spa", "sports", "other"]),
 })
+// A booking page's search-engine wording and advertising pixels (checked again in
+// booking/page-extras.ts, where each pixel's own shape is known).
+export const bookingPageExtrasSchema = z.object({
+  seoTitle: z.string().trim().max(70).nullish(),
+  seoDescription: z.string().trim().max(200).nullish(),
+  pixels: z
+    .object({
+      meta: z.string().trim().max(32).nullish(),
+      snap: z.string().trim().max(64).nullish(),
+      tiktok: z.string().trim().max(40).nullish(),
+      ga: z.string().trim().max(24).nullish(),
+      gtm: z.string().trim().max(24).nullish(),
+    })
+    .default({}),
+})
 // بوابة التحضير: the customer of a booking arrived, or the mark is taken back.
 export const bookingCheckInSchema = z.object({ arrived: z.boolean() })
+// The cashier's drawer: the cash counted in when a shift opens, and out when it closes.
+export const bookingCashierShiftSchema = z.object({ cash: z.number().min(0).max(10_000_000) })
 // The booking cashier: services sold at the counter to a walk-in.
 export const bookingCashierSaleSchema = z.object({
+  // One of the business's own customers, when picked from the list.
+  customerId: uuid.nullish(),
   customerName: z.string().trim().max(120).nullish(),
   customerPhone: z.string().trim().max(30).nullish(),
   paymentMethod: z.string().trim().min(1).max(40),
-  items: z
-    .array(z.object({ serviceId: uuid, providerId: uuid }))
-    .min(1)
-    .max(20),
+  items: z.array(z.object({ serviceId: uuid, providerId: uuid })).max(20),
+  products: z
+    .array(z.object({ productId: uuid, quantity: z.number().int().min(1).max(999) }))
+    .max(20)
+    .default([]),
 })
 // A customer's request to cancel after the deadline, and the staff's answer to it.
 export const publicCancelRequestSchema = z.object({ note: z.string().trim().max(300).nullish() })
@@ -433,6 +453,10 @@ export const bookingAssistantMessageSchema = z.object({
   message: z.string().trim().min(1).max(2000),
 })
 export const bookingAssistantDecisionSchema = z.object({ accept: z.boolean() })
+// The person's answers to a form the assistant showed: each field's key and what they wrote.
+export const bookingAssistantFormSchema = z.object({
+  answers: z.record(z.string().max(40), z.string().max(300)),
+})
 // A recording of what the person said (up to about a minute), and linking their WhatsApp.
 export const bookingAssistantVoiceSchema = z.object({
   audioBase64: z.string().min(100).max(8_000_000),

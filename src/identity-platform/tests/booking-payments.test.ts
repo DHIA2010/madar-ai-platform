@@ -6,6 +6,7 @@
 import { newDb } from "pg-mem"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
+import { BookingAbandonedCarts } from "../booking/abandoned"
 import { BookingPayments } from "../booking/payments"
 import { BookingService } from "../booking/service"
 import { PostgresDatabase } from "../infrastructure/postgres/database"
@@ -289,5 +290,46 @@ describe("paying for a booking online", () => {
       giftCode: gift.code,
     })
     expect(covered.booking).toMatchObject({ status: "confirmed", payment: null })
+  })
+
+  it("lists the online bookings left unpaid as abandoned carts, until the customer comes back", async () => {
+    await setUp("full")
+    const carts = new BookingAbandonedCarts(bookings, () => new Date(now))
+    const left = await bookOnline(hourAhead(30), "0500000011")
+    const paid = await bookOnline(hourAhead(40), "0500000022")
+    moyasar.payments.set("pay_paid_one", {
+      status: "paid",
+      amount: 20000,
+      currency: "SAR",
+      metadata: { booking_id: String(paid.booking?.payment?.bookingId) },
+    })
+    await payments.confirm(String(paid.token), "pay_paid_one")
+    expect((await carts.list(ORG)).items).toEqual([])
+
+    // The time to pay runs out: the unpaid one is a cart left behind, the paid one is not.
+    now += HOUR
+    const after = await carts.list(ORG)
+    expect(after).toMatchObject({ waiting: 1, openValue: 200, recovered: 0 })
+    expect(after.items).toMatchObject([
+      { customerPhone: "0500000011", serviceName: "مساج", price: 200, recovered: false },
+    ])
+    expect(after.items[0].bookingId).toBe(String(left.booking?.payment?.bookingId))
+
+    // They book again (the staff take it by phone): nothing left to remind them of.
+    await bookings.createBooking(
+      ORG,
+      {
+        serviceId,
+        providerId,
+        startsAt: hourAhead(50),
+        customerName: "ريم",
+        customerPhone: "0500000011",
+        partySize: 1,
+        force: false,
+        addonIds: [],
+      },
+      { source: "staff", userId: USER, workspaceId: null }
+    )
+    expect(await carts.list(ORG)).toMatchObject({ waiting: 0, openValue: 0, recovered: 1 })
   })
 })

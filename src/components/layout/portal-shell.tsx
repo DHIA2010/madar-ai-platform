@@ -49,6 +49,10 @@ const PAGES: Partial<
       ROUTES.invoices,
       // Rent, salaries and supplies, beside the income (they come with the booking package).
       ROUTES.expenses,
+      // The cashier's drawer: opening and closing a shift.
+      ROUTES.shifts,
+      // The products its cashier sells beside the services.
+      ROUTES.products,
       "/reports",
       ROUTES.administration,
       ROUTES.settings,

@@ -437,6 +437,16 @@ export interface BookingOverview {
 
 // The public booking page.
 export interface PublicBookingPage {
+  // The page's search-engine wording and advertising pixels, where the business set them.
+  seoTitle?: string | null
+  seoDescription?: string | null
+  pixels?: {
+    meta: string | null
+    snap: string | null
+    tiktok: string | null
+    ga: string | null
+    gtm: string | null
+  }
   name: string
   logoUrl: string | null
   coverUrl: string | null
@@ -497,6 +507,10 @@ export interface AssistantActionView {
     | "set_booking_status"
     | "move_booking"
     | "request_payment"
+    | "create_provider"
+    | "update_service"
+    | "create_time_off"
+    | "ask"
   serviceName?: string
   providerName?: string | null
   customerName?: string
@@ -508,6 +522,28 @@ export interface AssistantActionView {
   status?: "confirmed" | "cancelled" | "completed" | "no_show"
   // A booking being moved: where it is now.
   previousStartsAt?: string
+  // A new staff member: what they give, their days (0 is Sunday) and hours.
+  serviceNames?: string[]
+  workDays?: number[]
+  startMinute?: number
+  endMinute?: number
+  // Time off: until when, and why.
+  endsAt?: string
+  note?: string | null
+  // A service being changed: only what changes.
+  newName?: string
+  newPrice?: number
+  newDurationMinutes?: number
+  newActive?: boolean
+  // A form the assistant shows: its title and fields.
+  title?: string
+  fields?: Array<{
+    key: string
+    label: string
+    type: "text" | "number" | "phone" | "choice" | "date" | "time"
+    options?: string[]
+    required?: boolean
+  }>
 }
 
 export interface AssistantMessage {
@@ -527,6 +563,34 @@ export interface AssistantMessage {
   } | null
 }
 
+// A booking page's search wording, its pixels and how findable it is.
+export interface BookingPageExtras {
+  seoTitle: string | null
+  seoDescription: string | null
+  pixels: NonNullable<PublicBookingPage["pixels"]>
+  score: number
+  missing: string[]
+}
+
+// السلات المتروكة: online bookings never paid for.
+export interface AbandonedCarts {
+  items: Array<{
+    bookingId: string
+    number: number
+    customerName: string
+    customerPhone: string | null
+    serviceId: string
+    serviceName: string
+    startsAt: string
+    price: number
+    leftAt: string
+    recovered: boolean
+  }>
+  waiting: number
+  openValue: number
+  recovered: number
+}
+
 // «احجز مع مدار»: whether the business is in Madar's public directory.
 export interface BookingDirectoryListing {
   listed: boolean
@@ -541,15 +605,52 @@ export interface BookingDirectoryListing {
 // A sale at the booking cashier: each service sold is a finished, paid visit with its invoice.
 export interface CashierSale {
   total: number
+  // The sale's one tax invoice.
+  invoiceId: string
+  invoiceNumber: string
   visits: Array<{
     id: string
     number: number
     serviceName: string
     providerName: string
     price: number
-    invoiceId: string | null
-    invoiceNumber: string | null
   }>
+  products: Array<{ name: string; quantity: number; price: number }>
+}
+
+// The cashier's open shift: what it has sold and the cash its drawer should hold.
+export interface CashierShift {
+  id: string
+  number: number | null
+  openedAt: string
+  openingCash: number
+  sales: number
+  invoices: number
+  expectedCash: number
+}
+
+// A sale in the cashier's list of today's orders: its invoice.
+export interface CashierOrder {
+  id: string
+  invoiceNumber: string
+  customerName: string | null
+  totalAmount: number
+  createdAt: string
+}
+
+// One of the business's customers, as the cashier finds them by name or mobile.
+export interface CashierCustomer {
+  id: string
+  name: string
+  phone: string | null
+}
+
+// A product the cashier can sell beside the services (price as the customer pays it).
+export interface CashierProduct {
+  id: string
+  name: string
+  category: string | null
+  price: number
 }
 
 // The person's own WhatsApp number linked to the assistant.

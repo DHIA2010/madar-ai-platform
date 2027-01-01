@@ -73,6 +73,7 @@ import {
   ListTree,
   Lock,
   Megaphone,
+  Package,
   MessagesSquare,
   NotebookPen,
   PackageSearch,
@@ -682,6 +683,18 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
       url: ROUTES.bookingCashier,
       icon: <Calculator className="text-violet-600" />,
       permission: "booking:view",
+    },
+    {
+      title: t("bookingProducts"),
+      url: ROUTES.products,
+      icon: <Package className="text-violet-600" />,
+      permission: "booking:view",
+    },
+    {
+      title: t("bookingShifts"),
+      url: ROUTES.shifts,
+      icon: <Wallet className="text-violet-600" />,
+      permission: "pos:view",
     },
     {
       title: t("bookingCheckIn"),

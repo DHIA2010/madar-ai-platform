@@ -51,7 +51,7 @@ const allowed = async (path: string) =>
 
 describe("applicationsForPath", () => {
   it("maps each route to the apps that may use it", () => {
-    expect(applicationsForPath("/v1/pos/shifts")).toEqual(["pos"])
+    expect(applicationsForPath("/v1/pos/shifts")).toEqual(["pos", "booking"])
     expect(applicationsForPath("/v1/pos/invoices/abc/returns")).toEqual([
       "pos",
       "ecommerce",
@@ -62,6 +62,7 @@ describe("applicationsForPath", () => {
       "ecommerce",
       "procurement",
       "invoicing",
+      "booking",
     ])
     expect(applicationsForPath("/v1/invoicing/quotations")).toEqual(["invoicing"])
     expect(applicationsForPath("/v1/products/lookup-by-sku")).toEqual([
@@ -69,6 +70,7 @@ describe("applicationsForPath", () => {
       "ecommerce",
       "procurement",
       "invoicing",
+      "booking",
     ])
     expect(applicationsForPath("/v1/orders/by-store")).toEqual(["ecommerce"])
     expect(applicationsForPath("/v1/tracking/live-visitors")).toEqual(["ecommerce"])
@@ -104,17 +106,17 @@ describe("ApplicationAccessService", () => {
     expect(await allowed("/v1/products")).toBe(true)
     expect(await allowed("/v1/pos/invoices")).toBe(false)
 
-    // Booking alone: the invoices side of the cashier (invoices, returns, the ZATCA device) --
-    // not the cashier itself, its shifts or the product list.
+    // Booking alone: the invoices side of the cashier (invoices, returns, the ZATCA device), and
+    // for its own cashier the shifts and the product list -- not the POS cashier itself.
     await setSettings({ bookingEnabled: true })
     expect(await allowed("/v1/booking/services")).toBe(true)
     expect(await allowed("/v1/pos/invoices")).toBe(true)
     expect(await allowed("/v1/pos/invoices/abc/returns")).toBe(true)
     expect(await allowed("/v1/pos/payment-methods")).toBe(true)
     expect(await allowed("/v1/zatca/status")).toBe(true)
-    expect(await allowed("/v1/pos/shifts")).toBe(false)
+    expect(await allowed("/v1/pos/shifts")).toBe(true)
     expect(await allowed("/v1/pos/held-orders")).toBe(false)
-    expect(await allowed("/v1/products")).toBe(false)
+    expect(await allowed("/v1/products")).toBe(true)
   })
 
   it("treats a lapsed trial as not subscribed", async () => {

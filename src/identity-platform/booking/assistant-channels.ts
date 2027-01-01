@@ -149,6 +149,34 @@ export function describeAction(view: AssistantActionView): string {
     if (view.previousStartsAt) lines.push(`من: ${when(view.previousStartsAt)}`)
     if (view.startsAt) lines.push(`إلى: ${when(view.startsAt)}`)
     if (view.providerName) lines.push(`مع: ${view.providerName}`)
+  } else if (view.kind === "create_provider") {
+    lines.push("📋 مقدم خدمة جديد:")
+    lines.push(`الاسم: ${view.providerName ?? ""}`)
+    if (view.serviceNames?.length) lines.push(`الخدمات: ${view.serviceNames.join("، ")}`)
+    if (view.startMinute !== undefined && view.endMinute !== undefined) {
+      const clock = (minute: number) =>
+        `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`
+      lines.push(`الدوام: ${clock(view.startMinute)} - ${clock(view.endMinute)}`)
+    }
+  } else if (view.kind === "update_service") {
+    lines.push(`📋 تعديل خدمة «${view.serviceName ?? ""}»:`)
+    if (view.newName) lines.push(`الاسم الجديد: ${view.newName}`)
+    if (view.newPrice !== undefined) lines.push(`السعر الجديد: ${view.newPrice} ر.س`)
+    if (view.newDurationMinutes !== undefined)
+      lines.push(`المدة الجديدة: ${view.newDurationMinutes} دقيقة`)
+    if (view.newActive !== undefined) lines.push(view.newActive ? "تفعيل الخدمة" : "إيقاف الخدمة")
+  } else if (view.kind === "create_time_off") {
+    lines.push(`📋 إجازة: ${view.providerName ?? "النشاط كله"}`)
+    if (view.startsAt) lines.push(`من: ${when(view.startsAt)}`)
+    if (view.endsAt) lines.push(`إلى: ${when(view.endsAt)}`)
+    if (view.note) lines.push(`السبب: ${view.note}`)
+  } else if (view.kind === "ask") {
+    lines.push(`📝 ${view.title ?? ""}`)
+    for (const field of view.fields ?? []) {
+      lines.push(
+        `- ${field.label}${field.options?.length ? ` (${field.options.join(" / ")})` : ""}`
+      )
+    }
   } else if (view.kind === "request_payment") {
     lines.push(`📋 رابط دفع للحجز #${view.bookingNumber ?? ""} (${view.customerName ?? ""}):`)
     lines.push(`الخدمة: ${view.serviceName ?? ""}`)
@@ -443,7 +471,8 @@ export class AssistantWhatsApp {
     try {
       const waiting = await this.assistant.pendingAction(person)
       const word = plain(words)
-      if (waiting && (YES.has(word) || NO.has(word))) {
+      // A form is answered in words, not with yes or no.
+      if (waiting && waiting.action?.view.kind !== "ask" && (YES.has(word) || NO.has(word))) {
         const decided = await this.assistant.decide(person, waiting.id, YES.has(word))
         const message = decided.messages.find((one) => one.id === waiting.id)
         await this.gateway.sendText(to, message ? this.outcome(message) : "تم.")
@@ -457,7 +486,9 @@ export class AssistantWhatsApp {
         return
       }
       const body = `${reply.content}\n\n${describeAction(action.view)}`
-      if (person.canManage) {
+      if (action.view.kind === "ask") {
+        await this.gateway.sendText(to, `${body}\n\nاكتب الإجابات في رسالة واحدة.`)
+      } else if (person.canManage) {
         await this.gateway.sendText(
           to,
           `${body}\n\nللتنفيذ اكتب «${CONFIRM_WORD}»، وللتراجع «${DECLINE_WORD}».`,

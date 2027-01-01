@@ -279,6 +279,8 @@ export async function loadOrganizationEntitlements(
       merged.businessAgent = true
       merged.businessSupport = true
       merged.businessAi = true
+      // Its cashier opens and closes a drawer like any other (1 January 2027).
+      merged.shiftCash = true
       aiLimits.push(onTrial ? TRIAL_AI_CONVERSATIONS : BOOKING_AI_CONVERSATIONS)
       channelLimits.push(Infinity)
     }

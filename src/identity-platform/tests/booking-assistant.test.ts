@@ -552,6 +552,143 @@ describe("مساعد مدار in Madar Booking", () => {
     })
   })
 
+  it("adds a staff member, changes a service and records time off once confirmed", async () => {
+    script = [
+      async (run) => {
+        expect(await run("prepare_staff_member", {})).toContain("name is needed")
+        await run("prepare_staff_member", {
+          name: "ضياء",
+          workDays: [0, 1, 2],
+          startTime: "10:00",
+          endTime: "18:00",
+        })
+        return "جهّزت إضافة ضياء."
+      },
+    ]
+    const staff = last(await assistant.send(owner, "أضف مقدم خدمة اسمه ضياء"))
+    expect(staff.action?.view).toMatchObject({
+      kind: "create_provider",
+      providerName: "ضياء",
+      serviceNames: ["قص شعر"],
+      workDays: [0, 1, 2],
+      startMinute: 600,
+      endMinute: 1080,
+    })
+    expect((await bookings.listProviders(ORG)).map((one) => one.name)).toEqual(["نورة"])
+    await assistant.decide(owner, staff.id, true)
+    const added = (await bookings.listProviders(ORG)).find((one) => one.name === "ضياء")
+    expect(added).toMatchObject({ isActive: true, serviceIds: [serviceId] })
+    expect(added?.hours).toEqual(
+      [0, 1, 2].map((weekday) => ({ weekday, startMinute: 600, endMinute: 1080 }))
+    )
+
+    script = [
+      async (run) => {
+        expect(await run("prepare_service_change", { serviceId })).toContain("say what to change")
+        await run("prepare_service_change", { serviceId, price: 95, durationMinutes: 45 })
+        return "جهّزت التعديل."
+      },
+    ]
+    const change = last(await assistant.send(owner, "خل القص بـ 95 و45 دقيقة"))
+    expect(change.action?.view).toMatchObject({
+      kind: "update_service",
+      serviceName: "قص شعر",
+      newPrice: 95,
+      newDurationMinutes: 45,
+    })
+    await assistant.decide(owner, change.id, true)
+    expect((await bookings.listServices(ORG))[0]).toMatchObject({
+      name: "قص شعر",
+      price: 95,
+      durationMinutes: 45,
+      isActive: true,
+    })
+
+    script = [
+      async (run) => {
+        expect(await run("prepare_time_off", { startsAt: at(30), endsAt: at(20) })).toContain(
+          "later end"
+        )
+        await run("prepare_time_off", {
+          providerId,
+          startsAt: at(24),
+          endsAt: at(48),
+          note: "إجازة",
+        })
+        return "جهّزت الإجازة."
+      },
+    ]
+    const off = last(await assistant.send(owner, "نورة إجازة بكرة"))
+    expect(off.action?.view).toMatchObject({
+      kind: "create_time_off",
+      providerName: "نورة",
+      note: "إجازة",
+    })
+    await assistant.decide(owner, off.id, true)
+    expect(await bookings.listTimeOff(ORG)).toMatchObject([{ providerId, note: "إجازة" }])
+  })
+
+  it("shows a form when it needs details, and takes the answers as the next message", async () => {
+    let shown = ""
+    script = [
+      async (run) => {
+        expect(await run("ask_form", { title: "حجز", fields: [] })).toContain("at least one field")
+        shown = await run("ask_form", {
+          title: "تفاصيل الحجز",
+          fields: [
+            {
+              key: "service",
+              label: "الخدمة",
+              type: "choice",
+              options: ["قص شعر"],
+              required: true,
+            },
+            { key: "phone", label: "الجوال", type: "phone" },
+            { key: "bad", label: "x", type: "password" },
+          ],
+        })
+        return "عبّ النموذج."
+      },
+      async () => "تمام، أجهّز الحجز.",
+    ]
+    const asked = last(await assistant.send(owner, "احجز لضياء"))
+    expect(shown).toContain("FORM SHOWN")
+    expect(asked.action).toMatchObject({
+      status: "pending",
+      view: {
+        kind: "ask",
+        title: "تفاصيل الحجز",
+        fields: [
+          { key: "service", label: "الخدمة", type: "choice", options: ["قص شعر"], required: true },
+          { key: "phone", label: "الجوال", type: "phone", required: false },
+        ],
+      },
+    })
+    // A form is answered, not confirmed; and a required field cannot be skipped.
+    await expect(assistant.decide(owner, asked.id, true)).rejects.toMatchObject({
+      code: "BOOKING_ASSISTANT_ACTION_NOT_FOUND",
+    })
+    await expect(assistant.answerForm(owner, asked.id, { phone: "0555" })).rejects.toMatchObject({
+      code: "BOOKING_ASSISTANT_FORM_INCOMPLETE",
+    })
+    const answered = await assistant.answerForm(owner, asked.id, {
+      service: "قص شعر",
+      phone: "0555123456",
+      other: "ignored",
+    })
+    expect(answered.messages.find((one) => one.id === asked.id)?.action?.status).toBe("done")
+    expect(answered.messages.at(-2)).toMatchObject({
+      role: "user",
+      content: "الخدمة: قص شعر\nالجوال: 0555123456",
+    })
+    expect(answered.messages.at(-1)?.content).toBe("تمام، أجهّز الحجز.")
+    await expect(
+      assistant.answerForm(owner, asked.id, { service: "قص شعر" })
+    ).rejects.toMatchObject({
+      code: "BOOKING_ASSISTANT_ACTION_DECIDED",
+    })
+  })
+
   describe("on WhatsApp", () => {
     const MADAR = "111222333"
     let codes: Array<{ to: string; code: string }>

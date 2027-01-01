@@ -1,4 +1,5 @@
 import type {
+  AbandonedCarts,
   AssistantConversation,
   AssistantWhatsAppStatus,
   Booking,
@@ -11,6 +12,7 @@ import type {
   BookingDirectoryListing,
   BookingGiftCard,
   BookingOverview,
+  BookingPageExtras,
   BookingPlan,
   BookingPlanInput,
   BookingPricingInput,
@@ -28,7 +30,11 @@ import type {
   BookingSettings,
   BookingStatus,
   BookingTimeOff,
+  CashierCustomer,
+  CashierOrder,
+  CashierProduct,
   CashierSale,
+  CashierShift,
   GiftWhatsApp,
   LinkableProduct,
   OpenDay,
@@ -96,18 +102,58 @@ export const bookingService = {
     client.put<{ secretKey: string | null }, BookingSettings>(path("settings", "payment-key"), {
       secretKey,
     }),
+  // السلات المتروكة: online bookings never paid for, and who came back.
+  abandonedCarts: () => client.get<AbandonedCarts>(path("abandoned")),
+  // The booking page's search-engine wording and advertising pixels.
+  pageExtras: () => client.get<BookingPageExtras>(path("page-extras")),
+  savePageExtras: (input: Pick<BookingPageExtras, "seoTitle" | "seoDescription" | "pixels">) =>
+    client.put<typeof input, BookingPageExtras>(path("page-extras"), input),
   // «احجز مع مدار»: whether the business is listed in Madar's public directory, and asking.
   directory: () => client.get<BookingDirectoryListing>(path("directory")),
   saveDirectory: (input: Pick<BookingDirectoryListing, "listed" | "city" | "category">) =>
     client.put<typeof input, BookingDirectoryListing>(path("directory"), input),
   // The cashier: how a sale can be paid, and a sale of services at the counter.
   cashierOptions: () =>
-    client.get<{ methods: Array<{ code: string; name: string }> }>(path("cashier")),
+    client.get<{ methods: Array<{ code: string; name: string }>; products: CashierProduct[] }>(
+      path("cashier")
+    ),
+  // The cashier's drawer: this person's open shift, opening one with the cash counted in, and
+  // closing it with the cash counted out.
+  cashierShift: async () =>
+    (await client.get<{ shift: CashierShift | null }>(path("cashier", "shift"))).shift,
+  openCashierShift: async (cash: number) =>
+    (
+      await client.post<{ cash: number }, { shift: CashierShift | null }>(
+        path("cashier", "shift"),
+        { cash }
+      )
+    ).shift,
+  closeCashierShift: (cash: number) =>
+    client.post<
+      { cash: number },
+      { expectedCash: number; countedCash: number; difference: number; sales: number }
+    >(path("cashier", "shift", "close"), { cash }),
+  // The invoices issued from a day on: the cashier's list of today's orders.
+  cashierOrders: async (from: string) =>
+    (
+      await client.get<{ items: CashierOrder[] }>(
+        withQuery(["", "v1", "pos", "invoices"].join(SEPARATOR), { from })
+      )
+    ).items,
+  // The business's customers whose name or mobile holds what was typed.
+  searchCustomers: async (query: string) =>
+    (
+      await client.get<{ items: CashierCustomer[] }>(
+        withQuery(path("customers", "search"), { q: query })
+      )
+    ).items,
   cashierSale: (input: {
+    customerId: string | null
     customerName: string | null
     customerPhone: string | null
     paymentMethod: string
     items: Array<{ serviceId: string; providerId: string }>
+    products: Array<{ productId: string; quantity: number }>
   }) => client.post<typeof input, CashierSale>(path("cashier"), input),
   // «مساعد مدار»: the person's conversation, a new message, their answer to a prepared action,
   // and starting over.
@@ -121,6 +167,12 @@ export const bookingService = {
       accept,
     }),
   clearAssistant: () => client.delete<AssistantConversation>(path("assistant")),
+  // The person's answers to a form the assistant showed.
+  answerAssistantForm: (id: string, answers: Record<string, string>) =>
+    client.post<{ answers: Record<string, string> }, AssistantConversation>(
+      path("assistant", "forms", id),
+      { answers }
+    ),
   // A recording of what the person said: written down, then answered like a typed message.
   askAssistantByVoice: (audioBase64: string, mimeType: string) =>
     client.post<{ audioBase64: string; mimeType: string }, AssistantConversation>(
