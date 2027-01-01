@@ -63,7 +63,8 @@ type MessageKind = "booking_confirmation" | "booking_reminder" | "booking_review
 // A reminder the gateway refused is tried again on the next passes, this many times in all.
 const REMINDER_TRIES = 3
 // The review is asked for once the customer is home, and not for a visit long past.
-const REVIEW_AFTER_MS = 2 * HOUR
+// The customer is asked as soon as the visit is finished (the user's choice, 1 January 2027).
+const REVIEW_AFTER_MS = 0
 const REVIEW_WITHIN_MS = 48 * HOUR
 
 export class BookingMessenger {
@@ -334,9 +335,9 @@ export class BookingMessenger {
     return { sent: sent + reviews.sent, skipped: skipped + reviews.skipped }
   }
 
-  // The reviews to ask for: visits finished a couple of hours ago (and not long ago), by
-  // businesses that take reviews and switched the message on, that have no review yet. Each is
-  // claimed before it is sent, so it goes once however many server tasks run the pass.
+  // The reviews to ask for: visits just finished (and not long ago), by businesses that take
+  // reviews and switched the message on, that have no review yet. Each is claimed before it is
+  // sent, so it goes once however many server tasks run the pass.
   private async askForReviews(now: Date): Promise<{ sent: number; skipped: number }> {
     const businesses = await this.db.query<Row>(
       `SELECT organization_id FROM booking_settings
@@ -345,44 +346,68 @@ export class BookingMessenger {
     let sent = 0
     let skipped = 0
     for (const business of businesses.rows) {
-      const organizationId = String(business.organization_id)
-      try {
-        const due = await this.db.query<Row>(
-          `SELECT id FROM bookings
-            WHERE organization_id = $1 AND status = 'completed'
-              AND review_request_sent_at IS NULL
-              AND completed_at <= $2 AND completed_at > $3`,
-          [
-            organizationId,
-            new Date(now.getTime() - REVIEW_AFTER_MS).toISOString(),
-            new Date(now.getTime() - REVIEW_WITHIN_MS).toISOString(),
-          ]
+      const result = await this.askBusinessForReviews(String(business.organization_id), now)
+      sent += result.sent
+      skipped += result.skipped
+    }
+    return { sent, skipped }
+  }
+
+  // Right after a visit is finished: its review request goes at once, without waiting for the
+  // next pass (which still catches anything this missed).
+  async reviewAfterCompletion(organizationId: string): Promise<void> {
+    const wanted = await this.db.query<Row>(
+      `SELECT organization_id FROM booking_settings
+        WHERE organization_id = $1 AND whatsapp_review = true AND reviews_enabled = true`,
+      [organizationId]
+    )
+    if (wanted.rows.length === 0) return
+    // A minute ahead: the visit was stamped by the database's clock a moment ago.
+    await this.askBusinessForReviews(organizationId, new Date(Date.now() + 60_000))
+  }
+
+  private async askBusinessForReviews(
+    organizationId: string,
+    now: Date
+  ): Promise<{ sent: number; skipped: number }> {
+    let sent = 0
+    let skipped = 0
+    try {
+      const due = await this.db.query<Row>(
+        `SELECT id FROM bookings
+          WHERE organization_id = $1 AND status = 'completed'
+            AND review_request_sent_at IS NULL
+            AND completed_at <= $2 AND completed_at > $3`,
+        [
+          organizationId,
+          new Date(now.getTime() - REVIEW_AFTER_MS).toISOString(),
+          new Date(now.getTime() - REVIEW_WITHIN_MS).toISOString(),
+        ]
+      )
+      for (const row of due.rows) {
+        const claimed = await this.db.query(
+          `UPDATE bookings SET review_request_sent_at = now()
+            WHERE id = $1 AND review_request_sent_at IS NULL AND status = 'completed'
+            RETURNING id`,
+          [row.id]
         )
-        for (const row of due.rows) {
-          const claimed = await this.db.query(
-            `UPDATE bookings SET review_request_sent_at = now()
-              WHERE id = $1 AND review_request_sent_at IS NULL AND status = 'completed'
-              RETURNING id`,
-            [row.id]
-          )
-          if (claimed.rows.length === 0) continue
-          // Already said how it went (from the link in an earlier message): nothing to ask.
-          const reviewed = await this.db.query(
-            `SELECT id FROM booking_reviews WHERE booking_id = $1`,
-            [row.id]
-          )
-          if (reviewed.rows.length > 0) {
-            skipped += 1
-            continue
-          }
-          const booking = await this.bookings.getBooking(organizationId, String(row.id))
-          const outcome = await this.send(organizationId, booking, "booking_review")
-          if (outcome === "sent") sent += 1
-          else skipped += 1
+        if (claimed.rows.length === 0) continue
+        // Already said how it went (from the link in an earlier message): nothing to ask.
+        const reviewed = await this.db.query(
+          `SELECT id FROM booking_reviews WHERE booking_id = $1`,
+          [row.id]
+        )
+        if (reviewed.rows.length > 0) {
+          skipped += 1
+          continue
         }
-      } catch (error) {
-        console.error("booking.review_pass_failed", { organizationId, error })
+        const booking = await this.bookings.getBooking(organizationId, String(row.id))
+        const outcome = await this.send(organizationId, booking, "booking_review")
+        if (outcome === "sent") sent += 1
+        else skipped += 1
       }
+    } catch (error) {
+      console.error("booking.review_pass_failed", { organizationId, error })
     }
     return { sent, skipped }
   }

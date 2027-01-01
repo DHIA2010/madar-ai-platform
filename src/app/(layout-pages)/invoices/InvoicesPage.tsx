@@ -47,6 +47,8 @@ import { cn } from "@/lib/utils"
 import { ROUTES } from "@/constants/routes"
 import { localeDirection, type Locale } from "@/i18n/locales"
 import { useWorkspace } from "@/features/workspace"
+
+import { usePortal } from "@/hooks/use-portal"
 import { A4CreditNoteSheet, A4InvoiceSheet } from "@/app/(layout-pages)/pos/A4InvoiceSheet"
 import { ThermalInvoiceReceipt } from "@/app/(layout-pages)/pos/ThermalInvoiceReceipt"
 import { CreditNoteReceipt } from "@/app/(layout-pages)/pos/CreditNoteReceipt"
@@ -213,6 +215,7 @@ export default function InvoicesPage() {
   const tCashierCommon = useTranslations("pos.cashier.common")
   const locale = useLocale() as Locale
   const { availableWorkspaces, currentOrganization } = useWorkspace()
+  const { portal } = usePortal()
 
   const workspaceName = useMemo(() => {
     const map = new Map(availableWorkspaces.map((workspace) => [workspace.id, workspace.name]))
@@ -485,16 +488,19 @@ export default function InvoicesPage() {
               {t("page.returnedInvoicesLink")}
             </Link>
           </Button>
-          <Button
-            asChild
-            variant="outline"
-            className="h-11 gap-2 rounded-[10px] border-[#e8edf3] px-4 text-[13px] font-semibold text-[#5b6b85] hover:border-[#c7d9ff] hover:text-[#0d1b3e]"
-          >
-            <Link href={ROUTES.invoicesExchanges}>
-              <ArrowLeftRight className="size-4" />
-              {locale === "ar" ? "الاستبدالات" : "Exchanges"}
-            </Link>
-          </Button>
+          {/* Exchanges belong to the shop cashier: Madar Booking has none. */}
+          {portal === "booking" ? null : (
+            <Button
+              asChild
+              variant="outline"
+              className="h-11 gap-2 rounded-[10px] border-[#e8edf3] px-4 text-[13px] font-semibold text-[#5b6b85] hover:border-[#c7d9ff] hover:text-[#0d1b3e]"
+            >
+              <Link href={ROUTES.invoicesExchanges}>
+                <ArrowLeftRight className="size-4" />
+                {locale === "ar" ? "الاستبدالات" : "Exchanges"}
+              </Link>
+            </Button>
+          )}
           <Button
             className="h-11 gap-2 rounded-[10px] bg-[#2563eb] px-4 text-[13px] font-semibold text-white hover:bg-[#1d4ed8]"
             onClick={() => setIsCreateOpen(true)}

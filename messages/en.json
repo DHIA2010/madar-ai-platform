@@ -13456,7 +13456,7 @@
         "feedRenew": "New link",
         "feedRenewed": "A new link was made and the old one stopped",
         "review": "Ask for a review after the visit",
-        "reviewHint": "Two hours after a completed visit the customer gets a WhatsApp message with the review link. Once per visit.",
+        "reviewHint": "As soon as a visit is completed the customer gets a WhatsApp message with the review link. Once per visit.",
         "reviewNeedsReviews": "Switch on Reviews first for the request to be sent."
       },
       "loyalty": {

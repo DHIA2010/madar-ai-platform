@@ -1480,6 +1480,11 @@ export function createIdentityApiServer(
       // Only where the business asked for an invoice with every finished visit. A visit with
       // nothing to invoice (a package visit, a free one) is simply left.
       completed: async (organizationId, bookingId, userId) => {
+        // The customer is asked how the visit went at once (where the business switched it on);
+        // a message that cannot go never stops the visit from being finished.
+        await bookingMessenger
+          ?.reviewAfterCompletion(organizationId)
+          .catch((error: unknown) => console.error("booking.review_after_completion_failed", error))
         if (!bookingInvoicer) return
         const settings = await bookingService.getSettings(organizationId)
         if (!settings.invoiceOnCompletion) return

@@ -295,7 +295,7 @@ describe("booking WhatsApp messages", () => {
     expect(left.rows[0].reminder_sent_at).not.toBeNull()
   })
 
-  it("asks for a review once, a while after a finished visit, where the business wants it", async () => {
+  it("asks for a review once, as soon as a visit is finished, where the business wants it", async () => {
     const sent = stubMeta()
     const finish = async () => {
       const booking = await make(1)
@@ -313,10 +313,8 @@ describe("booking WhatsApp messages", () => {
     // Not switched on: nothing is asked.
     expect(await messenger.runDue(later)).toEqual({ sent: 0, skipped: 0 })
     await bookings.updateSettings(ORG, { reviewsEnabled: true, whatsappReview: true })
-    // Too soon after the visit...
-    expect(await messenger.runDue()).toEqual({ sent: 0, skipped: 0 })
-    // ...then once, with the customer's own link.
-    expect(await messenger.runDue(later)).toEqual({ sent: 1, skipped: 0 })
+    // At once, with the customer's own link -- no waiting after the visit.
+    expect(await messenger.runDue()).toEqual({ sent: 1, skipped: 0 })
     expect(sent.at(-1)).toMatchObject({
       to: "966501234567",
       template: "madar_booking_review",
@@ -338,5 +336,18 @@ describe("booking WhatsApp messages", () => {
     ])
     expect(await messenger.runDue(later)).toEqual({ sent: 0, skipped: 1 })
     expect(sent.filter((entry) => entry.template === "madar_booking_review")).toHaveLength(1)
+
+    // Finishing a visit asks straight away, without the pass; and only once.
+    const fresh = await finish()
+    await messenger.reviewAfterCompletion(ORG)
+    expect(sent.filter((entry) => entry.template === "madar_booking_review")).toHaveLength(2)
+    expect(sent.at(-1)?.values.at(-1)).toBe(`https://app.madar.test/bk/${fresh.publicToken}`)
+    await messenger.reviewAfterCompletion(ORG)
+    expect(sent.filter((entry) => entry.template === "madar_booking_review")).toHaveLength(2)
+    // A business that switched it off is not asked for.
+    await bookings.updateSettings(ORG, { whatsappReview: false })
+    await finish()
+    await messenger.reviewAfterCompletion(ORG)
+    expect(sent.filter((entry) => entry.template === "madar_booking_review")).toHaveLength(2)
   })
 })
