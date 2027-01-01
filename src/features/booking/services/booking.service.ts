@@ -1,10 +1,14 @@
 import type {
+  AssistantConversation,
+  AssistantWhatsAppStatus,
   Booking,
+  BookingApplePay,
   BookingCoupon,
   BookingCouponInput,
   BookingCreateInput,
   BookingCustomerLookup,
   BookingCustomerPlan,
+  BookingDirectoryListing,
   BookingGiftCard,
   BookingOverview,
   BookingPlan,
@@ -24,6 +28,7 @@ import type {
   BookingSettings,
   BookingStatus,
   BookingTimeOff,
+  CashierSale,
   GiftWhatsApp,
   LinkableProduct,
   OpenDay,
@@ -91,6 +96,62 @@ export const bookingService = {
     client.put<{ secretKey: string | null }, BookingSettings>(path("settings", "payment-key"), {
       secretKey,
     }),
+  // «احجز مع مدار»: whether the business is listed in Madar's public directory, and asking.
+  directory: () => client.get<BookingDirectoryListing>(path("directory")),
+  saveDirectory: (input: Pick<BookingDirectoryListing, "listed" | "city" | "category">) =>
+    client.put<typeof input, BookingDirectoryListing>(path("directory"), input),
+  // The cashier: how a sale can be paid, and a sale of services at the counter.
+  cashierOptions: () =>
+    client.get<{ methods: Array<{ code: string; name: string }> }>(path("cashier")),
+  cashierSale: (input: {
+    customerName: string | null
+    customerPhone: string | null
+    paymentMethod: string
+    items: Array<{ serviceId: string; providerId: string }>
+  }) => client.post<typeof input, CashierSale>(path("cashier"), input),
+  // «مساعد مدار»: the person's conversation, a new message, their answer to a prepared action,
+  // and starting over.
+  assistant: () => client.get<AssistantConversation>(path("assistant")),
+  askAssistant: (message: string) =>
+    client.post<{ message: string }, AssistantConversation>(path("assistant", "messages"), {
+      message,
+    }),
+  decideAssistantAction: (id: string, accept: boolean) =>
+    client.post<{ accept: boolean }, AssistantConversation>(path("assistant", "actions", id), {
+      accept,
+    }),
+  clearAssistant: () => client.delete<AssistantConversation>(path("assistant")),
+  // A recording of what the person said: written down, then answered like a typed message.
+  askAssistantByVoice: (audioBase64: string, mimeType: string) =>
+    client.post<{ audioBase64: string; mimeType: string }, AssistantConversation>(
+      path("assistant", "voice"),
+      { audioBase64, mimeType }
+    ),
+  // The person's own WhatsApp number: a code goes to it, the code proves it, or it is let go.
+  linkAssistantWhatsApp: (phone: string) =>
+    client.post<{ phone: string }, AssistantWhatsAppStatus>(path("assistant", "whatsapp"), {
+      phone,
+    }),
+  verifyAssistantWhatsApp: (code: string) =>
+    client.post<{ code: string }, AssistantWhatsAppStatus>(
+      path("assistant", "whatsapp", "verify"),
+      { code }
+    ),
+  unlinkAssistantWhatsApp: () =>
+    client.delete<AssistantWhatsAppStatus>(path("assistant", "whatsapp")),
+  // Apple Pay on the business's own address: where it stands, the file and the switch, and
+  // whether the file is answered at that address.
+  applePay: () => client.get<BookingApplePay>(path("settings", "apple-pay")),
+  saveApplePay: (input: { file?: string | null; enabled: boolean }) =>
+    client.put<{ file?: string | null; enabled: boolean }, BookingApplePay>(
+      path("settings", "apple-pay"),
+      input
+    ),
+  checkApplePay: () =>
+    client.post<Record<string, never>, { reachable: boolean }>(
+      path("settings", "apple-pay", "check"),
+      {}
+    ),
   refund: (id: string) =>
     client.post<Record<string, never>, Booking>(path("bookings", id, "refund"), {}),
 
@@ -289,6 +350,12 @@ export const bookingService = {
       path("bookings", id, "status"),
       { status, reason }
     ),
+  // The customer arrived at the door, or the mark is taken back.
+  checkIn: (id: string, arrived: boolean) =>
+    client.post<{ arrived: boolean }, Booking>(path("bookings", id, "check-in"), { arrived }),
+  // The answer to a customer who asked to cancel after the deadline.
+  answerCancelRequest: (id: string, accept: boolean) =>
+    client.post<{ accept: boolean }, Booking>(path("bookings", id, "cancel-request"), { accept }),
   setPayment: (id: string, paid: boolean, method?: string | null) =>
     client.post<{ paid: boolean; method?: string | null }, Booking>(
       path("bookings", id, "payment"),
@@ -431,6 +498,17 @@ export const publicBookingService = {
     publicRequest<{ ok: true }>(publicPath("pages", slug, "account", token, "read"), {
       method: "POST",
     }),
+  // Apple Pay for a booking's payment: the business's own address it works on and the address
+  // of Madar's booking pages; and where Moyasar's form sends Apple's check of that address.
+  applePay: (token: string) =>
+    publicRequest<{ applePay: { host: string; home: string } | null }>(
+      publicPath("manage", token, "apple-pay")
+    ),
+  applePaySessionUrl: (token: string) =>
+    new URL(
+      publicPath("manage", token, "apple-pay-session"),
+      getClientEnvironment().API_BASE_URL
+    ).toString(),
   // The customer is back from Moyasar's form with a payment id, to be checked by the server.
   confirmPayment: (token: string, paymentId: string) =>
     publicRequest<{ outcome: "paid" | "refunded"; booking: PublicBooking }>(
@@ -468,4 +546,10 @@ export const publicBookingService = {
   booking: (token: string) => publicRequest<PublicBooking>(publicPath("manage", token)),
   cancel: (token: string) =>
     publicRequest<PublicBooking>(publicPath("manage", token, "cancel"), { method: "POST" }),
+  // Asking to cancel once it is too late to cancel online.
+  requestCancel: (token: string) =>
+    publicRequest<PublicBooking>(publicPath("manage", token, "cancel-request"), {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
 }

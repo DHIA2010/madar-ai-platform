@@ -23,6 +23,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 1,
     },
     {
+      url: "https://www.madar.my/explore",
+      lastModified,
+      changeFrequency: "daily",
+      priority: 0.7,
+    },
+    {
       url: "https://www.madar.my/solutions",
       lastModified,
       changeFrequency: "monthly",

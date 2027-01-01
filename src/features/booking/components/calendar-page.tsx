@@ -40,7 +40,7 @@ const DAY_MINUTES = 24 * 60
 const SNAP_MINUTES = 15
 const EVERYONE = "all"
 
-type View = "day" | "week"
+type View = "day" | "week" | "month"
 interface Stretch {
   from: number
   to: number
@@ -121,6 +121,18 @@ export function BookingCalendarPage() {
   // The days on the page: the one day, or its week from Sunday to Saturday.
   const days = useMemo(() => {
     if (view === "day") return [date]
+    if (view === "month") {
+      // Whole weeks, from the Sunday on or before the 1st to the Saturday on or after the last.
+      const firstOfMonth = `${date.slice(0, 7)}-01`
+      const next = new Date(`${firstOfMonth}T00:00:00.000Z`)
+      next.setUTCMonth(next.getUTCMonth() + 1)
+      const lastOfMonth = addDays(next.toISOString().slice(0, 10), -1)
+      const start = addDays(firstOfMonth, -weekdayOf(firstOfMonth))
+      const end = addDays(lastOfMonth, 6 - weekdayOf(lastOfMonth))
+      const list: string[] = []
+      for (let day = start; day <= end; day = addDays(day, 1)) list.push(day)
+      return list
+    }
     const first = addDays(date, -weekdayOf(date))
     return Array.from({ length: 7 }, (_, index) => addDays(first, index))
   }, [view, date])
@@ -302,6 +314,16 @@ export function BookingCalendarPage() {
   }
 
   const step = view === "day" ? 1 : 7
+  // A month back or forward lands on the 1st, so a short month is never skipped.
+  const shifted = (months: number) => {
+    const moved = new Date(`${date.slice(0, 7)}-01T00:00:00.000Z`)
+    moved.setUTCMonth(moved.getUTCMonth() + months)
+    return moved.toISOString().slice(0, 10)
+  }
+  const monthName = new Intl.DateTimeFormat(
+    format.locale === "ar" ? "ar-SA-u-nu-latn-ca-gregory" : "en-GB",
+    { month: "long", year: "numeric", timeZone: "UTC" }
+  ).format(new Date(`${date.slice(0, 7)}-01T00:00:00.000Z`))
   const stale = loaded.loading && (loaded.data?.from !== from || loaded.data?.to !== to)
 
   return (
@@ -310,12 +332,14 @@ export function BookingCalendarPage() {
       subtitle={
         view === "day"
           ? format.day(date)
-          : `${format.day(from, "short")} – ${format.day(to, "short")}`
+          : view === "month"
+            ? monthName
+            : `${format.day(from, "short")} – ${format.day(to, "short")}`
       }
       actions={
         <>
           <div className="flex h-10 items-center rounded-[10px] border border-[#e1e7f0] bg-white p-0.5">
-            {(["day", "week"] as const).map((entry) => (
+            {(["day", "week", "month"] as const).map((entry) => (
               <button
                 key={entry}
                 type="button"
@@ -345,8 +369,10 @@ export function BookingCalendarPage() {
           <button
             type="button"
             className={ICON_BUTTON}
-            aria-label={t(view === "day" ? "previous" : "previousWeek")}
-            onClick={() => setDate(addDays(date, -step))}
+            aria-label={t(
+              view === "day" ? "previous" : view === "month" ? "previousMonth" : "previousWeek"
+            )}
+            onClick={() => setDate(view === "month" ? shifted(-1) : addDays(date, -step))}
           >
             <ChevronRight className="size-4 rtl:rotate-0 ltr:rotate-180" />
           </button>
@@ -354,8 +380,8 @@ export function BookingCalendarPage() {
           <button
             type="button"
             className={ICON_BUTTON}
-            aria-label={t(view === "day" ? "next" : "nextWeek")}
-            onClick={() => setDate(addDays(date, step))}
+            aria-label={t(view === "day" ? "next" : view === "month" ? "nextMonth" : "nextWeek")}
+            onClick={() => setDate(view === "month" ? shifted(1) : addDays(date, step))}
           >
             <ChevronLeft className="size-4 rtl:rotate-0 ltr:rotate-180" />
           </button>
@@ -392,6 +418,79 @@ export function BookingCalendarPage() {
       ) : providers.length === 0 ? (
         <div className={PANEL}>
           <Empty title={t("noProvidersTitle")}>{t("noProvidersHint")}</Empty>
+        </div>
+      ) : view === "month" ? (
+        // The month at a glance: each day with how many bookings it has and its first few. A
+        // day opens in the day view.
+        <div
+          className={cn(
+            PANEL,
+            "overflow-hidden transition-opacity",
+            stale ? "pointer-events-none opacity-50" : null
+          )}
+        >
+          <div className="grid grid-cols-7 border-b border-[#e4e9f2] bg-[#f7f9fc]">
+            {[0, 1, 2, 3, 4, 5, 6].map((weekday) => (
+              <p
+                key={weekday}
+                className="px-2 py-2 text-center text-[12px] font-bold text-[#52607a]"
+              >
+                {format.weekday(weekday, "short")}
+              </p>
+            ))}
+          </div>
+          <div className="grid grid-cols-7">
+            {days.map((day) => {
+              const ofDay = bookings
+                .filter((booking) => dayOf(booking.startsAt) === day)
+                .sort((a, b) => a.startsAt.localeCompare(b.startsAt))
+              const outside = day.slice(0, 7) !== date.slice(0, 7)
+              return (
+                <button
+                  key={day}
+                  type="button"
+                  onClick={() => {
+                    setDate(day)
+                    setView("day")
+                  }}
+                  className={cn(
+                    "flex min-h-[104px] flex-col gap-1 border-b border-s border-[#eef1f6] p-1.5 text-start transition hover:bg-[#faf8ff]",
+                    outside && "bg-[#fafbfd]",
+                    day === today() && "bg-[#f1ebff]"
+                  )}
+                >
+                  <span className="flex items-center justify-between gap-1">
+                    <span
+                      className={cn(
+                        "text-[12.5px] font-bold tabular-nums",
+                        outside ? "text-[#a3b0c6]" : "text-[#0b1738]"
+                      )}
+                    >
+                      {Number(day.slice(8))}
+                    </span>
+                    {ofDay.length > 0 ? (
+                      <span className="rounded-full bg-[#6d28d9] px-1.5 text-[10.5px] font-bold text-white tabular-nums">
+                        {ofDay.length}
+                      </span>
+                    ) : null}
+                  </span>
+                  {ofDay.slice(0, 3).map((booking) => (
+                    <span
+                      key={booking.id}
+                      className="hidden truncate rounded-[6px] bg-white px-1.5 py-0.5 text-[11px] text-[#3b4a66] shadow-[0_0_0_1px_#e4e9f2] sm:block"
+                    >
+                      {format.time(booking.startsAt)} · {booking.customerName}
+                    </span>
+                  ))}
+                  {ofDay.length > 3 ? (
+                    <span className="hidden text-[10.5px] font-semibold text-[#6d28d9] sm:block">
+                      {t("more", { count: ofDay.length - 3 })}
+                    </span>
+                  ) : null}
+                </button>
+              )
+            })}
+          </div>
         </div>
       ) : (
         <>

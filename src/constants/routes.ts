@@ -89,7 +89,12 @@ export const ROUTES = {
   publicQuotation: (token: string) => `/q/${token}`,
   publicSalesInvoice: (token: string) => `/ti/${token}`,
   booking: "/booking",
+  bookingAssistant: "/booking/assistant",
   bookingCalendar: "/booking/calendar",
+  bookingCashier: "/booking/cashier",
+  bookingCheckIn: "/booking/checkin",
+  bookingReports: "/booking/reports",
+  bookingMarketing: "/booking/marketing",
   bookingList: "/booking/list",
   bookingServices: "/booking/services",
   bookingProviders: "/booking/providers",
@@ -310,6 +315,8 @@ export const ROUTES = {
   cashierLanding: "/cashier",
   // Madar One's booking app on a page of its own ("/booking" is the app itself).
   bookingLanding: "/booking-system",
+  // «احجز مع مدار»: the public directory of businesses that take bookings through Madar.
+  explore: "/explore",
   // Running several branches from Madar One, on a page of its own.
   branchesLanding: "/branches",
   // The AI chat assistant for online stores (Salla, Zid, Shopify), on a page of its own.

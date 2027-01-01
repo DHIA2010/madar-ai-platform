@@ -1059,6 +1059,17 @@ export function PublicBookingPageView({ slug }: { slug: string }) {
   )
 }
 
+// Whether this device and browser can pay with Apple Pay at all (Safari on Apple devices).
+function canUseApplePay(): boolean {
+  const session = (window as Window & { ApplePaySession?: { canMakePayments?: () => boolean } })
+    .ApplePaySession
+  try {
+    return Boolean(session?.canMakePayments?.())
+  } catch {
+    return false
+  }
+}
+
 export function PublicBookingManageView({ token }: { token: string }) {
   const t = useTranslations("booking.public")
   const format = useBookingFormat()
@@ -1069,6 +1080,10 @@ export function PublicBookingManageView({ token }: { token: string }) {
   const [problem, setProblem] = useState<string | null>(null)
   const payForm = useRef<HTMLDivElement>(null)
   const [paying, setPaying] = useState<"idle" | "checking" | "paid" | "refunded" | "failed">("idle")
+  // Apple Pay for this payment: undefined until asked, null where the business does not take it.
+  const [applePay, setApplePay] = useState<{ host: string; home: string } | null | undefined>(
+    undefined
+  )
   const [rating, setRating] = useState(0)
   const [comment, setComment] = useState("")
   const [reviewed, setReviewed] = useState(false)
@@ -1111,11 +1126,28 @@ export function PublicBookingManageView({ token }: { token: string }) {
       .catch(() => setPaying("failed"))
   }, [token])
 
+  // Apple shows its button only on the business's own address, so that is asked for first.
+  useEffect(() => {
+    publicBookingService
+      .applePay(token)
+      .then((found) => setApplePay(found.applePay))
+      .catch(() => setApplePay(null))
+  }, [token])
+
   // The payment form, while something is still due.
   const due = booking?.payment ?? null
   const dueKey = due ? `${due.bookingId}:${due.amount}` : ""
+  const applePayHost = applePay?.host ?? null
   useEffect(() => {
-    if (!due || !payForm.current || paying === "checking") return
+    if (!due || !payForm.current || paying === "checking" || applePay === undefined) return
+    const onOwnAddress = applePayHost !== null && window.location.hostname === applePayHost
+    // A device that can pay with Apple Pay goes to the business's own address to pay; every
+    // other device pays by card right here.
+    if (applePayHost && !onOwnAddress && canUseApplePay()) {
+      window.location.replace(`https://${applePayHost}${window.location.pathname}`)
+      return
+    }
+    const withApplePay = onOwnAddress && canUseApplePay()
     const callback = `${window.location.origin}${window.location.pathname}`
     showMoyasarForm({
       element: payForm.current,
@@ -1126,10 +1158,34 @@ export function PublicBookingManageView({ token }: { token: string }) {
       callback_url: callback,
       metadata: { booking_id: due.bookingId },
       on_failure: () => setPaying("failed"),
+      ...(withApplePay
+        ? {
+            methods: ["applepay", "creditcard"] as Array<"applepay" | "creditcard">,
+            apple_pay: {
+              country: "SA",
+              label: (booking?.business.name ?? "").slice(0, 64) || applePayHost,
+              validate_merchant_url: publicBookingService.applePaySessionUrl(token),
+            },
+          }
+        : {}),
     }).catch(() => setPaying("failed"))
     return removeMoyasarForm
     // eslint-disable-next-line react-hooks/exhaustive-deps -- redrawn only when what is due changes
-  }, [dueKey, paying === "checking"])
+  }, [dueKey, paying === "checking", applePay === undefined, applePayHost])
+
+  // Paid on the business's own address: back to Madar's booking pages, where the customer's
+  // account and the rest of the booking live.
+  const applePayHome = applePay?.home ?? null
+  const settled = Boolean(booking) && !due && paying !== "checking" && paying !== "failed"
+  useEffect(() => {
+    if (!settled || !applePayHost || !applePayHome) return
+    if (window.location.hostname !== applePayHost) return
+    const timer = setTimeout(
+      () => window.location.replace(`${applePayHome}${window.location.pathname}`),
+      paying === "idle" ? 0 : 1500
+    )
+    return () => clearTimeout(timer)
+  }, [settled, applePayHost, applePayHome, paying])
 
   if (missing) return <Message title={t("manage.missingTitle")} hint={t("manage.missingHint")} />
   if (failed && !booking) {
@@ -1158,6 +1214,17 @@ export function PublicBookingManageView({ token }: { token: string }) {
     try {
       setBooking(await publicBookingService.cancel(token))
       setConfirming(false)
+    } catch {
+      setProblem(t("manage.cancelFailed"))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const requestCancel = async () => {
+    setBusy(true)
+    setProblem(null)
+    try {
+      setBooking(await publicBookingService.requestCancel(token))
     } catch {
       setProblem(t("manage.cancelFailed"))
     } finally {
@@ -1373,6 +1440,29 @@ export function PublicBookingManageView({ token }: { token: string }) {
             </p>
           </>
         )
+      ) : open && booking.cancelRequest === "requested" ? (
+        <p className="rounded-[12px] bg-[#fff7e6] px-3 py-3 text-center text-[13.5px] leading-6 font-semibold text-[#93370d]">
+          {t("manage.requestSent")}
+        </p>
+      ) : open && booking.cancelRequest === "rejected" ? (
+        <p className="rounded-[12px] bg-[#f7f9fc] px-3 py-3 text-center text-[13.5px] leading-6 text-[#52607a]">
+          {t("manage.requestRejected")}
+        </p>
+      ) : open && booking.canRequestCancel ? (
+        <>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void requestCancel()}
+            className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-[12px] border border-[#fecdca] bg-white text-[14.5px] font-bold text-[#b42318] disabled:opacity-60"
+          >
+            {busy ? <Loader2 className="size-4 animate-spin" /> : null}
+            {t("manage.requestCancel")}
+          </button>
+          <p className="text-center text-[12px] leading-5 text-[#6b7b96]">
+            {t("manage.requestHint")}
+          </p>
+        </>
       ) : open ? (
         <p className="rounded-[12px] bg-[#f7f9fc] px-3 py-3 text-center text-[13.5px] leading-6 text-[#52607a]">
           {t("manage.closed")}

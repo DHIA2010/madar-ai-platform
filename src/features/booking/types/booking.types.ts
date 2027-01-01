@@ -192,6 +192,11 @@ export interface Booking {
   customerNotes: string | null
   cancelReason: string | null
   cancelledBy: string | null
+  // The customer asked to cancel after the deadline: waiting for the staff, or kept by them.
+  cancelRequest: "requested" | "rejected" | null
+  cancelRequestNote: string | null
+  // When the customer arrived, as registered at the door.
+  checkedInAt: string | null
   publicToken: string
   createdAt: string
   optionName: string | null
@@ -483,6 +488,101 @@ export interface PublicBookingPage {
   } | null
 }
 
+// «مساعد مدار» (server: booking/assistant.ts): the conversation, and the action a message may
+// carry -- prepared by the assistant, done only when the person confirms it.
+export interface AssistantActionView {
+  kind:
+    | "create_booking"
+    | "create_service"
+    | "set_booking_status"
+    | "move_booking"
+    | "request_payment"
+  serviceName?: string
+  providerName?: string | null
+  customerName?: string
+  customerPhone?: string | null
+  startsAt?: string
+  price?: number
+  durationMinutes?: number
+  bookingNumber?: number
+  status?: "confirmed" | "cancelled" | "completed" | "no_show"
+  // A booking being moved: where it is now.
+  previousStartsAt?: string
+}
+
+export interface AssistantMessage {
+  id: string
+  role: "user" | "assistant"
+  content: string
+  createdAt: string
+  action: {
+    view: AssistantActionView
+    status: "pending" | "done" | "declined" | "failed"
+    bookingId: string | null
+    // The reason it could not be done, as one of the booking error codes.
+    error: string | null
+    // A payment link that was made: the customer's page, and a WhatsApp chat with it written.
+    link: string | null
+    whatsappLink: string | null
+  } | null
+}
+
+// «احجز مع مدار»: whether the business is in Madar's public directory.
+export interface BookingDirectoryListing {
+  listed: boolean
+  // Where its request stands with Madar; null while it has not asked.
+  status: "pending" | "approved" | "rejected" | null
+  city: string | null
+  category: "salon" | "barber" | "clinic" | "spa" | "sports" | "other"
+  // False while the booking page is closed: it cannot be listed.
+  pageOpen: boolean
+}
+
+// A sale at the booking cashier: each service sold is a finished, paid visit with its invoice.
+export interface CashierSale {
+  total: number
+  visits: Array<{
+    id: string
+    number: number
+    serviceName: string
+    providerName: string
+    price: number
+    invoiceId: string | null
+    invoiceNumber: string | null
+  }>
+}
+
+// The person's own WhatsApp number linked to the assistant.
+export interface AssistantWhatsAppStatus {
+  available: boolean
+  phone: string | null
+  verified: boolean
+  // Madar's number to write to.
+  number: string | null
+}
+
+export interface AssistantConversation {
+  // False where the assistant is not set up on this server.
+  available: boolean
+  messages: AssistantMessage[]
+  usage: { used: number; limit: number }
+  // Whether the microphone is offered.
+  voice: boolean
+  whatsapp: AssistantWhatsAppStatus | null
+  // After a recording: what was heard.
+  heard?: string
+}
+
+// Apple Pay on the business's own address (server: booking/apple-pay.ts).
+export interface BookingApplePay {
+  available: boolean
+  host: string | null
+  fileSet: boolean
+  enabled: boolean
+  // Switched on for an address the page no longer has.
+  moved: boolean
+}
+
 export interface PublicBooking {
   number: number
   status: BookingStatus
@@ -522,6 +622,9 @@ export interface PublicBooking {
     mapUrl: string | null
   }
   canCancel: boolean
+  // Too late to cancel online: the customer can ask, and the staff answer.
+  canRequestCancel: boolean
+  cancelRequest: "requested" | "rejected" | null
   // The customer may move it to another time themselves (the same rule as cancelling).
   canMove: boolean
   cancelDeadline: string

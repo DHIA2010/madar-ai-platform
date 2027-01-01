@@ -211,6 +211,13 @@ export const platformSettingsPatchSchema = z
       .max(254)
       .regex(/^(\S+@\S+\.\S+)?$/, "An email address"),
     googlePlacesApiKey: z.string().trim().max(200),
+    speechApiKey: z.string().trim().max(300),
+    bookingSitesDomain: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .max(100)
+      .regex(/^$|^[a-z0-9-]+(\.[a-z0-9-]+)+$/),
   })
   .partial()
 

@@ -44,6 +44,7 @@ import {
   Building2,
   Cable,
   CalendarCheck,
+  Calculator,
   CalendarDays,
   ChartNoAxesCombined,
   CircleUserRound,
@@ -51,6 +52,7 @@ import {
   ClipboardList,
   Clock,
   CreditCard,
+  DoorOpen,
   FileBarChart,
   FileSignature,
   FileText,
@@ -385,7 +387,9 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
       applications: ["booking"],
       items: [
         { title: t("bookingOverview"), url: ROUTES.booking, icon: <LayoutDashboard /> },
+        { title: t("bookingAssistant"), url: ROUTES.bookingAssistant, icon: <Bot /> },
         { title: t("bookingCalendar"), url: ROUTES.bookingCalendar, icon: <CalendarDays /> },
+        { title: t("bookingCashier"), url: ROUTES.bookingCashier, icon: <Calculator /> },
         { title: t("bookingList"), url: ROUTES.bookingList, icon: <ListChecks /> },
         { title: t("bookingWaitlist"), url: ROUTES.bookingWaitlist, icon: <Clock /> },
         { title: t("bookingServices"), url: ROUTES.bookingServices, icon: <Sparkles /> },
@@ -662,9 +666,27 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
       permission: "booking:view",
     },
     {
+      title: t("bookingAssistant"),
+      url: ROUTES.bookingAssistant,
+      icon: <Bot className="text-violet-600" />,
+      permission: "booking:view",
+    },
+    {
       title: t("bookingCalendar"),
       url: ROUTES.bookingCalendar,
       icon: <CalendarDays className="text-violet-600" />,
+      permission: "booking:view",
+    },
+    {
+      title: t("bookingCashier"),
+      url: ROUTES.bookingCashier,
+      icon: <Calculator className="text-violet-600" />,
+      permission: "booking:view",
+    },
+    {
+      title: t("bookingCheckIn"),
+      url: ROUTES.bookingCheckIn,
+      icon: <DoorOpen className="text-violet-600" />,
       permission: "booking:view",
     },
     {
@@ -734,7 +756,10 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
     },
     // The WhatsApp inbox and its assistant, for an account that has the WhatsApp app (its
     // package, or given by Madar Admin): the same group Madar One shows.
-    ...navMain.filter((item) => item.url === ROUTES.whatsappInbox),
+    ...navMain
+      .filter((item) => item.url === ROUTES.whatsappInbox)
+      // One entry: its five parts are tabs inside the page.
+      .map((group) => ({ ...group, title: t("inbox"), items: undefined })),
     {
       title: t("loyalty"),
       url: ROUTES.loyalty,
@@ -755,9 +780,23 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
       icon: <FileText className="text-blue-600" />,
       permission: "pos:view",
     },
+    // Rent, salaries and supplies (they come with the booking package too).
+    ...navMain.filter((item) => item.url === ROUTES.expenses),
     // The books of the business's invoices: the same group Madar One shows (it comes with the
     // booking package, subscriptions/types.ts).
     ...navMain.filter((item) => item.url === ROUTES.accounting),
+    {
+      title: t("bookingMarketing"),
+      url: ROUTES.bookingMarketing,
+      icon: <Megaphone className="text-rose-500" />,
+      permission: "booking:view",
+    },
+    {
+      title: t("bookingReports"),
+      url: ROUTES.bookingReports,
+      icon: <BarChart3 className="text-green-600" />,
+      permission: "booking:view",
+    },
     {
       title: t("reports"),
       url: "/reports",

@@ -60,6 +60,18 @@ function resolveRolePermissions(
 export class IdentityQueryHandlers {
   constructor(private readonly repositories: IdentityRepositories) {}
 
+  // What a person may do in an organization right now, for work that happens outside a signed-in
+  // request (the booking assistant answering that person on WhatsApp). Null once they are no
+  // longer an active member.
+  async memberModulePermissions(userId: string, organizationId: string): Promise<string[] | null> {
+    const membership = await this.repositories.memberships.findByUserAndOrganization(
+      userId,
+      organizationId
+    )
+    if (!membership || membership.status !== "active") return null
+    return resolveMembershipModulePermissions(membership, this.repositories.customRoles)
+  }
+
   async getProfile(actor: AuthenticatedActor) {
     const user = await this.repositories.users.findById(actor.userId)
     if (!user) {

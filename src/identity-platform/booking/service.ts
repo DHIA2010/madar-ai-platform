@@ -232,6 +232,12 @@ export interface BookingView {
   customerNotes: string | null
   cancelReason: string | null
   cancelledBy: string | null
+  // The customer asked to cancel after the time for cancelling online had passed: waiting for
+  // the staff ("requested"), or the staff kept the booking ("rejected").
+  cancelRequest: "requested" | "rejected" | null
+  cancelRequestNote: string | null
+  // When the customer arrived, as registered at the door; null until then.
+  checkedInAt: string | null
   publicToken: string
   createdAt: string
   // How the price was reached: before anything is taken off, then each thing taken off.
@@ -1528,6 +1534,12 @@ export class BookingService {
       customerNotes: text(row.customer_notes),
       cancelReason: text(row.cancel_reason),
       cancelledBy: text(row.cancelled_by),
+      cancelRequest:
+        row.cancel_request === "requested" || row.cancel_request === "rejected"
+          ? row.cancel_request
+          : null,
+      cancelRequestNote: text(row.cancel_request_note),
+      checkedInAt: row.checked_in_at ? iso(row.checked_in_at) : null,
       publicToken: String(row.public_token),
       createdAt: iso(row.created_at),
       optionName: text(row.option_name),
@@ -2416,6 +2428,38 @@ export class BookingService {
     return this.getBooking(organizationId, id)
   }
 
+  // Asks for a booking's whole price online after the fact (a booking the staff made, or one
+  // that was never paid): the customer's own booking page then takes the payment. Unlike a
+  // booking made online, it is not let go when unpaid -- the staff made it, and it stands.
+  async requestPayment(organizationId: string, id: string): Promise<BookingView> {
+    const settings = await this.getSettings(organizationId)
+    if (!settings.moyasarPublishableKey || !settings.moyasarSecretSet) {
+      throw BOOKING_ERRORS.conflict("BOOKING_PAYMENT_NOT_SET_UP", "Online payment is not set up.")
+    }
+    return this.locked(organizationId, async () => {
+      const row = await this.bookingRow(organizationId, id)
+      if (row.status !== "pending" && row.status !== "confirmed") {
+        throw BOOKING_ERRORS.conflict("BOOKING_NOT_OPEN", "Only an open booking can be paid for.")
+      }
+      if (
+        Number(row.price) <= 0 ||
+        row.payment_status === "paid" ||
+        Number(row.paid_online ?? 0) > 0
+      ) {
+        throw BOOKING_ERRORS.conflict(
+          "BOOKING_PAYMENT_NOT_DUE",
+          "This booking has nothing left to pay."
+        )
+      }
+      await this.db.query(
+        `UPDATE bookings SET payment_due = price, payment_expires_at = NULL, updated_at = now()
+          WHERE organization_id = $1 AND id = $2`,
+        [organizationId, id]
+      )
+      return this.getBooking(organizationId, id)
+    })
+  }
+
   // ---- Overview ----
 
   async overview(organizationId: string, range: { from: string; to: string }) {
@@ -2750,7 +2794,8 @@ export class BookingService {
       payment:
         booking.paymentDue > 0 &&
         booking.paidOnline === 0 &&
-        booking.status === "pending" &&
+        // Waiting to be paid for (booked online), or asked to pay afterwards by the staff.
+        (booking.status === "pending" || booking.status === "confirmed") &&
         settings.moyasarPublishableKey &&
         (!booking.paymentExpiresAt || ms(booking.paymentExpiresAt) > this.now().getTime())
           ? {
@@ -2777,6 +2822,14 @@ export class BookingService {
         mapUrl: settings.mapUrl,
       },
       canCancel: open && settings.cancellationAllowed && this.now().getTime() <= deadline,
+      // Too late (or not allowed) to cancel online, and the visit is still to come: the customer
+      // can ask, and the staff answer.
+      cancelRequest: booking.cancelRequest,
+      canRequestCancel:
+        open &&
+        !(settings.cancellationAllowed && this.now().getTime() <= deadline) &&
+        ms(booking.startsAt) > this.now().getTime() &&
+        booking.cancelRequest === null,
       // Moving it to another time follows the same rule as cancelling it.
       canMove: open && settings.cancellationAllowed && this.now().getTime() <= deadline,
       cancelDeadline: new Date(deadline).toISOString(),
@@ -2996,5 +3049,73 @@ export class BookingService {
       by: "customer",
     })
     return this.publicView(await this.rowByToken(token))
+  }
+
+  // The customer asks to cancel a booking it is too late to cancel online. Nothing changes but
+  // the request itself: the staff see it on the booking and answer.
+  async publicRequestCancel(token: string, note?: string | null) {
+    const row = await this.rowByToken(token)
+    const view = await this.publicView(row)
+    if (!view.canRequestCancel) {
+      throw BOOKING_ERRORS.conflict(
+        "BOOKING_CANCEL_REQUEST_CLOSED",
+        "A cancellation cannot be asked for on this booking."
+      )
+    }
+    await this.db.query(
+      `UPDATE bookings
+          SET cancel_request = 'requested', cancel_request_note = $2, cancel_requested_at = $3,
+              updated_at = now()
+        WHERE id = $1`,
+      [String(row.id), clean(note), this.now().toISOString()]
+    )
+    return this.publicView(await this.rowByToken(token))
+  }
+
+  // The customer arrived (or the mark is taken back): registered on an open booking, on its
+  // day or after. It does not finish the visit -- that stays a step of its own, with the invoice.
+  async checkIn(organizationId: string, id: string, arrived: boolean): Promise<BookingView> {
+    const row = await this.bookingRow(organizationId, id)
+    if (row.status !== "pending" && row.status !== "confirmed") {
+      throw BOOKING_ERRORS.conflict("BOOKING_NOT_OPEN", "Only an open booking can be checked in.")
+    }
+    if (arrived && dayOf(ms(row.starts_at)) > dayOf(this.now().getTime())) {
+      throw BOOKING_ERRORS.conflict("BOOKING_NOT_YET", "This booking's day has not come yet.")
+    }
+    await this.db.query(
+      `UPDATE bookings SET checked_in_at = $3, updated_at = now()
+        WHERE organization_id = $1 AND id = $2`,
+      [organizationId, id, arrived ? this.now().toISOString() : null]
+    )
+    return this.getBooking(organizationId, id)
+  }
+
+  // The staff's answer to a customer's request to cancel: the booking is cancelled, or kept.
+  async answerCancelRequest(
+    organizationId: string,
+    id: string,
+    accept: boolean,
+    userId: string | null
+  ): Promise<BookingView> {
+    const row = await this.bookingRow(organizationId, id)
+    if (row.cancel_request !== "requested") {
+      throw BOOKING_ERRORS.conflict(
+        "BOOKING_CANCEL_REQUEST_NONE",
+        "No cancellation is waiting on this booking."
+      )
+    }
+    await this.db.query(
+      `UPDATE bookings SET cancel_request = $3, updated_at = now()
+        WHERE organization_id = $1 AND id = $2`,
+      [organizationId, id, accept ? null : "rejected"]
+    )
+    if (accept) {
+      return this.setStatus(organizationId, id, "cancelled", {
+        by: "customer",
+        reason: text(row.cancel_request_note),
+        userId,
+      })
+    }
+    return this.getBooking(organizationId, id)
   }
 }

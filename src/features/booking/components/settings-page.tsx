@@ -17,6 +17,8 @@ import { AppInput, AppSwitch } from "@/components/app"
 import { useBookingAccess, useBookingError, useLoad } from "../hooks/use-booking"
 import { bookingService } from "../services/booking.service"
 import type { BookingSettings } from "../types/booking.types"
+import { ApplePaySetup } from "./apple-pay-setup"
+import { DirectorySetup } from "./directory-setup"
 import { ImageField } from "./image-field"
 import { NumberField } from "./number-field"
 import { ShareBox } from "./share-box"
@@ -334,6 +336,7 @@ export function BookingSettingsPage() {
             {savedLink ? (
               <ShareBox link={savedLink} businessName={loaded.data?.displayName ?? null} />
             ) : null}
+            <DirectorySetup canManage={canManage} />
             <div>
               <label className={FIELD_LABEL} htmlFor="booking-display-name">
                 {t("page.name")}
@@ -637,6 +640,7 @@ export function BookingSettingsPage() {
             <p className="rounded-[12px] bg-[#f5f3ff] px-3 py-2.5 text-[12.5px] leading-6 text-[#5b21b6]">
               {t("pay.note")}
             </p>
+            <ApplePaySetup canManage={canManage} />
           </div>
         </fieldset>
       )}

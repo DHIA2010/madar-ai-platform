@@ -1,3 +1,5 @@
+import { z } from "zod"
+import type { BookingDirectory } from "../../booking/directory"
 import type { AuthenticatedActor } from "../../application/dto/identity-dtos"
 import {
   addStaffSchema,
@@ -147,6 +149,8 @@ export async function handlePlatformAdminRoute(input: {
   whatsapp: WhatsAppPlatformService | null
   whatsappTemplates: WhatsAppTemplatesService | null
   whatsappLeadAlerts: WhatsAppLeadAlertsService | null
+  // «احجز مع مدار»: the businesses that asked to be listed, and Madar's answer.
+  bookingDirectory?: BookingDirectory | null
   send: Send
   readJsonBody: () => Promise<unknown>
 }): Promise<boolean> {
@@ -494,6 +498,19 @@ export async function handlePlatformAdminRoute(input: {
     if (method === "POST" && path === "/settings/whatsapp/webhook") {
       const { callbackUrl } = whatsAppWebhookActivationSchema.parse(await readJsonBody())
       return send(200, await whatsapp.activateWebhook(callbackUrl))
+    }
+  }
+
+  if (input.bookingDirectory) {
+    if (method === "GET" && path === "/booking-directory") {
+      requirePlatformPermission(actor, "settings:manage")
+      return send(200, await input.bookingDirectory.requests())
+    }
+    const listing = path.match(/^\/booking-directory\/([0-9a-f-]{36})$/)
+    if (method === "POST" && listing) {
+      requirePlatformPermission(actor, "settings:manage")
+      const { approve } = z.object({ approve: z.boolean() }).parse(await readJsonBody())
+      return send(200, await input.bookingDirectory.decide(listing[1], approve))
     }
   }
 

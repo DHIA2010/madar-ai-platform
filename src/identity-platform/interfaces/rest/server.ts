@@ -79,6 +79,11 @@ import {
   registerBookingMessenger,
 } from "../../booking/automation"
 import { BookingAccounts, registerBookingAccounts } from "../../booking/accounts"
+import { BookingApplePay } from "../../booking/apple-pay"
+import { BookingAssistant } from "../../booking/assistant"
+import { AssistantSpeech, AssistantWhatsApp } from "../../booking/assistant-channels"
+import { BookingCashier } from "../../booking/cashier"
+import { BookingDirectory } from "../../booking/directory"
 import { BookingPayments } from "../../booking/payments"
 import { BookingService } from "../../booking/service"
 import { LoyaltyCampaigns, registerLoyaltyCampaigns } from "../../loyalty/campaigns"
@@ -201,11 +206,16 @@ import { PromotionsService } from "../../promotions/service"
 import { ExpensesService } from "../../expenses/expenses-service"
 import { TaxRatesService } from "../../tax/tax-rates-service"
 import { ZatcaDevicesService } from "../../zatca/zatca-devices-service"
-import { subscribeAppWebhook } from "../../whatsapp/cloud-api"
+import { getPhoneNumber, subscribeAppWebhook } from "../../whatsapp/cloud-api"
 import { AwsSecretsWhatsAppCredentialsSource } from "../../whatsapp/credentials"
 import { applyWhatsAppStatuses, WhatsAppInvoiceSender } from "../../whatsapp/invoice-sender"
 import { LOGIN_CODE_TEMPLATE, WhatsAppTemplatesService } from "../../whatsapp/templates"
-import { getTemplateStatus, sendTemplateMessage, submitTemplate } from "../../whatsapp/messaging"
+import {
+  getTemplateStatus,
+  sendDirectMessage,
+  sendTemplateMessage,
+  submitTemplate,
+} from "../../whatsapp/messaging"
 import { registerLeadAlertsService, WhatsAppLeadAlertsService } from "../../whatsapp/lead-alerts"
 import {
   decryptSecret,
@@ -1162,6 +1172,26 @@ export function createIdentityApiServer(
     container.infrastructure.database && bookingService
       ? new BookingPayments(container.infrastructure.database, bookingService)
       : null
+  // Apple Pay on those payments, on each business's own address.
+  const bookingApplePay = container.infrastructure.database
+    ? new BookingApplePay(container.infrastructure.database, container.platformSettings)
+    : null
+  // «احجز مع مدار»: Madar's public directory of booking businesses.
+  const bookingDirectory = container.infrastructure.database
+    ? new BookingDirectory(container.infrastructure.database)
+    : null
+  // «مساعد مدار» in Madar Booking. Without an AI key the page says it is not available.
+  const bookingAssistant =
+    container.infrastructure.database && bookingService
+      ? new BookingAssistant(
+          container.infrastructure.database,
+          bookingService,
+          container.config.anthropicApiKey
+            ? new AiChatLlmClient(container.config.anthropicApiKey, container.config.aiChatModel)
+            : null,
+          container.config.aiChatModel
+        )
+      : null
   const invoicingServices = {
     database: container.infrastructure.database ?? null,
     devices: zatcaDevicesService,
@@ -1396,6 +1426,49 @@ export function createIdentityApiServer(
       whatsAppMerchantConnections
     )
   }
+  // «مساعد مدار» by voice and on WhatsApp. On WhatsApp the person writes to Madar's own number;
+  // what they may do is looked up again at every message, and only while Booking is switched on.
+  const bookingAssistantSpeech = new AssistantSpeech(container.platformSettings)
+  const madarWhatsAppNumber = { value: null as string | null, at: 0 }
+  const bookingAssistantCodes =
+    container.infrastructure.database && whatsAppPlatformService && whatsAppTemplatesService
+      ? new BookingCodeSender(
+          container.infrastructure.database,
+          whatsAppPlatformService,
+          whatsAppTemplatesService,
+          whatsAppMerchantConnections
+        )
+      : null
+  const bookingAssistantWhatsApp =
+    container.infrastructure.database &&
+    bookingAssistant &&
+    whatsAppPlatformService &&
+    bookingAssistantCodes
+      ? new AssistantWhatsApp(container.infrastructure.database, bookingAssistant, {
+          phoneNumberId: async () => (await whatsAppPlatformService.sendingContext()).phoneNumberId,
+          displayNumber: async () => {
+            if (Date.now() - madarWhatsAppNumber.at < 60 * 60_000) return madarWhatsAppNumber.value
+            const context = await whatsAppPlatformService.sendingContext()
+            const number = await getPhoneNumber(context.phoneNumberId, context.auth)
+            madarWhatsAppNumber.value = number.display_phone_number ?? null
+            madarWhatsAppNumber.at = Date.now()
+            return madarWhatsAppNumber.value
+          },
+          sendCode: (organizationId, to, code) =>
+            bookingAssistantCodes.send(organizationId, to, code),
+          sendText: async (to, body, choices) => {
+            const context = await whatsAppPlatformService.sendingContext()
+            await sendDirectMessage(context.auth, context.phoneNumberId, { to, body, choices })
+          },
+          permissionsOf: async (userId, organizationId) => {
+            const organization = await container.infrastructure.database!.query<{
+              settings: Record<string, unknown> | null
+            }>("SELECT settings FROM organizations WHERE id = $1", [organizationId])
+            if (organization.rows[0]?.settings?.bookingEnabled !== true) return null
+            return container.queries.memberModulePermissions(userId, organizationId)
+          },
+        })
+      : null
   if (bookingService) {
     bookingService.hooks = {
       event: async (event) => {
@@ -2860,7 +2933,19 @@ export function createIdentityApiServer(
     const url = new URL(request.url ?? "/", "http://localhost")
     const context = createRequestContext(request)
     const requestStartedAt = Date.now()
-    const corsHeaders = getCorsHeaders(request)
+    // A business's own booking address (booking/apple-pay.ts) is a website of its own, and its
+    // pages ask the public booking routes from there: those routes carry no session, so the
+    // address is answered without credentials.
+    const corsHeaders =
+      url.pathname.startsWith("/v1/public/booking/") &&
+      (await bookingApplePay?.isBookingSite(request.headers.origin).catch(() => false))
+        ? {
+            "access-control-allow-origin": String(request.headers.origin),
+            "access-control-allow-headers": "content-type",
+            "access-control-allow-methods": "GET,POST,OPTIONS",
+            vary: "Origin",
+          }
+        : getCorsHeaders(request)
     const send = (
       status: number,
       body: unknown,
@@ -3442,13 +3527,21 @@ export function createIdentityApiServer(
         }
         // A team number writing to Madar's number opens its 24 hours of direct lead alerts.
         await whatsAppLeadAlerts?.recordReplies(payload)
+        // A member of a business's staff writing to «مساعد مدار» from their linked number: the
+        // assistant answers, and those messages go no further (not a campaign reply, not a
+        // chat in anyone's inbox).
+        const rest =
+          (await bookingAssistantWhatsApp?.handleWebhook(payload).catch((error: unknown) => {
+            console.error("booking.assistant_webhook_failed", error)
+            return payload
+          })) ?? payload
         // Campaign messages' statuses, customers' replies and opt-outs.
         await whatsAppCampaigns
-          ?.handleWebhook(payload)
+          ?.handleWebhook(rest)
           .catch((error: unknown) => console.error("whatsapp.campaign_webhook_failed", error))
         // Madar Business: the message lands in the company's inbox, and its AI may answer.
         await businessService?.inbox
-          ?.handleWebhook(payload)
+          ?.handleWebhook(rest)
           .catch((error: unknown) => console.error("business.inbox_webhook_failed", error))
         return send(200, { ok: true })
       }
@@ -3876,6 +3969,8 @@ export function createIdentityApiServer(
           url,
           service: bookingService,
           payments: bookingPayments,
+          applePay: bookingApplePay,
+          directory: bookingDirectory,
           accounts: bookingAccounts,
           database: container.infrastructure.database ?? null,
           send,
@@ -4602,6 +4697,7 @@ export function createIdentityApiServer(
         operations: platformOperationsService,
         governance: platformGovernanceService,
         crm: crmService,
+        bookingDirectory,
         leadInsights,
         outreach: crmOutreach,
         // Kept beside the campaign creatives, a folder the live storage already accepts.
@@ -4824,6 +4920,12 @@ export function createIdentityApiServer(
           service: bookingService,
           invoicer: bookingInvoicer,
           payments: bookingPayments,
+          applePay: bookingApplePay,
+          assistant: bookingAssistant,
+          cashier: bookingService ? new BookingCashier(bookingService, bookingInvoicer) : null,
+          directory: bookingDirectory,
+          assistantSpeech: bookingAssistantSpeech,
+          assistantWhatsApp: bookingAssistantWhatsApp,
           database: container.infrastructure.database ?? null,
           uploadImage: container.infrastructure.objectStorage
             ? (organizationId, body, contentType) => {

@@ -5,6 +5,8 @@
 
 import type { Metadata } from "next"
 
+import { ROUTES } from "@/constants/routes"
+
 import { getClientEnvironment } from "@/infrastructure/environment/app-environment"
 
 const SEPARATOR = String.fromCharCode(47)
@@ -24,6 +26,7 @@ async function ask<T>(...parts: string[]): Promise<T | null> {
 }
 
 interface PageLook {
+  accentColor?: string | null
   name: string
   logoUrl: string | null
   coverUrl: string | null
@@ -48,18 +51,30 @@ export function plainPreview(title: string, description: string, image?: string 
   }
 }
 
+// A business's name, logo and colour, for the manifest that lets its booking page be saved to a
+// phone's home screen.
+export async function bookingPageLook(slug: string) {
+  return ask<PageLook>("pages", slug)
+}
+
 // The booking page itself and the customer's "my bookings" on it.
 export async function bookingPagePreview(
   slug: string,
   fallback: { title: string; description: string }
 ): Promise<Metadata> {
   const page = await ask<PageLook>("pages", slug)
-  if (!page) return plainPreview(fallback.title, fallback.description)
-  return plainPreview(
-    page.name || fallback.title,
-    page.tagline || page.description || fallback.description,
-    page.logoUrl || page.coverUrl
-  )
+  // Saved to a phone's home screen, the page opens as the business's own app.
+  const manifest = `${ROUTES.publicBookingPage(encodeURIComponent(slug))}/manifest.webmanifest`
+  if (!page) return { ...plainPreview(fallback.title, fallback.description), manifest }
+  return {
+    ...plainPreview(
+      page.name || fallback.title,
+      page.tagline || page.description || fallback.description,
+      page.logoUrl || page.coverUrl
+    ),
+    manifest,
+    appleWebApp: { capable: true, title: page.name || fallback.title },
+  }
 }
 
 // One customer's booking: the business's name and logo only -- nothing about the booking.

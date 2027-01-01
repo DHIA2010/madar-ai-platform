@@ -121,6 +121,8 @@ const INCLUDED_LAUNCHES: Array<{
 }> = [
   { key: "booking_accounting", application: "booking", brings: ["accounting"] },
   { key: "booking_whatsapp", application: "booking", brings: ["whatsapp"] },
+  // Expenses with the booking package (1 January 2027).
+  { key: "booking_expenses", application: "booking", brings: ["expenses"] },
   {
     key: "pos_included",
     application: "pos",

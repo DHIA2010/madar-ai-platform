@@ -11,6 +11,16 @@ import {
   bookingListQuerySchema,
   bookingLookupQuerySchema,
   bookingNotesSchema,
+  bookingApplePaySchema,
+  bookingAssistantCodeSchema,
+  bookingCancelAnswerSchema,
+  bookingCashierSaleSchema,
+  bookingCheckInSchema,
+  bookingDirectorySchema,
+  bookingAssistantDecisionSchema,
+  bookingAssistantMessageSchema,
+  bookingAssistantPhoneSchema,
+  bookingAssistantVoiceSchema,
   bookingPaymentKeySchema,
   bookingPaymentSchema,
   bookingPlanSchema,
@@ -33,6 +43,8 @@ import {
   publicMoveSchema,
   publicMoveTimesSchema,
   publicOpenDaysSchema,
+  publicApplePaySessionSchema,
+  publicCancelRequestSchema,
   publicPaymentSchema,
   publicQuoteSchema,
   publicReviewSchema,
@@ -47,6 +59,11 @@ import {
   registeredBookingMessenger,
 } from "../../booking/automation"
 import type { BookingAccounts } from "../../booking/accounts"
+import type { BookingApplePay } from "../../booking/apple-pay"
+import type { BookingAssistant } from "../../booking/assistant"
+import type { AssistantSpeech, AssistantWhatsApp } from "../../booking/assistant-channels"
+import type { BookingCashier } from "../../booking/cashier"
+import type { BookingDirectory } from "../../booking/directory"
 import type { BookingPayments } from "../../booking/payments"
 import type { BookingService } from "../../booking/service"
 import type { PostgresDatabase } from "../../infrastructure/postgres/database"
@@ -67,6 +84,15 @@ export async function handleBookingRoute(input: {
   // Issues a finished visit's invoice; absent where invoices cannot be issued.
   invoicer: BookingInvoicer | null
   payments: BookingPayments | null
+  applePay: BookingApplePay | null
+  assistant: BookingAssistant | null
+  // Selling services at the counter (booking/cashier.ts).
+  cashier: BookingCashier | null
+  // Madar's public directory of booking businesses (booking/directory.ts).
+  directory: BookingDirectory | null
+  // Talking to the assistant by voice, and on WhatsApp (booking/assistant-channels.ts).
+  assistantSpeech: AssistantSpeech | null
+  assistantWhatsApp: AssistantWhatsApp | null
   database: PostgresDatabase | null
   // Saves a picture and answers with its address; absent where files cannot be kept.
   uploadImage:
@@ -137,6 +163,113 @@ export async function handleBookingRoute(input: {
     requireManage()
     await input.payments.saveSecretKey(org, bookingPaymentKeySchema.parse(await body()).secretKey)
     return send(200, await service.getSettings(org))
+  }
+
+  // «احجز مع مدار»: whether the business is listed in Madar's public directory, and asking.
+  if (path === "/directory" && input.directory) {
+    if (method === "GET") {
+      requireView()
+      return send(200, await input.directory.listing(org))
+    }
+    if (method === "PUT") {
+      requireManage()
+      await service.getSettings(org)
+      return send(200, await input.directory.save(org, bookingDirectorySchema.parse(await body())))
+    }
+  }
+
+  // The cashier: how a sale can be paid, and a sale (each service a finished, paid visit with
+  // its invoice).
+  if (path === "/cashier" && input.cashier) {
+    if (method === "GET") {
+      requireView()
+      return send(200, await input.cashier.options(org))
+    }
+    if (method === "POST") {
+      requireManage()
+      const sale = bookingCashierSaleSchema.parse(await body())
+      return send(
+        201,
+        await input.cashier.sell(org, sale, {
+          userId: actor.userId,
+          workspaceId: actor.workspaceId ?? null,
+        })
+      )
+    }
+  }
+
+  // «مساعد مدار»: the person's conversation with the assistant, a new message, starting over,
+  // and their answer to an action it prepared (which runs with their own permission).
+  if (path.startsWith("/assistant") && input.assistant) {
+    requireView()
+    const person = {
+      organizationId: org,
+      userId: actor.userId,
+      workspaceId: actor.workspaceId ?? null,
+      canManage: actor.modulePermissions.includes("booking:manage"),
+    }
+    // Every answer carries the conversation, whether the microphone is offered, and where the
+    // person's WhatsApp link stands.
+    const whole = async (conversation: Awaited<ReturnType<BookingAssistant["conversation"]>>) => ({
+      ...conversation,
+      voice: conversation.available && ((await input.assistantSpeech?.ready()) ?? false),
+      whatsapp: (await input.assistantWhatsApp?.status(person)) ?? null,
+    })
+    if (path === "/assistant") {
+      if (method === "GET")
+        return send(200, await whole(await input.assistant.conversation(person)))
+      if (method === "DELETE") return send(200, await whole(await input.assistant.clear(person)))
+    }
+    if (method === "POST" && path === "/assistant/messages") {
+      const { message } = bookingAssistantMessageSchema.parse(await body())
+      return send(200, await whole(await input.assistant.send(person, message)))
+    }
+    // A recording: written down by the speech service, then a message like any other.
+    if (method === "POST" && path === "/assistant/voice" && input.assistantSpeech) {
+      const recording = bookingAssistantVoiceSchema.parse(await body())
+      const heard = await input.assistantSpeech.transcribe(
+        Buffer.from(recording.audioBase64, "base64"),
+        recording.mimeType
+      )
+      return send(200, { ...(await whole(await input.assistant.send(person, heard))), heard })
+    }
+    const decision = path.match(/^\/assistant\/actions\/([^/]+)$/)
+    if (method === "POST" && decision) {
+      const { accept } = bookingAssistantDecisionSchema.parse(await body())
+      return send(200, await whole(await input.assistant.decide(person, decision[1], accept)))
+    }
+    // The person's own WhatsApp number: a code goes to it, the code proves it, or it is let go.
+    if (input.assistantWhatsApp) {
+      if (method === "POST" && path === "/assistant/whatsapp") {
+        const { phone } = bookingAssistantPhoneSchema.parse(await body())
+        return send(200, await input.assistantWhatsApp.start(person, phone))
+      }
+      if (method === "POST" && path === "/assistant/whatsapp/verify") {
+        const { code } = bookingAssistantCodeSchema.parse(await body())
+        return send(200, await input.assistantWhatsApp.verify(person, code))
+      }
+      if (method === "DELETE" && path === "/assistant/whatsapp") {
+        return send(200, await input.assistantWhatsApp.unlink(person))
+      }
+    }
+  }
+
+  // Apple Pay on the business's own address: where it stands, the verification file and the
+  // switch, and whether the file is really answered at that address.
+  if (path === "/settings/apple-pay" && input.applePay) {
+    if (method === "GET") {
+      requireView()
+      return send(200, await input.applePay.status(org))
+    }
+    if (method === "PUT") {
+      requireManage()
+      await service.getSettings(org)
+      return send(200, await input.applePay.save(org, bookingApplePaySchema.parse(await body())))
+    }
+  }
+  if (method === "POST" && path === "/settings/apple-pay/check" && input.applePay) {
+    requireManage()
+    return send(200, await input.applePay.check(org))
   }
 
   if (method === "GET" && path === "/overview") {
@@ -502,7 +635,7 @@ export async function handleBookingRoute(input: {
     }
   }
   const bookingMatch = path.match(
-    /^\/bookings\/([^/]+)(\/(reschedule|status|payment|notes|invoice|refund))?$/
+    /^\/bookings\/([^/]+)(\/(reschedule|status|payment|notes|invoice|refund|cancel-request|check-in))?$/
   )
   if (bookingMatch) {
     const [, id, , action] = bookingMatch
@@ -528,6 +661,16 @@ export async function handleBookingRoute(input: {
             userId: actor.userId,
           })
         )
+      }
+      // The customer arrived at the door, or the mark is taken back.
+      if (action === "check-in") {
+        const { arrived } = bookingCheckInSchema.parse(await body())
+        return send(200, shown(await service.checkIn(org, id, arrived)))
+      }
+      // The staff's answer to a customer who asked to cancel after the deadline.
+      if (action === "cancel-request") {
+        const { accept } = bookingCancelAnswerSchema.parse(await body())
+        return send(200, shown(await service.answerCancelRequest(org, id, accept, actor.userId)))
       }
       if (action === "refund") {
         if (!input.payments) return send(503, unavailable)
@@ -566,6 +709,8 @@ export async function handlePublicBookingRoute(input: {
   url: URL
   service: BookingService | null
   payments: BookingPayments | null
+  applePay: BookingApplePay | null
+  directory: BookingDirectory | null
   // The customer's own account on a page (booking/accounts.ts).
   accounts: BookingAccounts | null
   database: PostgresDatabase | null
@@ -610,9 +755,41 @@ export async function handlePublicBookingRoute(input: {
     return send(200, await service.publicGift(decodeURIComponent(gift[1])))
   }
 
-  const manage = path.match(/^\/manage\/([^/]+)(\/(cancel|review|payment|times|move))?$/)
+  // «احجز مع مدار»: the businesses Madar lists, by city and kind.
+  if (method === "GET" && path === "/directory" && input.directory) {
+    return send(
+      200,
+      await input.directory.entries({
+        city: url.searchParams.get("city"),
+        category: url.searchParams.get("category"),
+        search: url.searchParams.get("q"),
+      })
+    )
+  }
+
+  // The verification file of the business whose own address this is, for the website to answer
+  // Apple and Moyasar with.
+  if (method === "GET" && path === "/apple-pay-file" && input.applePay) {
+    const file = await input.applePay.fileForHost(url.searchParams.get("host") ?? "")
+    if (file === null) return send(404, { code: "BOOKING_NOT_FOUND", message: "No file." })
+    input.sendRaw(200, file, { "content-type": "text/plain; charset=utf-8" })
+    return true
+  }
+
+  const manage = path.match(
+    /^\/manage\/([^/]+)(\/(cancel|cancel-request|review|payment|times|move|apple-pay|apple-pay-session))?$/
+  )
   if (manage) {
     const token = decodeURIComponent(manage[1])
+    // Apple Pay for this booking's payment: the address it works on, then Apple's check of it.
+    if (method === "GET" && manage[3] === "apple-pay") {
+      return send(200, { applePay: (await input.applePay?.forBooking(token)) ?? null })
+    }
+    if (method === "POST" && manage[3] === "apple-pay-session" && input.applePay) {
+      if (!(await input.limit("booking_public_payment", 20, 10 * 60_000))) return limited()
+      const { validation_url } = publicApplePaySessionSchema.parse(await input.readJsonBody())
+      return send(200, await input.applePay.session(token, validation_url))
+    }
     if (method === "GET" && !manage[2]) return send(200, await service.publicBooking(token))
     // The customer moves their own booking: the free times of a day, then the move itself.
     if (method === "GET" && manage[3] === "times") {
@@ -623,6 +800,11 @@ export async function handlePublicBookingRoute(input: {
       if (!(await input.limit("booking_public_move", 20, 10 * 60_000))) return limited()
       const { startsAt } = publicMoveSchema.parse(await input.readJsonBody())
       return send(200, await service.publicMove(token, startsAt))
+    }
+    if (method === "POST" && manage[3] === "cancel-request") {
+      if (!(await input.limit("booking_public_move", 20, 10 * 60_000))) return limited()
+      const { note } = publicCancelRequestSchema.parse(await input.readJsonBody())
+      return send(200, await service.publicRequestCancel(token, note))
     }
     if (method === "POST" && manage[3] === "cancel") {
       return send(200, await service.publicCancel(token))

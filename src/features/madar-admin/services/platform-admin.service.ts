@@ -1,6 +1,7 @@
 import type {
   AdminAddonPrice,
   AdminApplicationPricing,
+  AdminBookingDirectoryRequest,
   AdminCoupon,
   AdminCouponInput,
   AdminCustomer,
@@ -255,6 +256,20 @@ export const platformAdminService = {
     input: { monthlyPriceHalalas: number; yearlyPriceHalalas: number; isActive: boolean }
   ): Promise<AdminAddonPrice> {
     return client.patch(`${ENDPOINT}/pricing/addons/${encodeURIComponent(code)}`, input)
+  },
+
+  // «احجز مع مدار»: the businesses that asked to be listed, and Madar's answer.
+  getBookingDirectory(): Promise<{ items: AdminBookingDirectoryRequest[] }> {
+    return client.get(`${ENDPOINT}/booking-directory`)
+  },
+
+  decideBookingDirectory(
+    organizationId: string,
+    approve: boolean
+  ): Promise<{ items: AdminBookingDirectoryRequest[] }> {
+    return client.post(`${ENDPOINT}/booking-directory/${encodeURIComponent(organizationId)}`, {
+      approve,
+    })
   },
 
   getSettings(): Promise<AdminPlatformSettings> {

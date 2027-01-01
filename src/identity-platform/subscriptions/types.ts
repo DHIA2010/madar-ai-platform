@@ -44,7 +44,9 @@ export const INCLUDED_APPLICATIONS: Partial<
 > = {
   // With WhatsApp too (31 December 2026): the chat inbox and its AI assistant are a service of
   // Madar Booking (what the booking subscription opens of it: subscriptions/entitlements.ts).
-  booking: ["loyalty", "accounting", "whatsapp"],
+  // And Expenses (1 January 2027): rent, salaries and supplies are recorded beside the income,
+  // so the books of a booking business are whole.
+  booking: ["loyalty", "accounting", "whatsapp", "expenses"],
   // Madar POS (31 December 2026): the cashier comes with the books, the loyalty programme, the
   // automatic discounts and the electronic menu.
   pos: ["loyalty", "accounting", "promotions", "menu"],

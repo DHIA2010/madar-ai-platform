@@ -47,6 +47,8 @@ const PAGES: Partial<
       ROUTES.addons,
       ROUTES.customers,
       ROUTES.invoices,
+      // Rent, salaries and supplies, beside the income (they come with the booking package).
+      ROUTES.expenses,
       "/reports",
       ROUTES.administration,
       ROUTES.settings,

@@ -6,7 +6,10 @@ import { toast } from "sonner"
 import { AppButton, AppCard, AppInput, AppSwitch, AppTextarea } from "@/components/app"
 
 import { platformAdminService } from "../services"
-import type { AdminPlatformSettings } from "../types/platform-admin.types"
+import type {
+  AdminBookingDirectoryRequest,
+  AdminPlatformSettings,
+} from "../types/platform-admin.types"
 import { MadarAdminWhatsAppSettings } from "./madar-admin-whatsapp-settings"
 
 import { getClientEnvironment } from "@/infrastructure/environment/app-environment"
@@ -40,6 +43,8 @@ type GeneralSettings = Pick<
   | "hubspotClientSecret"
   | "ownLeadsAccountEmail"
   | "googlePlacesApiKey"
+  | "bookingSitesDomain"
+  | "speechApiKey"
 >
 
 // Platform-wide settings, saved to the backend and applied immediately: the announcement banner
@@ -48,6 +53,111 @@ type GeneralSettings = Pick<
 // page, next to the prices they go with.
 // Brings what the CRM already holds (the site's forms and sign-ups from before the email was
 // written) into that account. Safe to press again: a lead already there is not added twice.
+const DIRECTORY_KINDS: Record<string, string> = {
+  salon: "صالون نسائي",
+  barber: "حلاقة رجالية",
+  clinic: "عيادة أو مركز",
+  spa: "سبا ومساج",
+  sports: "رياضة ولياقة",
+  other: "أخرى",
+}
+const DIRECTORY_STATES: Record<AdminBookingDirectoryRequest["status"], string> = {
+  pending: "بانتظار الموافقة",
+  approved: "ظاهر في الدليل",
+  rejected: "مرفوض",
+}
+
+// «احجز مع مدار»: the businesses that asked to be shown in the public directory. Nothing shows
+// there until it is approved here.
+function BookingDirectoryRequests() {
+  const [items, setItems] = useState<AdminBookingDirectoryRequest[] | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+
+  useEffect(() => {
+    platformAdminService
+      .getBookingDirectory()
+      .then((found) => setItems(found.items))
+      .catch(() => setItems([]))
+  }, [])
+
+  const decide = async (organizationId: string, approve: boolean) => {
+    setBusy(organizationId)
+    try {
+      setItems((await platformAdminService.decideBookingDirectory(organizationId, approve)).items)
+      toast.success(approve ? "ظهر النشاط في الدليل." : "رُفض الطلب.")
+    } catch {
+      toast.error("تعذر حفظ القرار.")
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <AppCard className="rounded-[14px] border-border bg-white p-5 shadow-none">
+      <h2 className="text-base font-bold text-foreground">دليل «احجز مع مدار»</h2>
+      <p className="mt-1 text-sm leading-6 text-muted-foreground">
+        الأنشطة التي طلبت الظهور في الدليل العام على madar.my/explore. لا يظهر أي نشاط إلا بعد
+        موافقتكم هنا، وما دامت صفحة حجزه مفتوحة.
+      </p>
+      {items === null ? (
+        <p className="mt-3 text-sm text-muted-foreground">جارٍ التحميل…</p>
+      ) : items.length === 0 ? (
+        <p className="mt-3 text-sm text-muted-foreground">لا توجد طلبات بعد.</p>
+      ) : (
+        <ul className="mt-3 divide-y divide-border">
+          {items.map((item) => (
+            <li
+              key={item.organizationId}
+              className="flex flex-wrap items-center justify-between gap-3 py-3"
+            >
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-foreground">{item.name}</p>
+                <p className="text-xs leading-5 text-muted-foreground">
+                  {item.city ?? "—"} · {DIRECTORY_KINDS[item.category] ?? item.category} ·{" "}
+                  {DIRECTORY_STATES[item.status]}
+                  {item.pageOpen ? "" : " · صفحة الحجز مغلقة"}
+                </p>
+                {item.slug ? (
+                  <a
+                    href={`/b/${item.slug}/`}
+                    target="_blank"
+                    rel="noreferrer"
+                    dir="ltr"
+                    className="text-xs font-semibold text-primary underline-offset-4 hover:underline"
+                  >
+                    /b/{item.slug}
+                  </a>
+                ) : null}
+              </div>
+              <div className="flex gap-2">
+                {item.status !== "approved" ? (
+                  <AppButton
+                    size="sm"
+                    disabled={busy === item.organizationId}
+                    onClick={() => decide(item.organizationId, true)}
+                  >
+                    موافقة
+                  </AppButton>
+                ) : null}
+                {item.status !== "rejected" ? (
+                  <AppButton
+                    size="sm"
+                    variant="outline"
+                    disabled={busy === item.organizationId}
+                    onClick={() => decide(item.organizationId, false)}
+                  >
+                    {item.status === "approved" ? "إخفاء من الدليل" : "رفض"}
+                  </AppButton>
+                ) : null}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </AppCard>
+  )
+}
+
 function OwnLeadsImport() {
   const [state, setState] = useState<"idle" | "working">("idle")
   const [result, setResult] = useState<string | null>(null)
@@ -111,6 +221,8 @@ export function MadarAdminSettings() {
           hubspotClientSecret: loaded.hubspotClientSecret ?? "",
           ownLeadsAccountEmail: loaded.ownLeadsAccountEmail ?? "",
           googlePlacesApiKey: loaded.googlePlacesApiKey ?? "",
+          bookingSitesDomain: loaded.bookingSitesDomain ?? "",
+          speechApiKey: loaded.speechApiKey ?? "",
         })
       )
       .catch(() => toast.error("تعذر تحميل إعدادات المنصة."))
@@ -347,6 +459,47 @@ export function MadarAdminSettings() {
           aria-label="مفتاح Google Places"
           value={settings?.googlePlacesApiKey ?? ""}
           onChange={(event) => update("googlePlacesApiKey", event.target.value)}
+        />
+      </AppCard>
+
+      <AppCard className="rounded-[14px] border-border bg-white p-5 shadow-none">
+        <h2 className="text-base font-bold text-foreground">
+          عناوين صفحات الحجز الخاصة (Apple Pay)
+        </h2>
+        <p className="mt-1 text-sm leading-6 text-muted-foreground">
+          النطاق الذي يأخذ كل نشاط عنوانه الخاص تحته، مثل lamsa.madar.my عند كتابة madar.my. عليه
+          يدفع العميل بـ Apple Pay. اتركه فارغًا إلى أن يُجهَّز النطاق وشهادته على الموقع، فلا يظهر
+          Apple Pay لأحد.
+        </p>
+        <AppInput
+          dir="ltr"
+          autoComplete="off"
+          spellCheck={false}
+          className="mt-3"
+          placeholder="madar.my"
+          aria-label="نطاق عناوين صفحات الحجز"
+          value={settings?.bookingSitesDomain ?? ""}
+          onChange={(event) => update("bookingSitesDomain", event.target.value)}
+        />
+      </AppCard>
+
+      <BookingDirectoryRequests />
+
+      <AppCard className="rounded-[14px] border-border bg-white p-5 shadow-none">
+        <h2 className="text-base font-bold text-foreground">التحدث مع مساعد مدار بالصوت</h2>
+        <p className="mt-1 text-sm leading-6 text-muted-foreground">
+          مفتاح خدمة تحويل الصوت إلى نص من حسابكم في OpenAI. به يظهر زر الميكروفون في «مساعد مدار»
+          ليكتب ما يقوله صاحب النشاط. كل تسجيل يُحسب على حسابكم هناك. اتركه فارغًا لإخفاء الزر.
+        </p>
+        <AppInput
+          type="password"
+          dir="ltr"
+          autoComplete="off"
+          className="mt-3"
+          placeholder="sk-..."
+          aria-label="مفتاح خدمة الصوت"
+          value={settings?.speechApiKey ?? ""}
+          onChange={(event) => update("speechApiKey", event.target.value)}
         />
       </AppCard>
 

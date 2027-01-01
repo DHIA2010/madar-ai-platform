@@ -261,6 +261,22 @@ export interface AdminPlatformSettings {
   hubspotClientSecret: string
   ownLeadsAccountEmail: string
   googlePlacesApiKey: string
+  // The domain businesses' own booking addresses sit under (Apple Pay on bookings).
+  bookingSitesDomain: string
+  // The speech service's key, for the microphone in «مساعد مدار».
+  speechApiKey: string
+}
+
+// A business that asked to be listed in «احجز مع مدار».
+export interface AdminBookingDirectoryRequest {
+  organizationId: string
+  name: string
+  slug: string | null
+  pageOpen: boolean
+  status: "pending" | "approved" | "rejected"
+  city: string | null
+  category: string
+  requestedAt: string | null
 }
 
 export type AdminCouponStatus = "active" | "disabled" | "expired" | "exhausted"

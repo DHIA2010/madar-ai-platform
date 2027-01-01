@@ -384,6 +384,47 @@ export function BookingDetails({
             ) : null}
           </Line>
         ) : null}
+        {booking.cancelRequest === "requested" ? (
+          <div
+            role="alert"
+            className="rounded-[12px] border border-[#fedf89] bg-[#fffaeb] p-3 text-[13px] leading-6 text-[#93370d]"
+          >
+            <p className="font-bold">{t("cancelRequest.title")}</p>
+            {booking.cancelRequestNote ? <p>{booking.cancelRequestNote}</p> : null}
+            {canManage ? (
+              <span className="mt-2 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="h-9 rounded-[10px] bg-[#d92d20] px-3 text-[12.5px] font-bold text-white disabled:opacity-60"
+                  disabled={busy !== null}
+                  onClick={() =>
+                    run(
+                      "cancel-request",
+                      () => bookingService.answerCancelRequest(booking.id, true),
+                      t("cancelRequest.accepted")
+                    )
+                  }
+                >
+                  {t("cancelRequest.accept")}
+                </button>
+                <button
+                  type="button"
+                  className="h-9 rounded-[10px] border border-[#e1e7f0] bg-white px-3 text-[12.5px] font-semibold text-[#0b1738] disabled:opacity-60"
+                  disabled={busy !== null}
+                  onClick={() =>
+                    run(
+                      "cancel-request",
+                      () => bookingService.answerCancelRequest(booking.id, false),
+                      t("cancelRequest.rejected")
+                    )
+                  }
+                >
+                  {t("cancelRequest.reject")}
+                </button>
+              </span>
+            ) : null}
+          </div>
+        ) : null}
         <Line label={t("source")}>{t(`sources.${booking.source}`)}</Line>
         {booking.customerNotes ? (
           <Line label={t("customerNotes")}>{booking.customerNotes}</Line>

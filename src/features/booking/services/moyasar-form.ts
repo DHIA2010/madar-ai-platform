@@ -16,9 +16,17 @@ interface MoyasarFormOptions {
   description: string
   callback_url: string
   metadata?: Record<string, string>
-  // Cards only (mada, Visa, Mastercard): Apple Pay needs the business's own domain verified
-  // with Moyasar, and listing it without that stops the whole form from showing.
+  // Cards (mada, Visa, Mastercard) unless told otherwise: Apple Pay needs the business's own
+  // address verified with Moyasar, and listing it without that stops the whole form from
+  // showing. It is listed only on that address, with what Apple's sheet needs beside it.
   methods?: Array<"creditcard" | "applepay" | "stcpay">
+  apple_pay?: {
+    country: string
+    // The name on Apple's payment sheet.
+    label: string
+    // Asked (POST, { validation_url }) when Apple wants the website to prove itself.
+    validate_merchant_url: string
+  }
   on_failure?: () => void
 }
 

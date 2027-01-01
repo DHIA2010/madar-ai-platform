@@ -34,6 +34,7 @@ describe("the Booking package", () => {
       "loyalty",
       "accounting",
       "whatsapp",
+      "expenses",
     ])
     // The cashier brings its own (Madar POS): the books, loyalty, discounts and the menu.
     expect(applicationsCoveredBy("pos")).toEqual([
@@ -50,6 +51,7 @@ describe("the Booking package", () => {
       "loyaltyEnabled",
       "accountingEnabled",
       "whatsappEnabled",
+      "expensesEnabled",
     ])
     expect(BRANCH_APPLICATIONS).toContain("booking")
   })
@@ -64,6 +66,8 @@ describe("the Booking package", () => {
       accountingTrialEndsAt: "",
       whatsappEnabled: true,
       whatsappTrialEndsAt: "",
+      expensesEnabled: true,
+      expensesTrialEndsAt: "",
     })
   })
 
@@ -73,18 +77,20 @@ describe("the Booking package", () => {
       loyaltyEnabled: false,
       accountingEnabled: false,
       whatsappEnabled: false,
+      expensesEnabled: false,
     })
     // They also pay for Loyalty on its own: it stays.
     expect(deactivationSettingsPatch("booking", new Set(["loyalty"] as const))).toEqual({
       bookingEnabled: false,
       accountingEnabled: false,
       whatsappEnabled: false,
+      expensesEnabled: false,
     })
   })
 
   it("tries Loyalty and Accounting along with a Booking trial, and leaves the cashier alone", () => {
     const endsAt = "2026-12-01T00:00:00.000Z"
-    // (The books and the WhatsApp chat, which come with it too.)
+    // (The books, the WhatsApp chat and the expenses, which come with it too.)
     const accounting = {
       accountingEnabled: true,
       accountingTrialEndsAt: endsAt,
@@ -92,6 +98,9 @@ describe("the Booking package", () => {
       whatsappEnabled: true,
       whatsappTrialEndsAt: endsAt,
       whatsappTrialUsed: true,
+      expensesEnabled: true,
+      expensesTrialEndsAt: endsAt,
+      expensesTrialUsed: true,
     }
     expect(includedTrialSettingsPatch({}, "booking", endsAt)).toEqual({
       loyaltyEnabled: true,
@@ -247,9 +256,9 @@ describe("the Booking package in the database", () => {
     const cashier = await organization({ posEnabled: true, loyaltyEnabled: true })
     await subscription(cashier, "pos", "active")
 
-    // (Two changes for each booking -- the books, then the WhatsApp chat -- and one for the
-    // cashier.)
-    expect(await openIncludedForRunningSubscriptions(database)).toBe(5)
+    // (Three changes for each booking -- the books, the WhatsApp chat, then the expenses -- and
+    // one for the cashier.)
+    expect(await openIncludedForRunningSubscriptions(database)).toBe(7)
     expect(await settingsOf(cashier)).toMatchObject({
       posEnabled: true,
       loyaltyEnabled: true,

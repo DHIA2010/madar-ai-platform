@@ -49,6 +49,13 @@ export interface PlatformSettings {
   ownLeadsAccountEmail: string
   // The key of Google's Places service, for the sales team's prospect finder (crm/prospects.ts).
   googlePlacesApiKey: string
+  // The domain each business's own booking address sits under (lamsa.madar.my when this is
+  // madar.my), where Apple Pay is offered on its payments (booking/apple-pay.ts). Empty until
+  // the domain's wildcard address and certificate point at the website.
+  bookingSitesDomain: string
+  // The key of the speech service (OpenAI) that writes down what a person says to «مساعد مدار»
+  // (booking/assistant-channels.ts). Empty: the microphone is not offered.
+  speechApiKey: string
 }
 
 export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
@@ -76,6 +83,8 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   hubspotClientSecret: "",
   ownLeadsAccountEmail: "",
   googlePlacesApiKey: "",
+  bookingSitesDomain: "",
+  speechApiKey: "",
 }
 
 // The subset anyone may read (before signing in, too): what the login/sign-up pages and the

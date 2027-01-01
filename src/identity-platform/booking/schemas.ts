@@ -400,7 +400,49 @@ export const bookingLookupQuerySchema = z.object({ phone: text(30).min(3) })
 export const bookingPaymentKeySchema = z.object({
   secretKey: z.string().trim().max(200).nullable(),
 })
+// «احجز مع مدار»: a business asking to be listed in Madar's public directory.
+export const bookingDirectorySchema = z.object({
+  listed: z.boolean(),
+  city: z.string().trim().max(60).nullish(),
+  category: z.enum(["salon", "barber", "clinic", "spa", "sports", "other"]),
+})
+// بوابة التحضير: the customer of a booking arrived, or the mark is taken back.
+export const bookingCheckInSchema = z.object({ arrived: z.boolean() })
+// The booking cashier: services sold at the counter to a walk-in.
+export const bookingCashierSaleSchema = z.object({
+  customerName: z.string().trim().max(120).nullish(),
+  customerPhone: z.string().trim().max(30).nullish(),
+  paymentMethod: z.string().trim().min(1).max(40),
+  items: z
+    .array(z.object({ serviceId: uuid, providerId: uuid }))
+    .min(1)
+    .max(20),
+})
+// A customer's request to cancel after the deadline, and the staff's answer to it.
+export const publicCancelRequestSchema = z.object({ note: z.string().trim().max(300).nullish() })
+export const bookingCancelAnswerSchema = z.object({ accept: z.boolean() })
 export const publicPaymentSchema = z.object({ paymentId: z.string().trim().min(8).max(100) })
+// Apple Pay: the verification file from Moyasar (left out keeps the saved one, null removes it)
+// and the switch; and what Moyasar's form sends when Apple asks the website to prove itself.
+export const bookingApplePaySchema = z.object({
+  file: z.string().max(40_000).nullish(),
+  enabled: z.boolean(),
+})
+// «مساعد مدار»: what the person writes, and their answer to a prepared action.
+export const bookingAssistantMessageSchema = z.object({
+  message: z.string().trim().min(1).max(2000),
+})
+export const bookingAssistantDecisionSchema = z.object({ accept: z.boolean() })
+// A recording of what the person said (up to about a minute), and linking their WhatsApp.
+export const bookingAssistantVoiceSchema = z.object({
+  audioBase64: z.string().min(100).max(8_000_000),
+  mimeType: z.string().trim().min(5).max(80),
+})
+export const bookingAssistantPhoneSchema = z.object({ phone: z.string().trim().min(8).max(30) })
+export const bookingAssistantCodeSchema = z.object({ code: z.string().trim().min(4).max(10) })
+export const publicApplePaySessionSchema = z.object({
+  validation_url: z.string().trim().min(8).max(500),
+})
 
 export const bookingImageSchema = z.object({
   contentType: z.enum(["image/png", "image/jpeg", "image/webp"]),

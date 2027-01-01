@@ -29,6 +29,7 @@ export {
   StoreAssistantPage,
   StoreChatFlowEditorPage,
   StoreChatFlowsPage,
+  StoreInboxHub,
   StoreInboxPage,
 } from "./components/store-chat"
 export { BusinessSubscriptionsPage } from "./components/subscriptions-page"

@@ -487,6 +487,18 @@ export class BookingInvoicer {
     return first.rows[0] ? String(first.rows[0].id) : null
   }
 
+  // The ways of paying the business's first branch takes at the counter (cash, cards,
+  // transfer...), for the booking cashier. Credit and wallet need a customer's account.
+  async counterMethods(organizationId: string): Promise<Array<{ code: string; name: string }>> {
+    const workspaceId = await this.workspaceOf(organizationId, {})
+    if (!workspaceId) return []
+    return (await this.paymentMethods.list(organizationId, workspaceId))
+      .filter(
+        (method) => method.enabled && !["customer_credit", "customer_wallet"].includes(method.code)
+      )
+      .map((method) => ({ code: method.code, name: method.name }))
+  }
+
   // Issues the visit's tax invoice, once. The booking's prices are what the customer pays, tax
   // included, so the line goes in at its price before tax and the invoice's total comes back to
   // the same figure. A visit covered by a package has nothing to invoice here (the package was

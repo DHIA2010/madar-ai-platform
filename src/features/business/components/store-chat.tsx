@@ -1,9 +1,21 @@
 "use client"
 
 import Link from "next/link"
-import { Bot, CalendarCheck, LifeBuoy, Loader2, PackageSearch, Truck } from "lucide-react"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
+import {
+  Bot,
+  CalendarCheck,
+  LifeBuoy,
+  Loader2,
+  MessagesSquare,
+  PackageSearch,
+  Truck,
+  Workflow,
+  Zap,
+} from "lucide-react"
 import type { ReactNode } from "react"
 
+import { cn } from "@/lib/utils"
 import { ROUTES } from "@/constants/routes"
 
 import { AppButton } from "@/components/app"
@@ -12,8 +24,10 @@ import { useEntitlementsState } from "@/features/applications"
 
 import { StoreChatEdition } from "../services/chat-edition"
 import { BusinessAssistantPage } from "./assistant-page"
+import { BusinessAutomationPage } from "./automation-page"
 import { BusinessChatFlowEditorPage, BusinessChatFlowsPage } from "./chat-flows-page"
 import { BusinessInboxPage } from "./inbox-page"
+import { BusinessTicketsPage } from "./tickets-page"
 
 const POINTS = [
   {
@@ -119,6 +133,57 @@ export function StoreChatFlowEditorPage({ id }: { id?: string }) {
   return (
     <StoreAiGate>
       <BusinessChatFlowEditorPage id={id} />
+    </StoreAiGate>
+  )
+}
+
+// صندوق الوارد: everything about the customers' conversations in one page -- the chats, the AI
+// that answers them, the support tickets, the chat flows and the tickets' automation -- each a
+// tab, so the menu holds one entry instead of five.
+const INBOX_TABS = [
+  { key: "chats", label: "المحادثات", icon: MessagesSquare },
+  { key: "assistant", label: "المساعد الذكي", icon: Bot },
+  { key: "tickets", label: "التذاكر", icon: LifeBuoy },
+  { key: "flows", label: "مسارات المحادثة", icon: Workflow },
+  { key: "automation", label: "أتمتة التذاكر", icon: Zap },
+] as const
+
+export function StoreInboxHub() {
+  const params = useSearchParams()
+  const router = useRouter()
+  const pathname = usePathname() ?? ROUTES.whatsappInbox
+  const active = INBOX_TABS.find((tab) => tab.key === params.get("tab"))?.key ?? "chats"
+  return (
+    <StoreAiGate>
+      <div
+        role="tablist"
+        aria-label="صندوق الوارد"
+        className="flex gap-1 overflow-x-auto rounded-2xl border border-border/70 bg-card p-1"
+      >
+        {INBOX_TABS.map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            role="tab"
+            aria-selected={active === tab.key}
+            className={cn(
+              "flex shrink-0 items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold whitespace-nowrap transition",
+              active === tab.key
+                ? "bg-primary text-primary-foreground"
+                : "text-muted-foreground hover:bg-muted hover:text-foreground"
+            )}
+            onClick={() => router.replace(`${pathname}?tab=${tab.key}`, { scroll: false })}
+          >
+            <tab.icon className="size-4" />
+            {tab.label}
+          </button>
+        ))}
+      </div>
+      {active === "chats" ? <BusinessInboxPage /> : null}
+      {active === "assistant" ? <BusinessAssistantPage /> : null}
+      {active === "tickets" ? <BusinessTicketsPage /> : null}
+      {active === "flows" ? <BusinessChatFlowsPage /> : null}
+      {active === "automation" ? <BusinessAutomationPage scope="tickets" /> : null}
     </StoreAiGate>
   )
 }
