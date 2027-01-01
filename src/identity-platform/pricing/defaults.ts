@@ -212,19 +212,43 @@ const TIERED_PACKAGES: DefaultPackage[] = [
 
 // What the one Booking package lists. Migration 180 wrote the same lines to environments that
 // already had pricing.
-export const BOOKING_FEATURES = [
-  "صفحة حجز خاصة بنشاطك يحجز منها العميل بنفسه",
-  "خدمات ومقدمو خدمة بأوقات دوام وإجازات لكل واحد",
-  "تقويم يومي يمنع تعارض المواعيد",
-  "قائمة الانتظار والعروض والباقات وتقييمات العملاء",
-  "تأكيد وتذكير العميل عبر واتساب، ودخوله لحجوزاته برمز واتساب",
-  "تقارير الحجوزات والإيراد وأوقات الذروة",
-  "تطبيق الولاء مشمول: نقاط ومكافآت وبطاقة ولاء بإشعارات",
-  "فاتورة ضريبية معتمدة من هيئة الزكاة تصدر تلقائيًا عند إتمام الخدمة",
-  "طباعة الفاتورة أو إرسالها للعميل عبر واتساب، مع المرتجعات",
+// What every Madar Booking package has; each package adds its own limits on top (below).
+const BOOKING_SHARED_FEATURES = [
+  "صفحة حجز باسم نشاطك يحفظها العميل على جواله كتطبيق",
+  "تقويم يومي وشهري يمنع تعارض المواعيد، مع قائمة الانتظار وطلبات الإلغاء وتغيير الموعد",
+  "الدفع أونلاين عند الحجز: عربون أو كامل المبلغ",
+  "كاشير الحجوزات: فاتورة ضريبية واحدة معتمدة من هيئة الزكاة للخدمات والمنتجات، مع الورديات",
+  "تأكيد وتذكير وطلب تقييم على واتساب، وحملات واتساب لعملائك",
+  "العروض والكوبونات والباقات وبطاقات الهدايا",
+  "الولاء والمحاسبة والمصروفات مشمولة",
+  "بوابة التحضير وتقارير الحجوزات وتذكير الحجوزات غير المكتملة",
+  "الظهور في دليل «احجز مع مدار» وأدوات محركات البحث وبكسلات الإعلانات",
   "أدوار وصلاحيات مخصصة وتقارير مخصصة",
-  "فرع واحد (فروع إضافية بـ 99 ر.س/شهر أو 999 ر.س/سنة)",
 ]
+
+// Madar Booking's three packages (decided 2 January 2027): the same product in each, sized by
+// service providers, branches and how much the AI answers. Each is 500 riyals a year under the
+// matching package of the market's main booking platform. Migration 269 matches.
+const bookingFeatures = (limits: string[]) => [...limits, ...BOOKING_SHARED_FEATURES]
+
+export const BOOKING_FEATURES = bookingFeatures([
+  "حتى 10 مقدّمي خدمة",
+  "فرع واحد (فروع إضافية بـ 99 ر.س/شهر أو 999 ر.س/سنة)",
+  "مساعد مدار: 300 رسالة شهريًا",
+  "رد الذكاء الاصطناعي على واتساب: 500 محادثة شهريًا",
+])
+const BOOKING_ADVANCED_FEATURES = bookingFeatures([
+  "حتى 25 مقدّم خدمة",
+  "3 فروع",
+  "مساعد مدار: 1,000 رسالة شهريًا",
+  "رد الذكاء الاصطناعي على واتساب: 1,500 محادثة شهريًا",
+])
+const BOOKING_PRO_FEATURES = bookingFeatures([
+  "عدد غير محدود من مقدّمي الخدمة",
+  "5 فروع",
+  "مساعد مدار: 3,000 رسالة شهريًا",
+  "رد الذكاء الاصطناعي على واتساب: 4,000 محادثة شهريًا",
+])
 
 // The WhatsApp messaging app (decided 28 November 2026): two packages, from the merchant's own
 // business number. It replaces the daily report's paid add-on, which is no longer sold. Meta bills
@@ -318,24 +342,53 @@ export function defaultPricingFor(application: PurchasableApplication): {
           },
         ],
       }
-    case "booking":
-      // One package with everything (decided 21 November 2026): all of Booking, with Loyalty
-      // and the cashier included (subscriptions/types.ts's INCLUDED_APPLICATIONS).
+    case "booking": {
+      // Three packages (2 January 2027; one package with everything before that). Loyalty,
+      // accounting, WhatsApp and expenses come with each (subscriptions/types.ts's
+      // INCLUDED_APPLICATIONS).
+      const bookingTier = (
+        name: string,
+        monthly: number,
+        yearly: number,
+        features: string[],
+        includedBranches: number,
+        entitlements: PackageEntitlements,
+        recommended = false
+      ): DefaultPackage => ({
+        ...tier("starter", name, monthly, features, {
+          recommended,
+          includedBranches,
+          entitlements: { customRoles: true, customReports: true, ...entitlements },
+        }),
+        yearlyPriceHalalas: sar(yearly),
+        // Its own app, not a tier of the account-wide plan.
+        legacyPlanTier: null,
+      })
       return {
-        mode: "fixed",
+        mode: "packages",
         packages: [
-          {
-            ...tier("starter", "الحجوزات الشاملة", 299, BOOKING_FEATURES, {
-              recommended: true,
-              entitlements: { customRoles: true, customReports: true },
-            }),
-            // 2,999 a year rather than the usual ten months (2,990).
-            yearlyPriceHalalas: sar(2999),
-            // Its own app, not a tier of the account-wide plan.
-            legacyPlanTier: null,
-          },
+          bookingTier("الأساسية", 249, 2499, BOOKING_FEATURES, 1, {
+            bookingProviders: 10,
+            assistantMessages: 300,
+            aiConversations: 500,
+          }),
+          bookingTier(
+            "المتقدمة",
+            549,
+            5499,
+            BOOKING_ADVANCED_FEATURES,
+            3,
+            { bookingProviders: 25, assistantMessages: 1000, aiConversations: 1500 },
+            true
+          ),
+          // No bookingProviders: as many as the business has.
+          bookingTier("الاحترافية", 1449, 14499, BOOKING_PRO_FEATURES, 5, {
+            assistantMessages: 3000,
+            aiConversations: 4000,
+          }),
         ],
       }
+    }
     case "loyalty":
       return {
         mode: "fixed",

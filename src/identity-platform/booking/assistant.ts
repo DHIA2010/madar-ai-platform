@@ -373,6 +373,15 @@ export class BookingAssistant {
     private readonly now: () => Date = () => new Date()
   ) {}
 
+  // How many messages a month the business's package answers (the server sets it from the
+  // subscription); the usual number without it.
+  messageLimit: ((organizationId: string) => Promise<number | null>) | null = null
+
+  private async limitFor(organizationId: string): Promise<number> {
+    const limit = this.messageLimit ? await this.messageLimit(organizationId) : null
+    return limit ?? ASSISTANT_MONTHLY_MESSAGES
+  }
+
   private today(): string {
     return dayOf(this.now().getTime())
   }
@@ -459,7 +468,10 @@ export class BookingAssistant {
     return {
       available: this.llm !== null,
       messages: rows.map((row) => this.view(row)),
-      usage: { used: await this.used(person.organizationId), limit: ASSISTANT_MONTHLY_MESSAGES },
+      usage: {
+        used: await this.used(person.organizationId),
+        limit: await this.limitFor(person.organizationId),
+      },
     }
   }
 
@@ -1141,7 +1153,7 @@ export class BookingAssistant {
       throw refuse("BOOKING_ASSISTANT_UNAVAILABLE", "The assistant is not available.", 503)
     const content = message.trim().slice(0, MAX_MESSAGE_LENGTH)
     if (!content) throw refuse("BOOKING_ASSISTANT_EMPTY", "Write a message.", 422)
-    if ((await this.used(person.organizationId)) >= ASSISTANT_MONTHLY_MESSAGES) {
+    if ((await this.used(person.organizationId)) >= (await this.limitFor(person.organizationId))) {
       throw refuse("BOOKING_ASSISTANT_LIMIT", "This month's messages are used up.", 429)
     }
     // An action left waiting is let go when the person moves on without deciding.

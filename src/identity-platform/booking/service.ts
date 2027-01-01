@@ -408,6 +408,9 @@ interface DayContext {
 export class BookingService {
   // Coupons, gift cards, packages, points and reviews, and the price of a booking.
   readonly extras: BookingExtras
+  // How many working service providers the business's package covers (null = no limit). The
+  // server sets it from the subscription; without it nothing is limited.
+  providerLimit: ((organizationId: string) => Promise<number | null>) | null = null
 
   constructor(
     private readonly db: PostgresDatabase,
@@ -1047,12 +1050,33 @@ export class BookingService {
     }
   }
 
+  // Refuses one more working provider than the package covers.
+  private async checkProviderLimit(organizationId: string, exceptId: string | null) {
+    const limit = this.providerLimit ? await this.providerLimit(organizationId) : null
+    if (limit === null) return
+    const working = await this.db.query<{ id: string }>(
+      `SELECT id FROM booking_providers
+        WHERE organization_id = $1 AND is_active AND deleted_at IS NULL`,
+      [organizationId]
+    )
+    if (working.rows.filter((row) => row.id !== exceptId).length >= limit) {
+      throw new IdentityError(
+        "PLAN_FEATURE_NOT_INCLUDED",
+        403,
+        "business",
+        `The package covers ${limit} working service providers.`,
+        { feature: "bookingProviders" }
+      )
+    }
+  }
+
   async createProvider(
     organizationId: string,
     workspaceId: string | null,
     input: ProviderInput
   ): Promise<BookingProviderView> {
     this.checkHours(input.hours)
+    if (input.isActive) await this.checkProviderLimit(organizationId, null)
     const id = randomUUID()
     await this.db.query(
       `INSERT INTO booking_providers
@@ -1082,8 +1106,10 @@ export class BookingService {
     id: string,
     input: ProviderInput
   ): Promise<BookingProviderView> {
-    await this.provider(organizationId, id)
+    const before = await this.provider(organizationId, id)
     this.checkHours(input.hours)
+    // Bringing a stopped provider back to work counts like adding one.
+    if (input.isActive && !before.isActive) await this.checkProviderLimit(organizationId, id)
     await this.db.query(
       `UPDATE booking_providers SET
          user_id = $3, name = $4, title = $5, phone = $6, color = $7, is_active = $8,

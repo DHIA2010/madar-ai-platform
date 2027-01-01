@@ -14,6 +14,7 @@ import {
   type BlogBlock,
   type BlogCategory,
   type BlogCtaApp,
+  type BlogFocus,
   type BlogPostKind,
 } from "./types"
 import { WHATS_NEW, type WhatsNewEntry } from "./whats-new"
@@ -70,6 +71,8 @@ export interface BlogPlanInput {
   search: BlogSearchSignals | null
   // Saudi occasions in the coming weeks, as text for the prompt.
   occasions: string
+  // One section only (Madar Admin's setting), or "all" for every app.
+  focus: BlogFocus
 }
 
 export interface BlogWriteInput {
@@ -121,7 +124,7 @@ export class BlogAgent {
     if (riyadhWeekday(now) !== 0 || riyadhHour(now) < 8) return 0
     const weekStart = riyadhWeekStart(now)
     if (!(await this.claim(weekStart))) return 0
-    return this.runClaimed(weekStart, settings.postsPerWeek)
+    return this.runClaimed(weekStart, settings.postsPerWeek, settings.focus)
   }
 
   // Madar Admin's "write drafts now". Counts towards the current week.
@@ -133,7 +136,7 @@ export class BlogAgent {
        ON CONFLICT (week_start) DO UPDATE SET status = 'running', started_at = now(), error = NULL`,
       [weekStart]
     )
-    return this.runClaimed(weekStart, count ?? settings.postsPerWeek)
+    return this.runClaimed(weekStart, count ?? settings.postsPerWeek, settings.focus)
   }
 
   async lastRun(): Promise<{
@@ -196,9 +199,9 @@ export class BlogAgent {
     return retried.rows.length > 0
   }
 
-  private async runClaimed(weekStart: string, count: number): Promise<number> {
+  private async runClaimed(weekStart: string, count: number, focus: BlogFocus): Promise<number> {
     try {
-      const written = await this.write(weekStart, count)
+      const written = await this.write(weekStart, count, focus)
       await this.db.query(
         `UPDATE blog_agent_runs SET status = 'done', posts_written = $2, finished_at = now()
          WHERE week_start = $1`,
@@ -228,7 +231,7 @@ export class BlogAgent {
   }
 
   // Plans `count` topics, writes each one and saves it as a draft. Returns the titles written.
-  private async write(weekStart: string, count: number): Promise<string[]> {
+  private async write(weekStart: string, count: number, focus: BlogFocus): Promise<string[]> {
     const now = this.now()
     const today = now.toISOString().slice(0, 10)
     const posts = await this.blog.list()
@@ -237,7 +240,9 @@ export class BlogAgent {
     const cutoff = new Date(now.getTime() - NEWS_WINDOW_DAYS * 86_400_000)
       .toISOString()
       .slice(0, 10)
-    const whatsNew = WHATS_NEW.filter((entry) => !covered.has(entry.key) && entry.date >= cutoff)
+    const whatsNew = WHATS_NEW.filter(
+      (entry) => !covered.has(entry.key) && entry.date >= cutoff && inFocus(entry, focus)
+    )
 
     const stats = await this.blog.stats(new Date(now.getTime() - 30 * 86_400_000), now)
     const titleOf = new Map<string, string>([
@@ -258,8 +263,21 @@ export class BlogAgent {
     const search = await this.search().catch(() => null)
     const occasions = await this.occasions(now).catch(() => "")
     const topics = (
-      await this.writer.plan({ count, today, existing, whatsNew, topPerformers, search, occasions })
-    ).slice(0, count)
+      await this.writer.plan({
+        count,
+        today,
+        existing,
+        whatsNew,
+        topPerformers,
+        search,
+        occasions,
+        focus,
+      })
+    )
+      .slice(0, count)
+      // With a focus every article sits in that section and its buttons lead to that product,
+      // whatever the planner answered.
+      .map((topic) => (focus === "all" ? topic : { ...topic, category: focus, ctaApp: focus }))
     const positionOf = (keyword: string) => {
       const wanted = keyword.trim().toLowerCase()
       const followed = search?.followed.find((entry) => entry.keyword === wanted)
@@ -309,6 +327,38 @@ export class BlogAgent {
     }
     return titles
   }
+}
+
+// The words a "what's new" entry's app carries, per focus.
+const FOCUS_APP_WORDS: Record<Exclude<BlogFocus, "all">, string[]> = {
+  booking: ["حجوزات"],
+  pos: ["نقطة البيع", "نقاط البيع", "الكاشير"],
+  ecommerce: ["المتاجر"],
+  campaigns: ["الحملات"],
+  invoicing: ["الفواتير"],
+  inventory: ["المخزون", "المنتجات"],
+}
+
+// Whether a new feature belongs to the section the blog is focused on.
+export const inFocus = (entry: WhatsNewEntry, focus: BlogFocus): boolean =>
+  focus === "all" || FOCUS_APP_WORDS[focus].some((word) => entry.app.includes(word))
+
+// What the planner is told when the blog is focused on one product.
+const FOCUS_BRIEF: Record<Exclude<BlogFocus, "all">, string> = {
+  booking: `التركيز الآن: **مدار للحجوزات** فقط. كل مقالات هذا الأسبوع عن الحجوزات (category = booking و ctaApp = booking)، والهدف أن يتصدر مدار بحث جوجل في السعودية لعبارات أنظمة الحجز.
+- القارئ: أصحاب ومديرو الصالونات النسائية، صالونات الحلاقة، مراكز التجميل والسبا، العيادات (أسنان، جلدية، تجميل)، مراكز العناية والمساج، الاستوديوهات، مراكز الصيانة وغسيل السيارات، وكل نشاط يعمل بالمواعيد.
+- عبارات بحث كما يكتبها الناس (أمثلة، وابحث عن مثلها): نظام حجوزات، برنامج حجز مواعيد، نظام حجز صالون، برنامج إدارة صالون نسائي، برنامج صالون حلاقة، نظام حجز عيادات، برنامج إدارة عيادة، حجز مواعيد أونلاين، رابط حجز، تذكير المواعيد واتساب، تقليل عدم حضور العملاء، عربون الحجز، نظام كاشير صالون، برنامج مركز تجميل، بطاقات هدايا صالون، ولاء عملاء الصالون.
+- نوّع بين نوع النشاط (صالون، عيادة، حلاقة، سبا) وبين المشكلة (عدم الحضور، تنظيم دوام الموظفات، الدفع المسبق، التقييمات، جلب عملاء جدد، الفاتورة الضريبية) بدل تنويع الأقسام.
+- لا تكتب هذا الأسبوع عن الكاشير للمحلات أو المتاجر الإلكترونية أو الحملات إلا من زاوية نشاط يعمل بالحجوزات.`,
+  pos: "التركيز الآن: نقطة البيع (الكاشير) فقط. كل مقالات هذا الأسبوع عن الكاشير والمبيعات في المحلات والمطاعم والكافيهات (category = pos و ctaApp = pos).",
+  ecommerce:
+    "التركيز الآن: المتاجر الإلكترونية فقط. كل مقالات هذا الأسبوع لتجار سلة وزد وشوبيفاي (category = ecommerce و ctaApp = ecommerce).",
+  campaigns:
+    "التركيز الآن: الحملات الإعلانية فقط. كل مقالات هذا الأسبوع عن الإعلان على جوجل وميتا وسناب شات وتيك توك (category = campaigns و ctaApp = campaigns).",
+  invoicing:
+    "التركيز الآن: الفوترة والضريبة فقط. كل مقالات هذا الأسبوع عن الفاتورة الإلكترونية والضريبة (category = invoicing و ctaApp = invoicing).",
+  inventory:
+    "التركيز الآن: المخزون والفروع فقط. كل مقالات هذا الأسبوع عن المخزون والجرد والفروع (category = inventory و ctaApp = inventory).",
 }
 
 // The instance the API server built, for the weekly timer in server.ts.
@@ -441,17 +491,17 @@ export class ClaudeBlogWriter implements BlogWriter {
 - إذا وُجدت ميزة جديدة في قائمة «الجديد» لم نكتب عنها، اجعل مقالاً واحداً على الأكثر من نوع news عنها (featureKeys = مفاتيحها). والباقي من نوع guide.
 - guide: موضوع يبحث عنه صاحب منشأة في السعودية فعلاً في جوجل (مثل: برنامج كاشير، فاتورة إلكترونية، نظام حجوزات صالون، جرد المخزون، تكلفة الإعلان في سناب)، يحل مشكلة حقيقية، ويقود طبيعياً لتطبيق في مدار.
 - targetKeyword: عبارة البحث الرئيسية بالعربي كما يكتبها الناس.
-- لا تكرر موضوعاً موجوداً (القائمة أدناه)، ونوّع الأقسام خلال الأسبوع.
+- لا تكرر موضوعاً موجوداً (القائمة أدناه)${input.focus === "all" ? "، ونوّع الأقسام خلال الأسبوع" : ""}.
 - استفد من المقالات الأعلى نتائج: اكتب في مواضيع قريبة منها إن كانت تجلب تسجيلات.
 
 خطة الوصول للمركز الأول (من أرقام جوجل أدناه):
-- مقال واحد على الأقل هذا الأسبوع يستهدف إحدى «العبارات المتابَعة» التي ليس مدار فيها ضمن أول 3 (ابدأ بالأهم تجارياً: كاشير، محاسبة، فاتورة إلكترونية، مخزون، حجوزات). اجعل targetKeyword هي العبارة نفسها حرفياً.
+- مقال واحد على الأقل هذا الأسبوع يستهدف إحدى «العبارات المتابَعة» التي ليس مدار فيها ضمن أول 3 (${input.focus === "all" ? "ابدأ بالأهم تجارياً: كاشير، محاسبة، فاتورة إلكترونية، مخزون، حجوزات" : "فقط العبارات التي تخص موضوع التركيز أدناه، وتجاهل غيرها"}). اجعل targetKeyword هي العبارة نفسها حرفياً.
 - مقال على الأقل يستهدف «فرصة قريبة»: عبارة يظهر فيها مدار في المراكز 4–20 ولها ظهور؛ مقال قوي ومركّز عليها يرفعها للأعلى.
 - إن كان لدينا مقال يستهدف العبارة نفسها، فاكتب مقالاً داعماً بزاوية مختلفة (سؤال فرعي يبحث عنه الناس حولها) بدل التكرار، ليقوّي الموضوع كله في جوجل.
 - عبارة بحث واحدة رئيسية لكل مقال، ولا تستهدف عبارتين متطابقتين في الأسبوع نفسه.
 - إذا لم تتوفر أرقام جوجل بعد، فاختر عبارات البحث التجارية الأساسية لتطبيقات مدار.
 ${CATEGORY_HELP}
-
+${input.focus === "all" ? "" : `\n${FOCUS_BRIEF[input.focus]}\n`}
 المقالات الموجودة:
 ${input.existing.map((post) => `- [${post.category}] ${post.title}`).join("\n")}
 

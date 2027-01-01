@@ -386,6 +386,14 @@ describe("مساعد مدار in Madar Booking", () => {
     expect((await assistant.conversation(viewer)).messages).toHaveLength(2)
   })
 
+  it("counts against the package's own number of messages when it has one", async () => {
+    assistant.messageLimit = async () => 1000
+    expect((await assistant.conversation(owner)).usage).toEqual({ used: 0, limit: 1000 })
+    // A package that doesn't say: the usual number.
+    assistant.messageLimit = async () => null
+    expect((await assistant.conversation(owner)).usage.limit).toBe(ASSISTANT_MONTHLY_MESSAGES)
+  })
+
   it("stops at the month's limit, and says so when there is no AI to ask", async () => {
     const values: string[] = []
     for (let i = 0; i < ASSISTANT_MONTHLY_MESSAGES; i += 1) {

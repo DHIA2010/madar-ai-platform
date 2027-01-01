@@ -1192,6 +1192,17 @@ export function createIdentityApiServer(
           container.config.aiChatModel
         )
       : null
+  // What the business's booking package covers: working service providers, and the assistant's
+  // messages a month.
+  if (container.infrastructure.database && bookingService) {
+    const limitsDatabase = container.infrastructure.database
+    bookingService.providerLimit = async (organizationId) =>
+      (await loadOrganizationEntitlements(limitsDatabase, organizationId)).bookingProviders
+    if (bookingAssistant) {
+      bookingAssistant.messageLimit = async (organizationId) =>
+        (await loadOrganizationEntitlements(limitsDatabase, organizationId)).assistantMessages
+    }
+  }
   const invoicingServices = {
     database: container.infrastructure.database ?? null,
     devices: zatcaDevicesService,

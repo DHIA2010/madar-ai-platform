@@ -1203,7 +1203,8 @@
         "procurement": "Suppliers, purchases and expenses come with the POS Growth and Pro plans.",
         "customReports": "Custom reports come with the Pro plan.",
         "maxAdPlatforms": "You've reached your plan's ad platforms — upgrade to Growth to connect them all.",
-        "maxStores": "You've reached your plan's stores — upgrade to connect more."
+        "maxStores": "You've reached your plan's stores — upgrade to connect more.",
+        "bookingProviders": "You have reached the number of service providers in your package. Upgrade to add more."
       }
     }
   },

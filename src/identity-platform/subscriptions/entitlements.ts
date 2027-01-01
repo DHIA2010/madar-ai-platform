@@ -61,6 +61,8 @@ export const TRIAL_AI_CONVERSATIONS = 100
 // WhatsApp chat and its AI): the same as the WhatsApp app's own AI package, until Madar
 // Booking's packages are set.
 export const BOOKING_AI_CONVERSATIONS = 500
+// Madar Assistant's messages a month where the booking package doesn't say (and on a trial).
+export const BOOKING_ASSISTANT_MESSAGES = 300
 
 export interface OrganizationEntitlements {
   invoiceReader: boolean
@@ -92,6 +94,10 @@ export interface OrganizationEntitlements {
   aiConversations: number | null
   // How many conversation channels can be connected (null = all).
   maxChannels: number | null
+  // Madar Booking: working service providers the package covers (null = no limit).
+  bookingProviders: number | null
+  // Madar Booking: Madar Assistant's messages a month (null = no booking package decides it).
+  assistantMessages: number | null
 }
 
 const SWITCHES: EntitlementSwitch[] = [
@@ -219,6 +225,8 @@ export async function loadOrganizationEntitlements(
     maxStores: null,
     aiConversations: null,
     maxChannels: null,
+    bookingProviders: null,
+    assistantMessages: null,
   }
   const limits: Record<"maxAdPlatforms" | "maxStores", number[]> = {
     maxAdPlatforms: [],
@@ -227,6 +235,9 @@ export async function loadOrganizationEntitlements(
   // What each running Madar Business plan allows the AI and the channels (Infinity: no limit).
   const aiLimits: number[] = []
   const channelLimits: number[] = []
+  // What each running booking subscription allows.
+  const providerLimits: number[] = []
+  const assistantLimits: number[] = []
   let businessRunning = false
   for (const row of result.rows) {
     const status = effectiveSubscriptionStatus(
@@ -281,8 +292,21 @@ export async function loadOrganizationEntitlements(
       merged.businessAi = true
       // Its cashier opens and closes a drawer like any other (1 January 2027).
       merged.shiftCash = true
-      aiLimits.push(onTrial ? TRIAL_AI_CONVERSATIONS : BOOKING_AI_CONVERSATIONS)
+      // Each booking package says how many conversations the AI answers, how many service
+      // providers work and how much Madar Assistant answers (2 January 2027). A trial tries
+      // the product whole: no limit on providers.
+      aiLimits.push(
+        onTrial
+          ? TRIAL_AI_CONVERSATIONS
+          : (entitlements.aiConversations ?? BOOKING_AI_CONVERSATIONS)
+      )
       channelLimits.push(Infinity)
+      providerLimits.push(onTrial ? Infinity : (entitlements.bookingProviders ?? Infinity))
+      assistantLimits.push(
+        onTrial
+          ? BOOKING_ASSISTANT_MESSAGES
+          : (entitlements.assistantMessages ?? BOOKING_ASSISTANT_MESSAGES)
+      )
     }
     // Suppliers, purchases and expenses are part of every cashier package, whatever it is
     // (decided 28 December 2026): they are no longer apps of their own.
@@ -393,6 +417,9 @@ export async function loadOrganizationEntitlements(
   merged.aiConversations = Number.isFinite(aiBest) ? aiBest : null
   const channelBest = channelLimits.length > 0 ? Math.max(...channelLimits) : Infinity
   merged.maxChannels = Number.isFinite(channelBest) ? channelBest : null
+  const providerBest = providerLimits.length > 0 ? Math.max(...providerLimits) : Infinity
+  merged.bookingProviders = Number.isFinite(providerBest) ? providerBest : null
+  merged.assistantMessages = assistantLimits.length > 0 ? Math.max(...assistantLimits) : null
   for (const key of ["maxAdPlatforms", "maxStores"] as const) {
     const best = limits[key].length > 0 ? Math.max(...limits[key]) : Infinity
     merged[key] = Number.isFinite(best) ? best : null

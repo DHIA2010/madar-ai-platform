@@ -8,6 +8,7 @@ import { toast } from "sonner"
 import { ROUTES } from "@/constants/routes"
 
 import { useBusinessShell } from "@/hooks/use-business-shell"
+import { usePortal } from "@/hooks/use-portal"
 
 // The event lib/errors/app-error.ts fires (PLAN_FEATURE_REQUIRED_EVENT) -- feature code can't
 // import that module, so the name is repeated here.
@@ -20,6 +21,7 @@ const KNOWN_FEATURES = [
   "customReports",
   "maxAdPlatforms",
   "maxStores",
+  "bookingProviders",
 ] as const
 type KnownFeature = (typeof KNOWN_FEATURES)[number]
 
@@ -38,6 +40,8 @@ export function PlanUpgradeNotifier() {
   const t = useTranslations("applications.planUpgrade")
   const router = useRouter()
   const business = useBusinessShell().active
+  // A portal (Madar Booking) has no apps page: its packages are on its billing page.
+  const { portal } = usePortal()
 
   useEffect(() => {
     function onRequired(event: Event) {
@@ -67,12 +71,16 @@ export function PlanUpgradeNotifier() {
       toast.error(t("title"), {
         id: "plan-feature-required",
         description: known ? t(`features.${known}`) : t("description"),
-        action: { label: t("cta"), onClick: () => router.push(ROUTES.marketplace) },
+        action: {
+          label: t("cta"),
+          onClick: () =>
+            router.push(portal ? `${ROUTES.accountBilling}#portal-plans` : ROUTES.marketplace),
+        },
       })
     }
     window.addEventListener(PLAN_FEATURE_REQUIRED_EVENT, onRequired)
     return () => window.removeEventListener(PLAN_FEATURE_REQUIRED_EVENT, onRequired)
-  }, [t, router, business])
+  }, [t, router, business, portal])
 
   return null
 }

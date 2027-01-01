@@ -6,13 +6,17 @@
 // never given a subscription of their own for being on. From the cashier it gets only the invoices side (migration 185, app-access.ts).
 
 import { randomUUID } from "node:crypto"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 
 import { newDb } from "pg-mem"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { PostgresDatabase } from "../infrastructure/postgres/database"
 import { runIdentityMigrations } from "../infrastructure/postgres/migration-runner"
+import { BookingService } from "../booking/service"
 import { defaultPricingFor } from "../pricing/defaults"
+import { PricingService } from "../pricing/service"
 import {
   activationSettingsPatch,
   applicationsCoveredBy,
@@ -141,20 +145,47 @@ describe("the Booking package", () => {
     )
   })
 
-  it("is one package at 299 a month and 2,999 a year, without the cashier's extras", () => {
+  it("is three packages sized by service providers, branches and the AI", () => {
     const { mode, packages } = defaultPricingFor("booking")
-    expect(mode).toBe("fixed")
-    expect(packages).toHaveLength(1)
-    expect(packages[0]).toMatchObject({
-      name: "الحجوزات الشاملة",
-      monthlyPriceHalalas: 29900,
-      yearlyPriceHalalas: 299900,
-      includedBranches: 1,
-      extraBranchMonthlyHalalas: 9900,
-      extraBranchYearlyHalalas: 99900,
-      entitlements: { customRoles: true, customReports: true },
-      legacyPlanTier: null,
-    })
+    expect(mode).toBe("packages")
+    expect(
+      packages.map((pkg) => [
+        pkg.name,
+        pkg.monthlyPriceHalalas,
+        pkg.yearlyPriceHalalas,
+        pkg.includedBranches,
+        pkg.isRecommended,
+      ])
+    ).toEqual([
+      ["الأساسية", 24900, 249900, 1, false],
+      ["المتقدمة", 54900, 549900, 3, true],
+      ["الاحترافية", 144900, 1449900, 5, false],
+    ])
+    expect(packages.map((pkg) => pkg.entitlements)).toEqual([
+      {
+        customRoles: true,
+        customReports: true,
+        bookingProviders: 10,
+        assistantMessages: 300,
+        aiConversations: 500,
+      },
+      {
+        customRoles: true,
+        customReports: true,
+        bookingProviders: 25,
+        assistantMessages: 1000,
+        aiConversations: 1500,
+      },
+      // No limit on service providers.
+      { customRoles: true, customReports: true, assistantMessages: 3000, aiConversations: 4000 },
+    ])
+    for (const pkg of packages) {
+      expect(pkg).toMatchObject({
+        extraBranchMonthlyHalalas: 9900,
+        extraBranchYearlyHalalas: 99900,
+        legacyPlanTier: null,
+      })
+    }
   })
 })
 
@@ -324,5 +355,154 @@ describe("the Booking package in the database", () => {
       "select id from platform_pricing_revisions where id in ('2026-11-booking-complete', '2026-11-booking-invoices-only')"
     )
     expect(revision.rows).toHaveLength(2)
+  })
+  async function packaged(organizationId: string, packageName: string) {
+    const soon = new Date(Date.now() + 5 * 24 * 60 * 60_000).toISOString()
+    const found = await database.query<{ id: string }>(
+      "select id from platform_packages where application = 'booking' and name = $1",
+      [packageName]
+    )
+    await database.query(
+      `insert into organization_subscriptions
+         (id, organization_id, application, status, source, started_at, current_period_end,
+          package_id)
+       values ($1, $2, 'booking', 'active', 'payment', now(), $3, $4)`,
+      [randomUUID(), organizationId, soon, found.rows[0].id]
+    )
+  }
+
+  it("gives each package its own limits, and a trial no limit on service providers", async () => {
+    // The price list as a fresh platform gets it.
+    const catalog = await new PricingService(database).getCatalog({
+      includeInactive: false,
+      audience: "all",
+    })
+    const booking = catalog.find((entry) => entry.application === "booking")
+    expect(booking?.mode).toBe("packages")
+    expect(booking?.packages.map((pkg) => pkg.name)).toEqual(["الأساسية", "المتقدمة", "الاحترافية"])
+
+    const limitsOf = async (id: string) => {
+      const all = await loadOrganizationEntitlements(database, id)
+      return [all.bookingProviders, all.assistantMessages, all.aiConversations]
+    }
+    const basic = await organization({ bookingEnabled: true })
+    await packaged(basic, "الأساسية")
+    expect(await limitsOf(basic)).toEqual([10, 300, 500])
+    const advanced = await organization({ bookingEnabled: true })
+    await packaged(advanced, "المتقدمة")
+    expect(await limitsOf(advanced)).toEqual([25, 1000, 1500])
+    const pro = await organization({ bookingEnabled: true })
+    await packaged(pro, "الاحترافية")
+    expect(await limitsOf(pro)).toEqual([null, 3000, 4000])
+    const trying = await organization({ bookingEnabled: true })
+    await subscription(trying, "booking", "trial")
+    expect(await limitsOf(trying)).toEqual([null, 300, 100])
+    // No booking at all: nothing of booking's is decided.
+    const storeOnly = await organization({ ecommerceEnabled: true })
+    await subscription(storeOnly, "ecommerce", "active")
+    expect((await limitsOf(storeOnly)).slice(0, 2)).toEqual([null, null])
+  })
+
+  it("turns the one package already sold into the first of three, once", async () => {
+    // An environment from before: one package, a fixed price, and the change not made yet.
+    const oldId = randomUUID()
+    await database.query(
+      "insert into platform_app_pricing (application, pricing_mode, is_visible) values ('booking', 'fixed', true)"
+    )
+    await database.query(
+      `insert into platform_packages (id, application, name, features, monthly_price_halalas,
+         yearly_price_halalas, is_recommended, is_active, sort_order, included_branches, entitlements)
+       values ($1, 'booking', 'الحجوزات الشاملة', '[]'::jsonb, 29900, 299900, true, true, 0, 1,
+         '{"customRoles": true}'::jsonb)`,
+      [oldId]
+    )
+    await database.query(
+      "delete from platform_pricing_revisions where id = '2027-01-booking-three-packages'"
+    )
+    const change = readFileSync(
+      join(process.cwd(), "identity-platform/migrations/269_booking_three_packages.sql"),
+      "utf8"
+    )
+    await database.query(change)
+
+    const rows = async () =>
+      (
+        await database.query<Record<string, unknown>>(
+          `select id, name, yearly_price_halalas, included_branches, is_recommended
+             from platform_packages where application = 'booking' order by sort_order`
+        )
+      ).rows.map((row) => [
+        row.name,
+        Number(row.yearly_price_halalas),
+        Number(row.included_branches),
+        row.is_recommended,
+      ])
+    const expected = [
+      ["الأساسية", 249900, 1, false],
+      ["المتقدمة", 549900, 3, true],
+      ["الاحترافية", 1449900, 5, false],
+    ]
+    expect(await rows()).toEqual(expected)
+    // The package people already bought is the same row: they stay subscribed to it.
+    const first = await database.query<{ id: string }>(
+      "select id from platform_packages where application = 'booking' and sort_order = 0"
+    )
+    expect(first.rows[0].id).toBe(oldId)
+    const mode = await database.query<{ pricing_mode: string }>(
+      "select pricing_mode from platform_app_pricing where application = 'booking'"
+    )
+    expect(mode.rows[0].pricing_mode).toBe("packages")
+
+    // Madar Admin changes a price afterwards; the next deploy leaves it alone.
+    await database.query(
+      "update platform_packages set yearly_price_halalas = 199900 where id = $1",
+      [oldId]
+    )
+    await database.query(change)
+    expect((await rows())[0]).toEqual(["الأساسية", 199900, 1, false])
+    expect(await rows()).toHaveLength(3)
+  })
+
+  it("stops at the package's number of working service providers", async () => {
+    const id = await organization({ bookingEnabled: true })
+    const bookings = new BookingService(database)
+    bookings.providerLimit = async () => 2
+    const provider = (name: string, isActive = true) =>
+      bookings.createProvider(id, null, {
+        name,
+        isActive,
+        commissionRate: 0,
+        serviceIds: [],
+        hours: [],
+      })
+    await provider("نورة")
+    const second = await provider("سارة")
+    await expect(provider("ريم")).rejects.toMatchObject({
+      code: "PLAN_FEATURE_NOT_INCLUDED",
+      details: { feature: "bookingProviders" },
+    })
+    // One who isn't working yet doesn't count, until she is switched on.
+    const waiting = await provider("هند", false)
+    await expect(
+      bookings.updateProvider(id, waiting.id, {
+        name: "هند",
+        isActive: true,
+        commissionRate: 0,
+        serviceIds: [],
+        hours: [],
+      })
+    ).rejects.toMatchObject({ code: "PLAN_FEATURE_NOT_INCLUDED" })
+    // Editing someone already working is always fine, and a place opens when one stops.
+    await bookings.updateProvider(id, second.id, {
+      name: "سارة",
+      isActive: false,
+      commissionRate: 0,
+      serviceIds: [],
+      hours: [],
+    })
+    expect((await provider("ريم")).isActive).toBe(true)
+    // A package with no limit.
+    bookings.providerLimit = async () => null
+    expect((await provider("لمى")).isActive).toBe(true)
   })
 })

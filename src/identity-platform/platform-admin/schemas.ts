@@ -133,6 +133,8 @@ export const packageInputSchema = z.object({
       extraUserYearlyHalalas: z.number().int().min(0).max(100_000_000).optional(),
       aiConversations: z.number().int().min(0).max(10_000_000).optional(),
       maxChannels: z.number().int().min(0).max(100).optional(),
+      bookingProviders: z.number().int().min(0).max(100_000).optional(),
+      assistantMessages: z.number().int().min(0).max(10_000_000).optional(),
       perUser: z.boolean().optional(),
       minUsers: z.number().int().min(1).max(1000).optional(),
       // Absent = no limit.

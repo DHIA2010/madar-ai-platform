@@ -83,9 +83,14 @@ export interface PublicBlogPost {
   ctaApp: BlogCtaApp | null
 }
 
+// What the agent writes about: every app, or one section only (its Google searches).
+export const BLOG_FOCUSES = ["all", ...BLOG_CATEGORIES] as const
+export type BlogFocus = (typeof BLOG_FOCUSES)[number]
+
 export interface BlogSettings {
   agentEnabled: boolean
   postsPerWeek: number
+  focus: BlogFocus
   // 0 = Sunday … 6 = Saturday, Riyadh time.
   publishDays: number[]
   // Riyadh hour, 0-23.

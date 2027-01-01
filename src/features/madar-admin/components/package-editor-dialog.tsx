@@ -151,6 +151,8 @@ const MANAGED = new Set<string>([
   "extraUserYearlyHalalas",
   "aiConversations",
   "maxChannels",
+  "bookingProviders",
+  "assistantMessages",
   "maxAdPlatforms",
   "maxStores",
 ])
@@ -217,6 +219,16 @@ export function PackageEditorDialog({
     numberOf(initial?.entitlements?.aiConversations)
   )
   const [maxChannels, setMaxChannels] = useState(numberOf(initial?.entitlements?.maxChannels))
+  // Madar Booking's own limits; shown for a package that carries them.
+  const bookingPackage =
+    initial?.entitlements?.bookingProviders !== undefined ||
+    initial?.entitlements?.assistantMessages !== undefined
+  const [bookingProviders, setBookingProviders] = useState(
+    numberOf(initial?.entitlements?.bookingProviders)
+  )
+  const [assistantMessages, setAssistantMessages] = useState(
+    numberOf(initial?.entitlements?.assistantMessages)
+  )
   const [maxStores, setMaxStores] = useState(
     initial?.entitlements?.maxStores === undefined ? "" : String(initial.entitlements.maxStores)
   )
@@ -328,6 +340,12 @@ export function PackageEditorDialog({
           ...(aiConversations.trim() === ""
             ? {}
             : { aiConversations: Math.max(0, Math.floor(Number(aiConversations) || 0)) }),
+          ...(bookingProviders.trim() === ""
+            ? {}
+            : { bookingProviders: Math.max(0, Math.floor(Number(bookingProviders) || 0)) }),
+          ...(assistantMessages.trim() === ""
+            ? {}
+            : { assistantMessages: Math.max(0, Math.floor(Number(assistantMessages) || 0)) }),
           ...(maxAdPlatforms.trim() === "" ? {} : { maxAdPlatforms: Number(maxAdPlatforms) }),
           ...(maxStores.trim() === "" ? {} : { maxStores: Number(maxStores) }),
         },
@@ -570,7 +588,33 @@ export function PackageEditorDialog({
                   ))}
                 </div>
               ) : null}
-              {business || entitlements.whatsappAi ? (
+              {bookingPackage ? (
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label className={FIELD_LABEL}>عدد مقدّمي الخدمة</label>
+                    <AppInput
+                      type="number"
+                      min={0}
+                      value={bookingProviders}
+                      onChange={(event) => setBookingProviders(event.target.value)}
+                      placeholder="بدون حد"
+                      className="h-11 rounded-[10px]"
+                    />
+                  </div>
+                  <div>
+                    <label className={FIELD_LABEL}>رسائل مساعد مدار شهريًا</label>
+                    <AppInput
+                      type="number"
+                      min={0}
+                      value={assistantMessages}
+                      onChange={(event) => setAssistantMessages(event.target.value)}
+                      placeholder="300"
+                      className="h-11 rounded-[10px]"
+                    />
+                  </div>
+                </div>
+              ) : null}
+              {business || entitlements.whatsappAi || bookingPackage ? (
                 <div className="grid grid-cols-2 gap-3 pt-1">
                   <div>
                     <label className={FIELD_LABEL}>المحادثات الآلية شهريًا</label>

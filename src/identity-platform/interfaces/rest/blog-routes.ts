@@ -3,7 +3,7 @@ import { z } from "zod"
 import type { AuthenticatedActor } from "../../application/dto/identity-dtos"
 import type { BlogAgent } from "../../blog/agent"
 import type { BlogService } from "../../blog/service"
-import { BLOG_CATEGORIES, BLOG_CTA_APPS, BLOG_EVENTS } from "../../blog/types"
+import { BLOG_CATEGORIES, BLOG_CTA_APPS, BLOG_EVENTS, BLOG_FOCUSES } from "../../blog/types"
 import { requirePlatformPermission } from "../../platform-admin/guard"
 
 type Send = (status: number, body: unknown) => boolean
@@ -63,6 +63,7 @@ const settingsSchema = z
   .object({
     agentEnabled: z.boolean(),
     postsPerWeek: z.number().int().min(1).max(7),
+    focus: z.enum(BLOG_FOCUSES),
     publishDays: z.array(z.number().int().min(0).max(6)).min(1).max(7),
     publishHour: z.number().int().min(0).max(23),
   })

@@ -78,6 +78,8 @@ describe("blog agent and schedule", () => {
     // Sunday 29 Nov 2026, 09:00 Riyadh.
     clock = new Date("2026-11-29T06:00:00.000Z")
     blog = new BlogService(database, () => clock)
+    // The tests below are about the agent writing for every app; the focus has its own test.
+    await blog.updateSettings({ focus: "all" })
     writer = new FakeWriter()
     notes = []
     agent = new BlogAgent(
@@ -90,6 +92,28 @@ describe("blog agent and schedule", () => {
       },
       () => clock
     )
+  })
+
+  it("starts focused on booking, and a focused week is all about that product", async () => {
+    // A fresh platform: the blog is pointed at Madar Booking.
+    await database.query(`UPDATE blog_settings SET focus = DEFAULT WHERE id = 1`)
+    expect((await blog.settings()).focus).toBe("booking")
+
+    expect(await agent.tick()).toBe(3)
+    const plan = writer.plans[0]
+    expect(plan.focus).toBe("booking")
+    // Only booking features are offered as news.
+    expect(plan.whatsNew.every((entry) => entry.app.includes("حجوزات"))).toBe(true)
+    // Whatever the planner answered, every draft sits in the booking section and leads there.
+    const posts = await blog.list()
+    expect(posts).toHaveLength(3)
+    expect(posts.every((post) => post.category === "booking" && post.ctaApp === "booking")).toBe(
+      true
+    )
+
+    // Madar Admin can point it somewhere else, or at everything.
+    expect((await blog.updateSettings({ focus: "pos" })).focus).toBe("pos")
+    expect((await blog.updateSettings({ postsPerWeek: 2 })).focus).toBe("pos")
   })
 
   it("writes the week's three drafts once on Sunday morning and tells the team", async () => {

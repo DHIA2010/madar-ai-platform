@@ -65,6 +65,10 @@ export interface PackageEntitlements {
   aiConversations?: number
   // How many conversation channels can be connected (absent: all of them).
   maxChannels?: number
+  // Madar Booking: how many working service providers the package covers (absent: no limit).
+  bookingProviders?: number
+  // Madar Booking: how many messages Madar Assistant answers in a month (absent: the usual).
+  assistantMessages?: number
   // Sold per user: the package's prices are for one user (pricing/seats.ts).
   perUser?: boolean
   // The fewest users a per-user package is sold for.

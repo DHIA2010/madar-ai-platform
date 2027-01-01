@@ -68,6 +68,8 @@ export function parseEntitlements(value: unknown): PackageEntitlements {
     "extraUserYearlyHalalas",
     "aiConversations",
     "maxChannels",
+    "bookingProviders",
+    "assistantMessages",
   ] as const) {
     const limit = Number(raw[key])
     if (raw[key] !== undefined && raw[key] !== null && Number.isInteger(limit) && limit >= 0) {

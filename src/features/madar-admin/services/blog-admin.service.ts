@@ -69,9 +69,20 @@ export type AdminBlogPostPatch = Partial<
   >
 >
 
+export type AdminBlogFocus =
+  | "all"
+  | "campaigns"
+  | "invoicing"
+  | "ecommerce"
+  | "inventory"
+  | "pos"
+  | "booking"
+
 export interface AdminBlogSettings {
   agentEnabled: boolean
   postsPerWeek: number
+  // What the agent writes about: every app, or one section only.
+  focus: AdminBlogFocus
   publishDays: number[]
   publishHour: number
 }

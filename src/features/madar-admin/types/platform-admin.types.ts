@@ -159,6 +159,9 @@ export interface PackageEntitlements {
   extraUserYearlyHalalas?: number
   aiConversations?: number
   maxChannels?: number
+  // Madar Booking: working service providers, and Madar Assistant's messages a month.
+  bookingProviders?: number
+  assistantMessages?: number
   maxAdPlatforms?: number
   maxStores?: number
 }

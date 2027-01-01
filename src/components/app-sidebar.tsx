@@ -672,6 +672,12 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
       icon: <Bot className="text-violet-600" />,
       permission: "booking:view",
     },
+    // The WhatsApp inbox and its assistant, for an account that has the WhatsApp app (its
+    // package, or given by Madar Admin): the same group Madar One shows.
+    ...navMain
+      .filter((item) => item.url === ROUTES.whatsappInbox)
+      // One entry: its five parts are tabs inside the page.
+      .map((group) => ({ ...group, title: t("inbox"), items: undefined })),
     {
       title: t("bookingCalendar"),
       url: ROUTES.bookingCalendar,
@@ -767,12 +773,6 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
         { title: t("whatsappCampaigns"), url: ROUTES.whatsappCampaigns, icon: <Megaphone /> },
       ],
     },
-    // The WhatsApp inbox and its assistant, for an account that has the WhatsApp app (its
-    // package, or given by Madar Admin): the same group Madar One shows.
-    ...navMain
-      .filter((item) => item.url === ROUTES.whatsappInbox)
-      // One entry: its five parts are tabs inside the page.
-      .map((group) => ({ ...group, title: t("inbox"), items: undefined })),
     {
       title: t("loyalty"),
       url: ROUTES.loyalty,

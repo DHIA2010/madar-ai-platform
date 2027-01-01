@@ -4,6 +4,7 @@ import { ERRORS } from "../application/errors/IdentityError"
 import type { PostgresDatabase } from "../infrastructure/postgres/database"
 import { nextPublishSlots, riyadhDay } from "./schedule"
 import { STATIC_BLOG_POSTS } from "./static-posts"
+import { BLOG_FOCUSES, type BlogFocus } from "./types"
 import type {
   BlogBlock,
   BlogCategory,
@@ -122,6 +123,10 @@ export interface BlogPostStats {
   daily: Array<{ day: string; views: number }>
 }
 
+// A saved focus as one the agent knows; anything else is Madar Booking, the product in focus.
+const focusOf = (value: unknown): BlogFocus =>
+  (BLOG_FOCUSES as readonly string[]).includes(String(value)) ? (value as BlogFocus) : "booking"
+
 export class BlogService {
   constructor(
     private readonly db: PostgresDatabase,
@@ -136,6 +141,7 @@ export class BlogService {
     return {
       agentEnabled: row ? Boolean(row.agent_enabled) : true,
       postsPerWeek: row ? Number(row.posts_per_week) : 3,
+      focus: focusOf(row?.focus),
       publishDays: row ? json<number[]>(row.publish_days, [1, 3, 6]) : [1, 3, 6],
       publishHour: row ? Number(row.publish_hour) : 10,
     }
@@ -146,6 +152,7 @@ export class BlogService {
     const next: BlogSettings = {
       agentEnabled: patch.agentEnabled ?? current.agentEnabled,
       postsPerWeek: Math.min(7, Math.max(1, patch.postsPerWeek ?? current.postsPerWeek)),
+      focus: focusOf(patch.focus ?? current.focus),
       publishDays: [
         ...new Set((patch.publishDays ?? current.publishDays).filter((d) => d >= 0 && d <= 6)),
       ].sort(),
@@ -154,12 +161,18 @@ export class BlogService {
     if (next.publishDays.length === 0)
       throw ERRORS.validation({ publishDays: "Pick at least one publishing day." })
     await this.db.query(
-      `INSERT INTO blog_settings (id, agent_enabled, posts_per_week, publish_days, publish_hour, updated_at)
-       VALUES (1, $1, $2, $3::jsonb, $4, now())
+      `INSERT INTO blog_settings (id, agent_enabled, posts_per_week, publish_days, publish_hour, focus, updated_at)
+       VALUES (1, $1, $2, $3::jsonb, $4, $5, now())
        ON CONFLICT (id) DO UPDATE SET agent_enabled = EXCLUDED.agent_enabled,
          posts_per_week = EXCLUDED.posts_per_week, publish_days = EXCLUDED.publish_days,
-         publish_hour = EXCLUDED.publish_hour, updated_at = now()`,
-      [next.agentEnabled, next.postsPerWeek, JSON.stringify(next.publishDays), next.publishHour]
+         publish_hour = EXCLUDED.publish_hour, focus = EXCLUDED.focus, updated_at = now()`,
+      [
+        next.agentEnabled,
+        next.postsPerWeek,
+        JSON.stringify(next.publishDays),
+        next.publishHour,
+        next.focus,
+      ]
     )
     return next
   }

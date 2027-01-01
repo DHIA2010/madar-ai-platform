@@ -93,6 +93,17 @@ const CTA_LABEL: Record<AdminBlogCtaApp, string> = {
 
 const DAY_LABEL = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"]
 
+// What the agent can be told to write about.
+const FOCUS_OPTIONS: Array<{ value: AdminBlogSettings["focus"]; label: string }> = [
+  { value: "booking", label: "مدار للحجوزات" },
+  { value: "pos", label: "الكاشير والمبيعات" },
+  { value: "ecommerce", label: "التجارة الإلكترونية" },
+  { value: "campaigns", label: "الحملات الإعلانية" },
+  { value: "invoicing", label: "الفوترة والضريبة" },
+  { value: "inventory", label: "المخزون والفروع" },
+  { value: "all", label: "كل التطبيقات" },
+]
+
 const SPOT_LABEL: Record<string, string> = {
   top: "أعلى المقال",
   middle: "وسط المقال",
@@ -907,6 +918,31 @@ function SettingsView({
               {[1, 2, 3, 4, 5, 6, 7].map((count) => (
                 <AppSelectItem key={count} value={String(count)}>
                   {count} {count === 1 ? "مقال" : count === 2 ? "مقالان" : "مقالات"}
+                </AppSelectItem>
+              ))}
+            </AppSelectContent>
+          </AppSelect>
+        </div>
+        <div className={row}>
+          <div>
+            <p className="text-sm font-semibold text-foreground">موضوع المقالات</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              اختر منتجاً واحداً ليكتب الوكيل كل مقالات الأسبوع عنه ويستهدف عبارات بحثه في قوقل.
+            </p>
+          </div>
+          <AppSelect
+            value={settings.focus}
+            onValueChange={(value) =>
+              setSettings({ ...settings, focus: value as AdminBlogSettings["focus"] })
+            }
+          >
+            <AppSelectTrigger className="h-11 w-48 rounded-[10px]">
+              <AppSelectValue />
+            </AppSelectTrigger>
+            <AppSelectContent>
+              {FOCUS_OPTIONS.map((option) => (
+                <AppSelectItem key={option.value} value={option.value}>
+                  {option.label}
                 </AppSelectItem>
               ))}
             </AppSelectContent>
