@@ -877,8 +877,11 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
     ROUTES.settings,
   ]
   const posNav: Array<(typeof navMain)[number] | (typeof bookingNav)[number]> = []
+  // Online orders are a way of selling, not a side tool: once the add-on is on, its entry sits
+  // in the main list right after the invoices (its switch stays on the plugins' page).
+  const onlineOrders = navMain.find((item) => item.url === ROUTES.delivery)
   for (const item of navMain) {
-    if (!posPages.includes(item.url)) continue
+    if (!posPages.includes(item.url) || item.url === ROUTES.delivery) continue
     // The plugins' own page before the reports, the subscription before the settings.
     if (item.url === "/reports" && can("settings:edit")) {
       posNav.push({
@@ -897,6 +900,7 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
       })
     }
     posNav.push(item)
+    if (item.url === ROUTES.invoices && onlineOrders) posNav.push(onlineOrders)
   }
   const shownNav = portal === "booking" ? bookingNav : portal === "pos" ? posNav : navMain
   const home = PORTAL_HOME[portal]
@@ -908,13 +912,7 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
   // to come), and everything about the account (settings, the team, the subscription).
   const pathname = usePathname()
   const router = useRouter()
-  const addonPages: string[] = [
-    ROUTES.addons,
-    ROUTES.delivery,
-    ROUTES.laundry,
-    ROUTES.repair,
-    ROUTES.autoparts,
-  ]
+  const addonPages: string[] = [ROUTES.addons, ROUTES.laundry, ROUTES.repair, ROUTES.autoparts]
   const settingsPages: string[] = [
     ROUTES.settings,
     ROUTES.bookingSettings,
