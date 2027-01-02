@@ -252,7 +252,7 @@ describe("procurement: suppliers", () => {
 })
 
 describe("procurement: purchases update real product stock/cost", () => {
-  it("increments stock and reprices via (newCost + currentCost) / (newQty + currentStock)", async () => {
+  it("increments stock and reprices to the quantity-weighted average cost", async () => {
     const { token, actor } = await signIn("purchase-stock@example.com", "Purchase Stock")
     const supplier = await createSupplier(token)
     const productId = await seedProduct(actor.organizationId, actor.workspaceId, {
@@ -269,7 +269,41 @@ describe("procurement: purchases update real product stock/cost", () => {
 
     const product = await getProduct(productId)
     expect(product.stockQuantity).toBe(15) // 10 + 5
-    expect(product.costPrice).toBe((30 + 20) / (5 + 10)) // literal formula, not weighted-average
+    // 10 on the shelf at 20 and 5 received at 30: (10 x 20 + 5 x 30) / 15.
+    expect(product.costPrice).toBeCloseTo(23.3333, 4)
+  })
+
+  it("takes the received cost for a product with no cost or an empty shelf, after the line's discount", async () => {
+    const { token, actor } = await signIn("purchase-first-cost@example.com", "Purchase First Cost")
+    const supplier = await createSupplier(token)
+    const noCost = await seedProduct(actor.organizationId, actor.workspaceId, {
+      stockQuantity: 10,
+      costPrice: null,
+    })
+    const emptyShelf = await seedProduct(actor.organizationId, actor.workspaceId, {
+      stockQuantity: 0,
+      costPrice: 99,
+    })
+    const discounted = await seedProduct(actor.organizationId, actor.workspaceId, {
+      stockQuantity: 10,
+      costPrice: 20,
+    })
+
+    const purchase = await createPurchase(token, {
+      supplierId: supplier.body.id,
+      items: [
+        { productId: noCost, netUnitCost: 30, qty: 5, discount: 0, taxPercent: 15 },
+        { productId: emptyShelf, netUnitCost: 12, qty: 40, discount: 0, taxPercent: 15 },
+        // 10 at 30 less 50 off the line is 25 each.
+        { productId: discounted, netUnitCost: 30, qty: 10, discount: 50, taxPercent: 15 },
+      ],
+    })
+    expect(purchase.status).toBe(201)
+
+    expect((await getProduct(noCost)).costPrice).toBe(30)
+    expect((await getProduct(emptyShelf)).costPrice).toBe(12)
+    // 10 at 20 and 10 at 25.
+    expect((await getProduct(discounted)).costPrice).toBe(22.5)
   })
 
   it("leaves cost_price unchanged when the purchase's unit cost already matches", async () => {

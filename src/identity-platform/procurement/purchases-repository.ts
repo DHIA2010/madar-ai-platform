@@ -298,23 +298,25 @@ export class PurchasesRepository {
         ]
       )
 
-      // Safe, partial update -- never the products module's full-replace PATCH. The cost formula
-      // is literally (newCost + currentCost) / (newQty + currentStock), as specified, not a true
-      // quantity-weighted average. Guards: skip repricing (keep existing cost_price) when the
-      // denominator wouldn't be positive (a product already oversold via POS, see migration 079);
-      // stock_quantity IS NOT NULL excludes non-stock-tracked product types (bundle/service/
-      // digital) from ever being silently flipped into a tracked one.
+      // Safe, partial update -- never the products module's full-replace PATCH. The cost becomes
+      // the quantity-weighted average of what is on the shelf and what just arrived:
+      //   (stock x current cost + received quantity x its unit cost) / (stock + received quantity)
+      // The received unit cost is the line's cost after its own discount, before VAT. A product
+      // with no cost yet takes the received cost; stock already oversold through the cashier
+      // (below zero, see migration 079) counts as an empty shelf. stock_quantity IS NOT NULL
+      // keeps non-stock-tracked product types (bundle/service/digital) from ever being silently
+      // flipped into a tracked one.
+      const receivedUnitCost = Math.max(0, (item.netUnitCost * item.qty - item.discount) / item.qty)
       await this.db.query(
         `UPDATE products
          SET stock_quantity = stock_quantity + $1,
-             cost_price = CASE
-               WHEN (cost_price IS NULL OR cost_price != $2) AND ($1 + stock_quantity) > 0
-               THEN ($2 + COALESCE(cost_price, 0)) / ($1 + stock_quantity)
-               ELSE cost_price
-             END,
+             cost_price = (
+               (CASE WHEN stock_quantity > 0 THEN stock_quantity ELSE 0 END)
+                 * COALESCE(cost_price, $2) + $1 * $2
+             ) / ((CASE WHEN stock_quantity > 0 THEN stock_quantity ELSE 0 END) + $1),
              updated_at = now()
          WHERE id = $3 AND organization_id = $4 AND deleted_at IS NULL AND stock_quantity IS NOT NULL`,
-        [item.qty, item.netUnitCost, item.productId, organizationId]
+        [item.qty, receivedUnitCost, item.productId, organizationId]
       )
       await recordBranchMovement(this.db, {
         organizationId,
