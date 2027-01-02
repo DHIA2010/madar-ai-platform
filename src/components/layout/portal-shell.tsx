@@ -90,6 +90,7 @@ const PAGES: Partial<
       ROUTES.menu,
       ROUTES.laundry,
       ROUTES.repair,
+      ROUTES.autoparts,
       ROUTES.delivery,
       ROUTES.accounting,
       ROUTES.addons,

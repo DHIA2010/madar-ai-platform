@@ -3,7 +3,7 @@
 import { type ReactNode, useState } from "react"
 import Link from "next/link"
 import { useLocale } from "next-intl"
-import { Bike, Check, Loader2, Puzzle, Smartphone, WashingMachine } from "lucide-react"
+import { Bike, CarFront, Check, Loader2, Puzzle, Smartphone, WashingMachine } from "lucide-react"
 import { toast } from "sonner"
 
 import { cn } from "@/lib/utils"
@@ -61,6 +61,7 @@ export function PluginsPage({
   const laundryOn = plugins?.find((plugin) => plugin.id === "laundry")?.enabled ?? false
   const repairOn = plugins?.find((plugin) => plugin.id === "repair")?.enabled ?? false
   const deliveryOn = plugins?.find((plugin) => plugin.id === "delivery")?.enabled ?? false
+  const autopartsOn = plugins?.find((plugin) => plugin.id === "autoparts")?.enabled ?? false
 
   return (
     <div dir={localeDirection(locale)} className="flex flex-col gap-4 pb-10">
@@ -213,6 +214,40 @@ export function PluginsPage({
             ]}
             href={ROUTES.repair}
             openLabel={tx("افتح الصيانة", "Open repair")}
+            compact={compact}
+            tx={tx}
+          />
+          <PluginCard
+            on={autopartsOn}
+            disabled={!canToggle || busy === "autoparts"}
+            onToggle={(checked) => void toggle("autoparts", checked)}
+            icon={<CarFront className="size-6" />}
+            iconClassName="bg-[#eff8ff] text-[#026aa2]"
+            title={tx("قطع غيار السيارات", "Auto parts")}
+            description={tx(
+              "لمحلات قطع الغيار والزيوت: رقم القطعة والسيارات المناسبة على المنتج نفسه، والبحث في الكاشير برقم القطعة أو بالسيارة.",
+              "For parts and oil shops: the part number and the cars it fits on the product itself, and cashier search by part number or by car."
+            )}
+            features={[
+              tx(
+                "رقم القطعة وأرقام بديلة، الماركة، أصلي أو تجاري، موقع الرف والضمان",
+                "Part number and other numbers, brand, original or aftermarket, shelf and warranty"
+              ),
+              tx(
+                "السيارات المناسبة لكل قطعة: الشركة والموديل وسنوات الصنع",
+                "The cars each part fits: make, model and years"
+              ),
+              tx(
+                "الكاشير يجد القطعة بأي رقم، أو يعرض قطع سيارة العميل فقط",
+                "The cashier finds a part by any number, or shows only the customer's car's parts"
+              ),
+              tx(
+                "سيارة العميل والعداد على الفاتورة، وتذكير تغيير الزيت على واتساب",
+                "The customer's car and odometer on the invoice, and the oil change reminder on WhatsApp"
+              ),
+            ]}
+            href={ROUTES.autoparts}
+            openLabel={tx("افتح قطع الغيار", "Open auto parts")}
             compact={compact}
             tx={tx}
           />

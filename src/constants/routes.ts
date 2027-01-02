@@ -124,6 +124,8 @@ export const ROUTES = {
   repairTicket: (id: string) => `/repair/ticket?id=${encodeURIComponent(id)}`,
   repairReports: "/repair/reports",
   repairSettings: "/repair/settings",
+  // The add-on «قطع غيار السيارات»: oil reminders, customers' cars, parts and settings.
+  autoparts: "/autoparts",
   // The add-on «التوصيل والطلب أونلاين»: the orders board, its settings, and the shop's page.
   delivery: "/delivery",
   deliverySettings: "/delivery/settings",

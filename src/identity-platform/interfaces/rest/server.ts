@@ -57,6 +57,7 @@ import { handleMenuRoute, handlePublicMenuRoute } from "./menu-routes"
 import { handleHomeTargetRoute } from "./home-target-routes"
 import { handleLaundryRoute } from "./laundry-routes"
 import { handleRepairRoute } from "./repair-routes"
+import { handleAutoPartsRoute } from "./autoparts-routes"
 import { handleDeliveryRoute, handlePublicDeliveryRoute } from "./delivery-routes"
 import { DeliveryService } from "../../delivery/service"
 import { DeliveryAccounts } from "../../delivery/accounts"
@@ -68,6 +69,7 @@ import { LaundryMessenger } from "../../laundry/messenger"
 import { ChatGptAdsService } from "../../chatgpt-ads/service"
 import { IntegrationProviderError } from "../../integrations/provider-error"
 import { RepairService } from "../../repair/service"
+import { AutoPartsService } from "../../autoparts/service"
 import { RepairMessenger } from "../../repair/messenger"
 import { HomeTargets } from "../../home-targets/service"
 import { handleInvoicingRoute, handlePublicInvoicingRoute } from "./invoicing-routes"
@@ -2944,6 +2946,12 @@ export function createIdentityApiServer(
     )
   }
 
+  // The Auto parts plugin (autoparts/): a part's numbers and the cars it fits beside the
+  // product, the customer's car on a sale, and the next oil change to remind of.
+  const autoPartsService = container.infrastructure.database
+    ? new AutoPartsService(container.infrastructure.database)
+    : null
+
   return createServer(async (request, response) => {
     const method = request.method ?? "GET"
     const url = new URL(request.url ?? "/", "http://localhost")
@@ -4879,6 +4887,24 @@ export function createIdentityApiServer(
                 })
               }
             : null,
+          send,
+          readJsonBody: () => readJsonBody(request),
+        })
+      ) {
+        return
+      }
+
+      // Auto parts (autoparts/): part details, customers' cars and oil change reminders.
+      if (
+        await handleAutoPartsRoute({
+          method,
+          url,
+          actor,
+          service: autoPartsService,
+          isEnabled: (organizationId) =>
+            pluginsService
+              ? pluginsService.isEnabled(organizationId, "autoparts")
+              : Promise.resolve(false),
           send,
           readJsonBody: () => readJsonBody(request),
         })

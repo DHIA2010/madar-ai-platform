@@ -69,6 +69,7 @@ const RULES: AccessRule[] = [
   { prefix: "/v1/laundry/", applications: ["pos"] },
   { prefix: "/v1/repair/", applications: ["pos"] },
   { prefix: "/v1/delivery/", applications: ["pos"] },
+  { prefix: "/v1/autoparts/", applications: ["pos"] },
   { prefix: "/v1/plugins", applications: ["pos"] },
   { prefix: "/v1/inventory/", applications: ["pos", "ecommerce", "procurement", "booking"] },
   { prefix: "/v1/orders", applications: ["ecommerce"] },

@@ -469,6 +469,7 @@ describe("laundry", () => {
       { id: "laundry", enabled: true },
       { id: "repair", enabled: false },
       { id: "delivery", enabled: false },
+      { id: "autoparts", enabled: false },
     ])
     // Off: its routes refuse, and its data stays.
     const { thobe, washIron } = await priceList(token)

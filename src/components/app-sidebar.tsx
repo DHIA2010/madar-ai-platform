@@ -43,9 +43,10 @@ import {
   Bot,
   Building2,
   Cable,
-  CalendarCheck,
   Calculator,
+  CalendarCheck,
   CalendarDays,
+  CarFront,
   ChartNoAxesCombined,
   CircleUserRound,
   ClipboardCheck,
@@ -73,9 +74,9 @@ import {
   ListTree,
   Lock,
   Megaphone,
-  Package,
   MessagesSquare,
   NotebookPen,
+  Package,
   PackageSearch,
   Palette,
   Puzzle,
@@ -84,8 +85,8 @@ import {
   ReceiptText,
   Repeat,
   RotateCcw,
-  ScanBarcode,
   Scale,
+  ScanBarcode,
   Search,
   SendIcon,
   Settings,
@@ -97,8 +98,8 @@ import {
   Sparkles,
   Star,
   Tags,
-  Ticket,
   Target,
+  Ticket,
   TrendingUp,
   Truck,
   Tv,
@@ -499,6 +500,16 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
         { title: t("repairSettings"), url: ROUTES.repairSettings, icon: <Settings2 /> },
       ],
     },
+    // Auto parts -- a sector plugin of the cashier, shown while switched on (الإضافات), enforced
+    // server-side on every /v1/autoparts/ route. One page: its parts are tabs inside it.
+    {
+      title: t("autoparts"),
+      url: ROUTES.autoparts,
+      icon: <CarFront className="text-sky-700" />,
+      permission: "pos:view",
+      applications: ["pos"],
+      plugin: "autoparts",
+    },
     {
       title: t("accounting"),
       url: ROUTES.accounting,
@@ -858,6 +869,7 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
     ROUTES.delivery,
     ROUTES.laundry,
     ROUTES.repair,
+    ROUTES.autoparts,
     ROUTES.accounting,
     ROUTES.whatsappInbox,
     "/reports",
@@ -896,7 +908,13 @@ export function AppSidebar({ onHoverChange, ...props }: AppSidebarProps) {
   // to come), and everything about the account (settings, the team, the subscription).
   const pathname = usePathname()
   const router = useRouter()
-  const addonPages: string[] = [ROUTES.addons, ROUTES.delivery, ROUTES.laundry, ROUTES.repair]
+  const addonPages: string[] = [
+    ROUTES.addons,
+    ROUTES.delivery,
+    ROUTES.laundry,
+    ROUTES.repair,
+    ROUTES.autoparts,
+  ]
   const settingsPages: string[] = [
     ROUTES.settings,
     ROUTES.bookingSettings,

@@ -141,6 +141,18 @@ import {
 import { ExchangeSettleDialog, type ExchangeSettlement } from "./ExchangeSettleDialog"
 import { CashierLaundryMode } from "@/features/laundry"
 import { CashierRepairMode } from "@/features/repair"
+import {
+  autopartsService,
+  type CarFilter,
+  CashierAutoPartsBar,
+  findPartByNumber,
+  partFitsCar,
+  partMatchesQuery,
+  type SaleVehicle,
+  saleVehicleNote,
+  saleVehicleVisit,
+  useAutoPartsIndex,
+} from "@/features/autoparts"
 import { whatsAppConnectionService } from "@/features/settings/services/whatsapp-connection.service"
 import { useDeliveryOrderAlerts } from "@/features/delivery"
 import { usePluginEnabled } from "@/features/plugins"
@@ -1030,14 +1042,50 @@ export default function CashierPage() {
     searchInputRef.current?.focus()
   }, [shifts])
 
+  // --- Auto parts plugin ---------------------------------------------------------------------
+  // For a shop of car parts and oils (features/autoparts): the search also finds a part by its
+  // number or another number of it, the row under the search box shows only the parts that fit
+  // a car, and the customer's car goes on the sale.
+  const autopartsOn = usePluginEnabled("autoparts") === true
+  const partsIndex = useAutoPartsIndex(autopartsOn)
+  const [carFilter, setCarFilter] = useState<CarFilter | null>(null)
+  const [saleVehicle, setSaleVehicle] = useState<SaleVehicle | null>(null)
+  // What a product's tile says under its name: the part's number and shelf, else its SKU.
+  const productCode = (product: ProductRecord) => {
+    const part = partsIndex?.get(product.id)
+    if (!part?.partNumber) return `SKU: ${product.sku || "—"}`
+    // Each code keeps its own direction beside the Arabic word.
+    return (
+      <span className="flex flex-wrap gap-x-1.5">
+        <bdi dir="ltr" className="whitespace-nowrap">
+          {part.partNumber}
+        </bdi>
+        {part.shelf ? (
+          <span className="whitespace-nowrap">
+            {`${locale === "ar" ? "رف" : "Shelf"} `}
+            <bdi dir="ltr">{part.shelf}</bdi>
+          </span>
+        ) : null}
+      </span>
+    )
+  }
+
   const filteredProducts = useMemo(() => {
     const query = search.trim()
-    return (query ? products : browsableProducts).filter((product) => {
+    // Searching by car needs a make at least.
+    const car = carFilter?.make.trim() ? carFilter : null
+    return (query || car ? products : browsableProducts).filter((product) => {
+      const part = partsIndex?.get(product.id)
       const matchesCategory = selectedCategory === "all" || product.category === selectedCategory
-      const matchesQuery = !query || product.name.includes(query) || product.sku.includes(query)
-      return matchesCategory && matchesQuery && product.status === "Active"
+      const matchesQuery =
+        !query ||
+        product.name.includes(query) ||
+        product.sku.includes(query) ||
+        partMatchesQuery(part, query)
+      const matchesCar = !car || partFitsCar(part, car)
+      return matchesCategory && matchesQuery && matchesCar && product.status === "Active"
     })
-  }, [products, browsableProducts, selectedCategory, search])
+  }, [products, browsableProducts, selectedCategory, search, partsIndex, carFilter])
 
   // The local product list only ever carries a variable product's PARENT sku -- each real
   // combination (product_variants.sku) has its own code the aggregated list never includes, so
@@ -1108,7 +1156,13 @@ export default function CashierPage() {
     const query = latin || typed
     if (!query) return
 
-    const match = products.find((product) => product.status === "Active" && product.sku === query)
+    // A part's own number (or another number of it) typed or scanned in full is the part.
+    const partProductId = findPartByNumber(partsIndex, query)?.productId
+    const match =
+      products.find((product) => product.status === "Active" && product.sku === query) ??
+      (partProductId
+        ? products.find((product) => product.status === "Active" && product.id === partProductId)
+        : undefined)
     if (!match) {
       void handleScanFallback(query)
       return
@@ -2011,7 +2065,7 @@ export default function CashierPage() {
       discountAmount: totalDiscount,
       taxAmount: tax,
       totalAmount: total,
-      ...notePayload(),
+      ...saleNotePayload(),
       createdAt: now,
       items: cart.map((line, index) => {
         const lineNet = Math.max(0, line.unitPrice * line.quantity - lineTotalDiscount(line))
@@ -2072,7 +2126,7 @@ export default function CashierPage() {
         // physical change handed back, not extra revenue, so it never reaches the invoice.
         payments,
         discountAmount: discount,
-        ...notePayload(),
+        ...saleNotePayload(),
         items: cart.map((line) => {
           const promotion = linePromotion(line)
           return {
@@ -2112,6 +2166,26 @@ export default function CashierPage() {
       // Settings -> الكاشير -> اختبار الطباعة (see pos-hardware.ts), never blocks the sale.
       if (posSettings.autoOpenCashDrawer) {
         void openCashDrawerIfPaired()
+      }
+      // Auto parts: the customer's car, its visit and the next oil change, once the sale is
+      // saved. Never holds the sale back.
+      if (autopartsOn && saleVehicle) {
+        void autopartsService
+          .recordVisit(
+            saleVehicleVisit(saleVehicle, {
+              invoiceNumber: result.queued ? null : invoice.invoiceNumber,
+              customerName: customerName.trim() || null,
+              customerPhone: customerPhone.trim() || null,
+            })
+          )
+          .catch(() =>
+            toast.error(
+              locale === "ar"
+                ? "تمت الفاتورة، لكن تعذر حفظ سيارة العميل."
+                : "The sale is done, but the customer's car was not saved."
+            )
+          )
+        setSaleVehicle(null)
       }
       clearCart()
       setCustomerName("")
@@ -2249,6 +2323,20 @@ export default function CashierPage() {
           .join("\n")
           .trim() || null,
       notesLines: orderNotesLines,
+    }
+  }
+
+  // The note a paid sale carries: the cashier's own, under the customer's car (auto parts).
+  const saleNotePayload = (): { notes: string | null; notesLines: NoteLine[] | null } => {
+    const base = notePayload()
+    const carLine = autopartsOn && saleVehicle ? saleVehicleNote(saleVehicle, locale === "ar") : ""
+    if (!carLine) return base
+    return {
+      notes: [carLine, base.notes].filter(Boolean).join("\n"),
+      notesLines: [
+        { text: carLine, bold: true, align: "center", fontSize: 12, color: "#000000" },
+        ...(base.notesLines ?? []),
+      ],
     }
   }
 
@@ -3134,7 +3222,7 @@ export default function CashierPage() {
                           <p className={cn("truncate text-[12.5px] font-semibold", HEADING)}>
                             {product.name}
                           </p>
-                          <p className={cn("text-[10.5px]", MUTED)}>SKU: {product.sku || "—"}</p>
+                          <p className={cn("text-[10.5px]", MUTED)}>{productCode(product)}</p>
                         </div>
                         <span className={cn("shrink-0 text-[12.5px] font-bold", HEADING)}>
                           {formatAmount(product.sellingPrice, locale)}
@@ -3190,6 +3278,16 @@ export default function CashierPage() {
               </button>
             ) : null}
           </div>
+
+          {autopartsOn ? (
+            <CashierAutoPartsBar
+              index={partsIndex}
+              car={carFilter}
+              onCarChange={setCarFilter}
+              vehicle={saleVehicle}
+              onVehicleChange={setSaleVehicle}
+            />
+          ) : null}
 
           <div className="min-h-0 flex-1 overflow-y-auto">
             {isCartPreviewOpen ? (
@@ -3394,7 +3492,7 @@ export default function CashierPage() {
                         {product.name}
                       </p>
                       {posSettings.useCompactMode ? null : (
-                        <p className={cn("text-[10.5px]", MUTED)}>SKU: {product.sku || "—"}</p>
+                        <p className={cn("text-[10.5px]", MUTED)}>{productCode(product)}</p>
                       )}
                       <div className="flex w-full items-center justify-between">
                         <span

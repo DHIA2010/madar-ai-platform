@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation"
 import {
   Barcode,
   Boxes,
+  CarFront,
   CalendarDays,
   ChevronDown,
   ChevronLeft,
@@ -41,6 +42,17 @@ import { ROUTES } from "@/constants/routes"
 import { cairo } from "@/components/design/fonts"
 import { localeDirection, type Locale } from "@/i18n/locales"
 import { useAuth, usePermissions } from "@/features/authentication"
+import {
+  AutoPartFields,
+  autopartsService,
+  cleanPart,
+  EMPTY_PART,
+  isOwnProductId,
+  partHasContent,
+  type PartInput,
+  useAutoPartsIndex,
+} from "@/features/autoparts"
+import { usePluginEnabled } from "@/features/plugins"
 import { useWorkspace } from "@/features/workspace"
 import {
   productListService,
@@ -444,6 +456,26 @@ export default function AddProduct() {
   const isBundle = productType === "bundle"
   const isVariable = productType === "variable"
   const isService = productType === "service"
+
+  // The Auto parts plugin: a car part's numbers, the cars it fits, its shelf and warranty, kept
+  // beside the product (features/autoparts) and saved right after it.
+  const autopartsOn = usePluginEnabled("autoparts") === true
+  const partsIndex = useAutoPartsIndex(autopartsOn)
+  const [autoPart, setAutoPart] = useState<PartInput>(EMPTY_PART)
+  const showAutoPart = autopartsOn && productType !== "service" && productType !== "digital"
+  useEffect(() => {
+    if (!autopartsOn || !editingId || !isOwnProductId(editingId)) return
+    let cancelled = false
+    void autopartsService
+      .part(editingId)
+      .then((part) => {
+        if (!cancelled) setAutoPart(part)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [autopartsOn, editingId])
   const showsSku = !TYPES_WITHOUT_SKU.includes(productType)
 
   // The catalogue backs both the category list and the bundle's component picker. A product
@@ -1276,6 +1308,20 @@ export default function AddProduct() {
         }
       }
 
+      // The car part's details, after the product itself is safely saved (a new product with
+      // nothing filled in saves none).
+      if (showAutoPart && isOwnProductId(saved.id) && (isEditing || partHasContent(autoPart))) {
+        try {
+          await autopartsService.savePart(saved.id, cleanPart(autoPart))
+        } catch {
+          toast.error(
+            locale === "ar"
+              ? "حُفظ المنتج، لكن تعذر حفظ بيانات قطعة الغيار. افتح المنتج وحاول مرة أخرى."
+              : "The product was saved, but its car part details were not. Open it and try again."
+          )
+        }
+      }
+
       toast.success(
         isEditing
           ? tForm("errors.saveSuccessEdit")
@@ -1589,6 +1635,24 @@ export default function AddProduct() {
                 </div>
               </div>
             </section>
+
+            {/* ------------------------------------------- قطع غيار السيارات (the plugin) */}
+            {showAutoPart ? (
+              <section className={cn(PANEL, "p-4 md:p-5")}>
+                <SectionHeading
+                  icon={CarFront}
+                  title={locale === "ar" ? "بيانات قطعة الغيار" : "Car part details"}
+                  subtitle={
+                    locale === "ar"
+                      ? "رقم القطعة والسيارات المناسبة، ليجدها الكاشير برقمها أو بسيارة العميل. كلها اختيارية."
+                      : "The part number and the cars it fits, so the cashier finds it by number or by the customer's car. All optional."
+                  }
+                />
+                <div className="mt-5">
+                  <AutoPartFields value={autoPart} onChange={setAutoPart} index={partsIndex} />
+                </div>
+              </section>
+            ) : null}
 
             {/* ------------------------------------------------------- مادة خام */}
             {productType === "raw" ? (
